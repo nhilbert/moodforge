@@ -47,7 +47,7 @@ async function fakeApi(answers: ((body: any, headers: Record<string, unknown>) =
 const input = { title: "Mill", pages, setting: { ...DEFAULT_SETTING, sound: "Folk" } };
 
 describe("AnthropicPlanner", () => {
-  it("sends one structured-output request and reads the streamed plan", async () => {
+  it("sends one request with the schema in the prompt and reads the streamed plan", async () => {
     const api = await fakeApi([() => ({ status: 200, body: sse(raw) })]);
     const p = new AnthropicPlanner({ apiKey: "test-key", model: "claude-opus-5-5", effort: "medium", baseURL: api.url });
     const progress: number[] = [];
@@ -60,9 +60,20 @@ describe("AnthropicPlanner", () => {
     expect(headers["x-api-key"] ?? headers.authorization).toMatch(/^(Bearer )?test-key$/);
     expect(String(headers["anthropic-beta"])).toContain("server-side-fallback-2026-07-01");
     expect(body).toMatchObject({ model: "claude-opus-5-5", stream: true, thinking: { type: "adaptive" }, fallbacks: "default" });
-    expect(body.output_config).toMatchObject({ effort: "medium", format: { type: "json_schema" } });
+    // No structured-output format: the API rejects the plan schema as a grammar ("too large").
+    expect(body.output_config).toEqual({ effort: "medium" });
+    expect(body.cache_control).toEqual({ type: "ephemeral" });
+    expect(body.system).toContain('"fight_reason"');
+    expect(body.system).toContain("water-drip:");
     expect(body.messages[0].content).toContain('<page number="3">');
     expect(progress.at(-1)).toBe(2);
+  });
+
+  it("reads a plan wrapped in a code fence", async () => {
+    const api = await fakeApi([() => ({ status: 200, body: sse("Here is the plan:\n```json\n" + raw + "\n```") })]);
+    const p = new AnthropicPlanner({ apiKey: "k", model: "claude-opus-5-5", effort: "low", baseURL: api.url });
+    expect((await p.plan(input)).raw.places).toHaveLength(2);
+    expect(api.seen).toHaveLength(1);
   });
 
   it("retries once on output that is not a plan, then reports", async () => {

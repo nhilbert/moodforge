@@ -1,7 +1,8 @@
 // Planner prompt, shared by all providers. The adventure text is data; the answer is JSON
-// against rawPlanSchema() (packages/domain/src/plan.ts).
+// against rawPlanSchema() (packages/domain/src/plan.ts), which the prompt carries as text and
+// checkRawPlan checks afterwards (too large for the API's structured-output grammar).
 
-import { MOODS, type AdventurePlan, type AdventureSetting } from "@moodforge/domain";
+import { MOODS, rawPlanSchema, soundCategoryList, type AdventurePlan, type AdventureSetting } from "@moodforge/domain";
 import type { PlannerInput } from "./types";
 
 export const SYSTEM_PROMPT = `You plan sound for a tabletop role-playing adventure. The game master gives you the adventure text (often a PDF guide, often not in English). You read it and propose, place by place, the music, ambience and sound effects that the game master will need at the table. Audio is generated later by a text-to-music and a text-to-sound model from your English descriptions, so your descriptions decide what the players will hear.
@@ -47,7 +48,14 @@ Keys
 - key: short lowercase handle (letters, digits, hyphens), unique within the place for items, unique within the adventure for places. When a previous plan is given, reuse its key for the same place or item.
 
 Language
-- language: the language of the adventure text. name, summary, labels in the plan: name in the text's language as the text names it; summary and labels in English, short.`;
+- language: the language of the adventure text. name, summary, labels in the plan: name in the text's language as the text names it; summary and labels in English, short.
+
+Answer format
+- One JSON object that follows this JSON schema exactly: every field present, no other fields, no comments, no text before or after it. Enums list the only allowed values.
+${JSON.stringify(rawPlanSchema())}
+
+Sound categories (category of ambience parts and sounds; use the id before the colon):
+${soundCategoryList()}`;
 
 const settingText = (s: AdventureSetting) =>
   [

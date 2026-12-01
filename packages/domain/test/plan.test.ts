@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
-  buildPlan, buildScenes, checkRawPlan, rawPlanSchema, locateQuote, findQuotePage, paragraphs, itemRequest, expandRequest,
+  buildPlan, buildScenes, checkRawPlan, rawPlanSchema, soundCategoryList, locateQuote, findQuotePage, paragraphs, itemRequest, expandRequest,
   neededItems, DEFAULT_SETTING, type Asset, type RawPlan,
 } from "../src";
 
@@ -40,6 +40,29 @@ describe("buildPlan", () => {
     expect(checkRawPlan({ places: [{}] }).length).toBeGreaterThan(0);
   });
 
+  it("checks answers against the schema, strict where buildPlan has no fallback", () => {
+    const bad = JSON.parse(JSON.stringify(raw));
+    bad.places[0].music[0].state = "chase";
+    bad.places[0].ambience[0].type = "loop";
+    bad.places[0].sounds[0].duration_s = "2";
+    delete bad.places[1].sounds[0].prompt;
+    const problems = checkRawPlan(bad);
+    expect(problems).toContain('plan.places[0].music[0].state is "chase", not one of normal, fight, success');
+    expect(problems).toContain('plan.places[0].ambience[0].type is "loop", not one of continuous, occasional');
+    expect(problems).toContain("plan.places[0].sounds[0].duration_s should be a number");
+    expect(problems).toContain("plan.places[1].sounds[0].prompt missing");
+    expect(problems).toHaveLength(4);
+
+    // Fields with a fallback in buildPlan never cause a (costly) retry
+    const odd = JSON.parse(JSON.stringify(raw));
+    odd.places[0].mood = "Gloomy";
+    odd.places[0].ambience[0].category = "made-up";
+    odd.places[0].music[0].intensity = "extreme";
+    odd.sections[0].kind = "map";
+    odd.places[0].extra_field = true;
+    expect(checkRawPlan(odd)).toEqual([]);
+  });
+
   it("verifies quotes, links routes and fills sections", () => {
     const p = buildPlan(raw, ctx());
     const [mill, cellar] = p.places;
@@ -70,8 +93,8 @@ describe("buildPlan", () => {
     expect(get(cellar, "cellar-fight").mood).toBe("Horror");
     expect(p.defaults.map((d) => d.mood)).toEqual(["Danger", "Triumphant"]);
     const schema = JSON.stringify(rawPlanSchema());
-    expect(schema).toContain('"water-drip"');
     expect(schema).toContain('"Triumphant"');
+    expect(soundCategoryList()).toContain("water-drip:");
   });
 
   it("leaves out guessed ambience and sounds when only the text counts", () => {

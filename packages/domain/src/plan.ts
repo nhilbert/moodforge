@@ -175,7 +175,12 @@ export interface RawPlan {
 export const SECTION_KINDS: SectionKind[] = ["place", "characters", "rules", "handout", "timeline", "overview", "other"];
 export const MOODS = Object.keys(DEFAULT_MOODS);
 
-/** JSON schema for RawPlan (structured outputs). No nullable fields: 0 and "" mean "not given". */
+/**
+ * JSON schema for RawPlan. No nullable fields: 0 and "" mean "not given".
+ * It goes into the prompt as text, and checkRawPlan checks answers against it. It is not sent as a
+ * structured-output format: the Anthropic API rejects it there ("The compiled grammar is too large";
+ * the nesting of places with their item lists is the cause, not one field), so validation is ours.
+ */
 export function rawPlanSchema(): Record<string, unknown> {
   const str = { type: "string" };
   const int = { type: "integer" };
@@ -184,7 +189,9 @@ export function rawPlanSchema(): Record<string, unknown> {
   const arr = (items: unknown) => ({ type: "array", items });
   const status = { type: "string", enum: ["generate", "on_demand"] };
   const src = { quote: str, page: int, guess: bool };
-  const category = { type: "string", enum: SOUND_CATEGORIES.map((c) => c.id) };
+  // A plain string: the prompt lists the ids (soundCategoryList), and an unknown id is dropped when the
+  // plan is read (the server then guesses one). 60 ids twice over would only lengthen the prompt.
+  const category = str;
   return obj({
     language: str,
     structure: str,
@@ -207,21 +214,56 @@ export function rawPlanSchema(): Record<string, unknown> {
   });
 }
 
-/** Shape check of a parsed RawPlan; returns problems (empty when fine). Structured outputs make this a safety net. */
+/** The sound category ids with labels, one per line, for the planner prompt. */
+export function soundCategoryList(): string {
+  return SOUND_CATEGORIES.map((c) => `${c.id}: ${c.label}`).join("\n");
+}
+
+/**
+ * Fields whose enum the plan reader does not need: an unknown or missing value gets a fallback in
+ * buildPlan (place mood -> Mystery, music mood -> from the state, intensity and category -> none,
+ * section kind -> other). A retry costs a whole second planner call, so these never cause one.
+ */
+const LENIENT = new Set(["mood", "intensity", "category", "kind"]);
+
+/**
+ * Checks a parsed answer against rawPlanSchema(): types, required fields and the enums buildPlan relies
+ * on (music state, status, vocals, ambience type). Extra fields are ignored. Returns problems with their
+ * path (empty when fine), at most 20.
+ */
 export function checkRawPlan(x: unknown): string[] {
   const out: string[] = [];
-  const o = x as RawPlan;
-  if (!o || typeof o !== "object") return ["not an object"];
-  if (!Array.isArray(o.places)) out.push("places missing");
-  if (!Array.isArray(o.sections)) out.push("sections missing");
-  if (!o.defaults?.fight || !o.defaults?.success) out.push("defaults missing");
-  for (const [i, p] of (o.places ?? []).entries()) {
-    if (typeof p?.key !== "string" || typeof p?.name !== "string") out.push(`places[${i}] needs key and name`);
-    for (const k of ["music", "ambience", "sounds", "soundscapes", "routes"] as const)
-      if (!Array.isArray(p?.[k])) out.push(`places[${i}].${k} missing`);
-    for (const [j, m] of (p?.music ?? []).entries()) if (!GAME_STATES.includes(m?.state)) out.push(`places[${i}].music[${j}].state invalid`);
+  walk(rawPlanSchema(), x, "plan", "", out);
+  return out.slice(0, 20);
+}
+
+type Schema = { type?: string; enum?: unknown[]; properties?: Record<string, Schema>; required?: string[]; items?: Schema };
+
+function walk(s: Schema, v: unknown, path: string, key: string, out: string[]) {
+  if (out.length >= 20) return;
+  const lenient = LENIENT.has(key);
+  if (v === undefined || v === null) {
+    if (!lenient) out.push(`${path} missing`);
+    return;
   }
-  return out;
+  const t = s.type;
+  const ok =
+    t === "object" ? typeof v === "object" && !Array.isArray(v)
+    : t === "array" ? Array.isArray(v)
+    : t === "integer" ? Number.isInteger(v)
+    : t === "number" ? typeof v === "number" && Number.isFinite(v)
+    : t === "string" || t === "boolean" ? typeof v === t
+    : true;
+  if (!ok) {
+    if (!lenient) out.push(`${path} should be ${t === "integer" ? "an integer" : `a${t === "object" || t === "array" ? "n" : ""} ${t}`}`);
+    return;
+  }
+  if (s.enum && !s.enum.includes(v) && !lenient) out.push(`${path} is ${JSON.stringify(v)}, not one of ${s.enum.join(", ")}`);
+  if (t === "object" && s.properties) {
+    const o = v as Record<string, unknown>;
+    for (const k of s.required ?? Object.keys(s.properties)) walk(s.properties[k], o[k], `${path}.${k}`, k, out);
+  }
+  if (t === "array" && s.items) (v as unknown[]).forEach((item, i) => walk(s.items!, item, `${path}[${i}]`, "", out));
 }
 
 // ---------- quotes ----------

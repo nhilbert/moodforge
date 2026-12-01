@@ -1,9 +1,11 @@
-// Anthropic adapter for the planner port. One streamed Messages request with structured
-// output (JSON schema), adaptive thinking and server-side refusal fallback. Invalid output is
-// retried once, then reported (docs/architecture.md, "Rules for the LLM port").
+// Anthropic adapter for the planner port. One streamed Messages request with adaptive thinking and
+// server-side refusal fallback. The JSON schema travels in the system prompt, not as a structured-output
+// format: the API rejects the plan schema there ("The compiled grammar is too large"). The answer is
+// checked against the schema (checkRawPlan); invalid output is retried once, then reported
+// (docs/architecture.md, "Rules for the LLM port").
 
 import Anthropic from "@anthropic-ai/sdk";
-import { checkRawPlan, rawPlanSchema, type RawPlan } from "@moodforge/domain";
+import { checkRawPlan, type RawPlan } from "@moodforge/domain";
 import { SYSTEM_PROMPT, userMessage } from "./prompt";
 import { PlannerError, type LlmPlanner, type PlannerInput, type PlannerProgress, type PlannerResult } from "./types";
 
@@ -46,7 +48,7 @@ export class AnthropicPlanner implements LlmPlanner {
       const { text, usage } = await this.call(input, onProgress, signal);
       let parsed: unknown;
       try {
-        parsed = JSON.parse(text);
+        parsed = JSON.parse(jsonPart(text));
       } catch {
         last = "the answer was not valid JSON";
         continue;
@@ -80,10 +82,12 @@ export class AnthropicPlanner implements LlmPlanner {
       {
         model: this.model,
         max_tokens: this.o.maxTokens ?? 64000,
+        // The retry and a later replan resend the same system prompt and adventure text: cache them.
+        cache_control: { type: "ephemeral" },
         system: SYSTEM_PROMPT,
         messages: [{ role: "user", content: userMessage(input) }],
         thinking: { type: "adaptive" },
-        output_config: { effort: this.o.effort, format: { type: "json_schema", schema: rawPlanSchema() } },
+        output_config: { effort: this.o.effort },
         ...(withFallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
       },
       { signal },
@@ -118,4 +122,11 @@ export class AnthropicPlanner implements LlmPlanner {
       },
     };
   }
+}
+
+/** The JSON object in an answer: tolerates a ```json fence or a stray sentence around it. */
+export function jsonPart(text: string): string {
+  const a = text.indexOf("{");
+  const b = text.lastIndexOf("}");
+  return a >= 0 && b > a ? text.slice(a, b + 1) : text;
 }
