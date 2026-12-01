@@ -8,7 +8,7 @@ import type { Library } from "../store/library";
 import { Problem } from "./Problem";
 import type { Setup } from "../store/db";
 import { buildDemo } from "../store/demo";
-import { ApiError, health, serverUrl, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
+import { ApiError, health, serverUrl, tagMusicMoods, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
 import { ask } from "./Confirm";
 import { Fragment } from "preact";
 import { FADE_DEFAULTS, FADE_RANGE, type LiveController } from "../live/controller";
@@ -149,6 +149,8 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl }: 
         </section>
       )}
 
+      {s && s.anthropic.planner !== "none" && <MoodTags lib={lib} />}
+
       {cfg && usage && (
         <section class="card">
           <h2>Budget</h2>
@@ -288,5 +290,32 @@ function LengthRow({ id, label, secs, min, max, perMin, onSave }: { id: string; 
         <span class="hint">{ok ? `≈ ${Math.round((v! / 60) * perMin).toLocaleString("en")} credits per take` : `between ${show(min)} and ${show(max)}`}</span>
       </dd>
     </>
+  );
+}
+
+/** Mood tags for music made before tracks carried one (the live screen ranks music by mood). */
+function MoodTags({ lib }: { lib: Library }) {
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string>("");
+  const [err, setErr] = useState<unknown>(null);
+  const missing = lib.all().filter((a) => (a.kind === "music" || a.kind === "stinger") && a.status === "active" && !a.moods?.length).length;
+  const run = async () => {
+    setBusy(true); setErr(null); setDone("");
+    try {
+      const r = await tagMusicMoods(lib);
+      setDone(`Tagged ${r.server} in the server library and ${r.local} in this browser.${r.left ? ` ${r.left} could not be judged; set them by hand on the Scenes page.` : ""}`);
+    } catch (e) { setErr(e); } finally { setBusy(false); }
+  };
+  return (
+    <section class="card">
+      <h2>Mood tags</h2>
+      <p class="hint">In play, music is picked by mood, and a track only counts for a mood it is tagged with. Claude reads each untagged track's prompt and gives it one mood. Tracks that have a mood keep it.</p>
+      <div class="inl">
+        <button class="btn pri" disabled={busy} onClick={() => void run()}>{busy ? "Tagging…" : "Tag music without a mood"}</button>
+        <span class="muted">{missing ? `${missing} track${missing === 1 ? "" : "s"} in this browser without a mood` : "Every track in this browser has a mood"}</span>
+      </div>
+      {done && <p class="hint">{done}</p>}
+      <Problem err={err} onDismiss={() => setErr(null)} />
+    </section>
   );
 }

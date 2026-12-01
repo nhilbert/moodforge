@@ -230,6 +230,27 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     });
     return json(res, 200, { prompt });
   }
+  if (m === "POST" && path === "/api/library/tag-moods") {
+    // Music made before tracks carried a mood: the planner's model tags it from its prompt. Tracks
+    // with a mood keep it. "extra" are files only a browser has (own imports); their moods are
+    // returned, not stored.
+    const b = ((await readJson(req)) ?? {}) as { extra?: unknown };
+    const extra = Array.isArray(b.extra) ? b.extra.slice(0, 2000).filter((x): x is { key: string; text: string } =>
+      !!x && typeof x.key === "string" && typeof x.text === "string" && !!x.text.trim()) : [];
+    const untagged = d.db.assets().filter((a) => (a.kind === "music" || a.kind === "stinger") && a.status !== "rejected" && !a.moods?.length);
+    const items = [
+      ...untagged.map((a) => ({ key: `s:${a.id}`, text: a.description || a.title })),
+      ...extra.map((x) => ({ key: `x:${x.key}`, text: x.text.slice(0, 400) })),
+    ];
+    const got = await d.adventures.musicMoods(items);
+    let tagged = 0;
+    for (const a of untagged) {
+      const mood = got[`s:${a.id}`];
+      if (mood && d.lib.update(a.id, { moods: [mood] })) tagged++;
+    }
+    const extraMoods = Object.fromEntries(extra.flatMap((x) => (got[`x:${x.key}`] ? [[x.key, got[`x:${x.key}`]]] : [])));
+    return json(res, 200, { tagged, untagged: untagged.length - tagged, extra: extraMoods });
+  }
   if (m === "POST" && path === "/api/match") {
     const b = await readJson(req);
     return json(res, 200, d.gen.preview(parseInput(b), parseChoices(b)));

@@ -117,6 +117,32 @@ export async function labelServerCopy(sha256: string, patch: Pick<Asset, "vocals
   }
 }
 
+/**
+ * Tags music without a mood: the server has its library tagged by the planner's model, then this
+ * browser's copies take over the server's tags; files only this browser has are tagged by title.
+ * Tracks with a mood keep it.
+ */
+export async function tagMusicMoods(lib: Library): Promise<{ server: number; local: number; left: number }> {
+  const isMusic = (a: Asset) => a.kind === "music" || a.kind === "stinger";
+  const serverAssets = async () => {
+    const [m, s] = await Promise.all(["music", "stinger"].map((k) => call<{ assets: Asset[] }>(`/api/assets?kind=${k}`)));
+    return new Map([...m.assets, ...s.assets].filter((a) => a.sha256).map((a) => [a.sha256!, a]));
+  };
+  const before = await serverAssets();
+  const untagged = () => lib.all().filter((a) => isMusic(a) && !a.moods?.length);
+  const extra = untagged().filter((a) => !a.sha256 || !before.has(a.sha256)).map((a) => ({ key: a.id, text: a.description || a.title }));
+  const r = await call<{ tagged: number; untagged: number; extra: Record<string, string> }>("/api/library/tag-moods", {
+    method: "POST", body: JSON.stringify({ extra }),
+  });
+  const after = await serverAssets();
+  let local = 0;
+  for (const a of untagged()) {
+    const moods = (a.sha256 && after.get(a.sha256)?.moods) || (r.extra[a.id] ? [r.extra[a.id]] : undefined);
+    if (moods?.length) { await lib.update({ ...a, moods }); local++; }
+  }
+  return { server: r.tagged, local, left: untagged().length };
+}
+
 /** Time-limited URL of a library file on the server (for listening before choosing). */
 export const fileUrl = async (assetId: string) => at((await call<{ url: string }>(`/api/assets/${assetId}/url`)).url);
 

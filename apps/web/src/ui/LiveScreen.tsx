@@ -9,7 +9,7 @@ import { AmbienceCard } from "./AmbienceCard";
 import { Meter } from "./Meter";
 import { Finder } from "./Finder";
 import { PlaceBar } from "./PlaceBar";
-import { NewTakeButton } from "./NewTake";
+import { NewTakeButton, newTake } from "./NewTake";
 import type { NavSlot } from "../main";
 
 const fmt = (s: number) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
@@ -121,8 +121,15 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
             {moodOpen && (
               <div class="moodmenu">
                 {Object.entries(DEFAULT_MOODS).filter(([m]) => m !== s.mood).map(([m, col]) => (
-                  <button key={m} onClick={() => { setMoodOpen(false); void c.setMood(m); }}><span class="sw" style={{ background: col }} />{m}</button>
+                  <button key={m} onClick={() => { setMoodOpen(false); void c.setMood(m); }}><span class="mdot" style={{ background: col }} />{m}</button>
                 ))}
+              </div>
+            )}
+            {t.moodGap && t.moodGap.sceneId === s.sceneId && t.moodGap.mood === s.mood && (
+              <div class="moodgap" role="status" style={{ "--mc": DEFAULT_MOODS[s.mood] ?? "var(--c-music)" }}>
+                <span><b>No {s.mood} music</b> for {sc.name} ({t.moodGap.state}). The closest fit plays meanwhile.</span>
+                <button class="btn pri" disabled={!!t.takeStatus} onClick={() => void newTake(c, adventureId)}>Generate a {s.mood} piece</button>
+                <button class="lnk" onClick={() => c.dismissMoodGap()}>Not now</button>
               </div>
             )}
             <div class="layer" style={{ "--lc": "var(--c-music)" }}>

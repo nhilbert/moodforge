@@ -38,12 +38,20 @@ export interface MusicPromptInput {
   draft?: string;
 }
 
+/** A track to tag: its key in the answer and the text it is judged by (prompt, else title). */
+export interface MoodItem {
+  key: string;
+  text: string;
+}
+
 export interface LlmPlanner {
   readonly provider: string;
   readonly model: string;
   plan(input: PlannerInput, onProgress?: (p: PlannerProgress) => void, signal?: AbortSignal): Promise<PlannerResult>;
   /** One English text-to-music prompt (genre, instruments, tempo, feeling) for a scene and state. */
   musicPrompt(input: MusicPromptInput, signal?: AbortSignal): Promise<string>;
+  /** One mood from MUSIC_MOODS per track, judged from its prompt or title; keys absent when unsure. */
+  musicMoods(items: MoodItem[], signal?: AbortSignal): Promise<Record<string, string>>;
 }
 
 export class PlannerError extends Error {}

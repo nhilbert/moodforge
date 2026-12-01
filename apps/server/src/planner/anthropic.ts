@@ -7,8 +7,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { checkRawPlan, type RawPlan } from "@moodforge/domain";
 import { SYSTEM_PROMPT, userMessage } from "./prompt";
-import { cleanMusicPrompt, musicPromptMessage, MUSIC_PROMPT_SYSTEM } from "./music-prompt";
-import { PlannerError, type LlmPlanner, type MusicPromptInput, type PlannerInput, type PlannerProgress, type PlannerResult } from "./types";
+import { cleanMusicPrompt, moodMessage, MOOD_SYSTEM, musicPromptMessage, MUSIC_PROMPT_SYSTEM, readMoods } from "./music-prompt";
+import { PlannerError, type LlmPlanner, type MoodItem, type MusicPromptInput, type PlannerInput, type PlannerProgress, type PlannerResult } from "./types";
 
 export interface AnthropicPlannerOptions {
   apiKey: string;
@@ -82,6 +82,31 @@ export class AnthropicPlanner implements LlmPlanner {
     const text = cleanMusicPrompt(msg.content.map((b) => (b.type === "text" ? b.text : "")).join(""));
     if (!text) throw new PlannerError("The model wrote no prompt. Try again.");
     return text;
+  }
+
+  /** Tags tracks in batches of 80, one short low-effort request each. */
+  async musicMoods(items: MoodItem[], signal?: AbortSignal): Promise<Record<string, string>> {
+    const out: Record<string, string> = {};
+    for (let i = 0; i < items.length; i += 80) {
+      const batch = items.slice(i, i + 80);
+      let msg;
+      try {
+        msg = await this.client.beta.messages.create(
+          {
+            model: this.model,
+            max_tokens: 4000,
+            system: MOOD_SYSTEM,
+            messages: [{ role: "user", content: moodMessage(batch) }],
+            output_config: { effort: "low" },
+          },
+          { signal },
+        );
+      } catch (e) {
+        throw apiError(e);
+      }
+      Object.assign(out, readMoods(msg.content.map((b) => (b.type === "text" ? b.text : "")).join(""), batch));
+    }
+    return out;
   }
 
   /** Set after the API refused the refusal-fallback parameter once; later calls go without it. */

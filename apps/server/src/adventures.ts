@@ -7,7 +7,7 @@ import {
 } from "@moodforge/domain";
 import type { AdventureRecord, Db } from "./db";
 import { BudgetError, type GenerationService } from "./generation";
-import { PlannerError, type LlmPlanner, type MusicPromptInput } from "./planner/types";
+import { PlannerError, type LlmPlanner, type MoodItem, type MusicPromptInput } from "./planner/types";
 
 export interface ItemProgress {
   state: "queued" | "generating" | "ready" | "failed";
@@ -123,6 +123,18 @@ export class AdventureService {
     if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
     try {
       return await this.planner.musicPrompt(input, AbortSignal.timeout(60_000));
+    } catch (e) {
+      if (e instanceof PlannerError) throw new Conflict(e.message);
+      throw e;
+    }
+  }
+
+  /** Moods for tracks, judged by the planner's model (see LlmPlanner.musicMoods). */
+  async musicMoods(items: MoodItem[]): Promise<Record<string, string>> {
+    if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
+    if (!items.length) return {};
+    try {
+      return await this.planner.musicMoods(items, AbortSignal.timeout(5 * 60_000));
     } catch (e) {
       if (e instanceof PlannerError) throw new Conflict(e.message);
       throw e;

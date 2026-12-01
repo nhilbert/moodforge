@@ -3,7 +3,8 @@
 // feeling instead. The table guidance (background level, crescendo for an opener, vocals) is added
 // later by generationPrompt, so the prompt written here leaves it out.
 
-import type { MusicPromptInput } from "./types";
+import { isMusicMood, MUSIC_MOODS } from "@moodforge/domain";
+import type { MoodItem, MusicPromptInput } from "./types";
 
 export const MUSIC_PROMPT_SYSTEM = `You write prompts for a text-to-music model (ElevenLabs Music). The music plays quietly in the background of a tabletop role-playing game while people talk. The game master gives you a scene (a place or situation, often described in words about what is there, not how it sounds) and the game state the music is for. Turn it into music.
 
@@ -49,4 +50,42 @@ export function fallbackMusicPrompt(i: MusicPromptInput): string {
     : i.state === "success" ? "Short brass and strings phrase that rises and resolves on a bright major chord"
     : "Slow ambient pads with a soft solo instrument, around 70 BPM, steady and unobtrusive";
   return [`${base}.`, i.mood ? `${i.mood} mood.` : "", i.draft?.trim() ? i.draft.trim() : ""].filter(Boolean).join(" ");
+}
+
+// ---------- mood tags for tracks made before they were tagged ----------
+
+export const MOOD_SYSTEM = `You tag background music for a tabletop role-playing game with its mood. For each track you get its generation prompt or title. Choose the one mood from this list that fits best: ${MUSIC_MOODS.join(", ")}.
+
+Fight music usually is Danger (or Horror, Epic), success cues Triumphant. Judge by the music described (tempo, instruments, feeling), not by single words. If a text says nothing about how the music feels, leave that track out.
+
+Answer with one JSON object only, mapping each track's key to its mood, e.g. {"a1": "Calm", "a2": "Danger"}.`;
+
+export function moodMessage(items: MoodItem[]): string {
+  return items.map((i) => `${i.key}: ${i.text.replace(/\s+/g, " ").trim().slice(0, 400)}`).join("\n");
+}
+
+/** The valid key → mood pairs of an answer; anything else is dropped. */
+export function readMoods(text: string, items: MoodItem[]): Record<string, string> {
+  const a = text.indexOf("{"), b = text.lastIndexOf("}");
+  let raw: unknown;
+  try { raw = JSON.parse(a >= 0 && b > a ? text.slice(a, b + 1) : text); } catch { return {}; }
+  const keys = new Set(items.map((i) => i.key));
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries((raw ?? {}) as Record<string, unknown>)) if (keys.has(k) && isMusicMood(v)) out[k] = v;
+  return out;
+}
+
+const WORDS: [RegExp, string][] = [
+  [/horror|dread|eerie|creep|haunt/i, "Horror"], [/fight|battle|combat|driving|percussion/i, "Danger"],
+  [/triumph|victory|fanfare|success/i, "Triumphant"], [/tense|suspense|uneasy/i, "Tense"],
+  [/sad|melanchol|lament|mourn/i, "Melancholy"], [/sacred|choir|temple|holy/i, "Sacred"],
+  [/epic|heroic|grand/i, "Epic"], [/happy|merry|tavern|jolly|playful/i, "Light-hearted"],
+  [/mystery|mysterious|dark ambient|drone/i, "Mystery"], [/calm|peaceful|gentle|quiet|soft/i, "Calm"],
+];
+
+/** Without a model (recorded planner, tests): a mood from key words, if any. */
+export function guessMoods(items: MoodItem[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const i of items) { const hit = WORDS.find(([re]) => re.test(i.text)); if (hit) out[i.key] = hit[1]; }
+  return out;
 }

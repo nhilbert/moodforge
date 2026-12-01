@@ -10,7 +10,7 @@ import { readConfig } from "../src/config";
 import { extractPages } from "../src/adventures";
 import { RecordedPlanner } from "../src/planner/recorded";
 import { userMessage } from "../src/planner/prompt";
-import { FakeGenerator } from "./helpers";
+import { FakeGenerator, wav } from "./helpers";
 
 const fixture = (f: string) => readFileSync(new URL(`../../../packages/domain/test/fixtures/${f}`, import.meta.url), "utf8");
 const pages: string[] = JSON.parse(fixture("mill-pages.json"));
@@ -195,6 +195,24 @@ describe("music prompt", () => {
     const r = await api("/api/music-prompt", { json: { scene: "x", state: "normal" } });
     expect(r.status).toBe(409);
     expect(r.body.error).toMatch(/ANTHROPIC_API_KEY/);
+  });
+});
+
+describe("mood tags", () => {
+  it("tags untagged music in the library and judges browser-only files, keeping existing moods", async () => {
+    const up = (q: string, f: number) => api(`/api/assets?kind=music&${q}`, { body: wav(0.3, f) });
+    const calm = (await up("filename=a.wav&description=soft%20quiet%20harp", 300)).body.asset;
+    const fight = (await up("filename=b.wav&description=driving%20percussion%20battle", 310)).body.asset;
+    const kept = (await up("filename=c.wav&description=quiet%20harp&moods=Sacred", 320)).body.asset;
+    const vague = (await up("filename=d.wav&description=track%20one", 330)).body.asset;
+    const r = await api("/api/library/tag-moods", { json: { extra: [{ key: "own1", text: "eerie haunted crypt drone" }, { key: "own2", text: "" }] } });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ tagged: 2, untagged: 1, extra: { own1: "Horror" } });
+    const moods = async (id: string) => (await api(`/api/assets/${id}`)).body.asset.moods;
+    expect(await moods(calm.id)).toEqual(["Calm"]);
+    expect(await moods(fight.id)).toEqual(["Danger"]);
+    expect(await moods(kept.id)).toEqual(["Sacred"]);
+    expect(await moods(vague.id)).toBeUndefined();
   });
 });
 

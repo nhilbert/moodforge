@@ -52,7 +52,9 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 .moodbtn{flex:none;border:0;border-radius:999px;padding:5px 12px;background:var(--mood);color:#fff;font-weight:600;font-size:.84rem}
 .moodmenu{display:flex;flex-wrap:wrap;gap:6px}
 .moodmenu button{border:1px solid var(--b-line);background:var(--b-card);border-radius:999px;padding:6px 12px;font-size:.85rem}
-.moodmenu .sw{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.moodmenu .mdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+.moodgap{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;border:1px solid var(--mc);border-left-width:4px;border-radius:12px;padding:8px 12px;font-size:.88rem;background:color-mix(in oklab,var(--mc) 12%,transparent)}
+.moodgap span{flex:1 1 220px}
 .layer{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;align-items:center;background:var(--b-card);border-radius:12px;padding:9px 10px 9px 12px;border:1px solid var(--b-line);min-width:0}
 .layer .tag{grid-row:1/3;writing-mode:vertical-rl;transform:rotate(180deg);font-size:.62rem;letter-spacing:.14em;font-weight:800;text-transform:uppercase;color:var(--lc);border-left:3px solid var(--lc);padding-left:6px}
 .layer .t{font-weight:600;font-size:1.02rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

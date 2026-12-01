@@ -118,3 +118,17 @@ describe("AnthropicPlanner.musicPrompt", () => {
     expect(body.system).toMatch(/Describe sound, not the place/);
   });
 });
+
+describe("AnthropicPlanner.musicMoods", () => {
+  it("asks in one batch and keeps only known keys and moods", async () => {
+    const answer = { id: "msg_3", type: "message", role: "assistant", model: "claude-opus-5-5", stop_reason: "end_turn",
+      content: [{ type: "text", text: '```json\n{"a": "Calm", "b": "Sleepy", "zz": "Horror"}\n```' }], usage: { input_tokens: 100, output_tokens: 20 } };
+    const api = await fakeApi([() => ({ status: 200, body: JSON.stringify(answer) })]);
+    const p = new AnthropicPlanner({ apiKey: "test-key", model: "claude-opus-5-5", effort: "medium", baseURL: api.url });
+    const got = await p.musicMoods([{ key: "a", text: "soft harp" }, { key: "b", text: "lullaby" }]);
+    expect(got).toEqual({ a: "Calm" });
+    expect(api.seen).toHaveLength(1);
+    expect(api.seen[0].body.messages[0].content).toBe("a: soft harp\nb: lullaby");
+    expect(api.seen[0].body.output_config).toEqual({ effort: "low" });
+  });
+});

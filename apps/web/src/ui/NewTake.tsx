@@ -3,10 +3,13 @@
 // playing; when the take is ready it is downloaded, joins the slot (saved with the scene) and
 // crossfades in. For a planned adventure it is one more take of the plan item behind the slot (as
 // "+1 take" in Prep); for scenes built by hand a new track from the playing track's description.
+// The take is always for the mood picked in play. When no existing prompt fits that mood (the
+// playing track has another mood or no description, nothing plays), Claude writes a fresh one from
+// the scene, state and mood first; without a planner on the server a plain prompt stands in.
 
-import type { Asset, GameState, PlanItem } from "@moodforge/domain";
+import type { Asset, GameState, PlanItem, Vocals } from "@moodforge/domain";
 import type { LiveController } from "../live/controller";
-import { adventures as api, download, requestAndFetch, settings as serverSettings, type AdventureView } from "../store/server";
+import { adventures as api, download, musicPrompt, requestAndFetch, settings as serverSettings, type AdventureView } from "../store/server";
 import { ask } from "./Confirm";
 
 const plus = <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>;
@@ -15,16 +18,18 @@ const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).
 export function NewTakeButton({ c, adventureId }: { c: LiveController; adventureId?: string }) {
   const busy = !!c.t.takeStatus;
   return (
-    <button class={`ib ${busy ? "busy" : ""}`} disabled={busy || !c.current} aria-label="New take"
-      title={busy ? `New take: ${c.t.takeStatus}` : "New take: generate another track for this music and play it"}
+    <button class={`ib ${busy ? "busy" : ""}`} disabled={busy || !c.current} aria-label={`New ${c.s.mood} take`}
+      title={busy ? `New take: ${c.t.takeStatus}` : `New take: generate another ${c.s.mood} track for this music and play it`}
       onClick={() => void newTake(c, adventureId)}>{plus}</button>
   );
 }
 
-async function newTake(c: LiveController, adventureId?: string) {
+/** Generates one more track for the scene and state that play now, in the mood picked in play. */
+export async function newTake(c: LiveController, adventureId?: string) {
   const sc = c.current;
   if (!sc) return;
   const state: GameState = c.s.state;
+  const mood = c.s.mood;
   const np = c.lib.get(c.t.nowPlaying);
   let cfg, adv: AdventureView | null = null;
   try {
@@ -37,18 +42,24 @@ async function newTake(c: LiveController, adventureId?: string) {
   const len = state === "fight" ? cfg.music_lengths.fight_s : state === "success" ? cfg.music_lengths.success_s : cfg.music_lengths.normal_s;
   const credits = Math.ceil((len / 60) * cfg.server.rates.music_per_min);
   const item = adv ? planItem(adv, sc.id, state, np) : undefined;
-  const what = item?.label ?? np?.title ?? sc.name;
+  // Where the prompt comes from: the plan item or the playing track when they are in this mood
+  // (a sibling of what plays), otherwise Claude writes a fresh one.
+  const fromPlan = !!item && (item.mood ?? mood) === mood;
+  const fromTrack = !fromPlan && !!np?.description && !!np.moods?.includes(mood);
+  const vocals: Vocals = (fromPlan ? item!.vocals : undefined) ?? np?.vocals ?? adv?.setting.vocals_default ?? "none";
+  const what = fromPlan ? item!.label : fromTrack ? np!.title : `${mood} music for ${sc.name}`;
   if (!(await ask({
-    title: `Generate a new ${state} take?`,
+    title: `Generate a new ${mood} ${state} take?`,
     body: [`For “${what}”: one track of ${mmss(len)}, about ${credits.toLocaleString("en")} ElevenLabs credits (estimate).`,
-      "The music keeps playing; the new take crossfades in when it is ready."],
+      fromPlan || fromTrack ? "The music keeps playing; the new take crossfades in when it is ready."
+        : `Nothing here is ${mood} yet, so Claude writes a fresh prompt for it first. The music keeps playing; the new take crossfades in when it is ready.`],
     ok: "Generate",
   }))) return;
 
   c.setTakeStatus("starting…");
   try {
     let local: Asset[];
-    if (adv && item) {
+    if (fromPlan && adv && item) {
       const before = new Set((adv.extras[item.id]?.assets ?? []).map((a) => a.id));
       await api.take(adv.id, item.id);
       const fresh = await waitForNew(adv.id, item.id, before, (t) => c.setTakeStatus(t));
@@ -56,9 +67,15 @@ async function newTake(c: LiveController, adventureId?: string) {
       local = [];
       for (const a of fresh) local.push(await download(c.lib, a));
     } else {
+      let description = fromTrack ? np!.description! : "";
+      if (!description) {
+        c.setTakeStatus("writing a prompt…");
+        description = await musicPrompt({ scene: sc.name, summary: sc.summary, state, mood })
+          .catch(() => `${mood} background music for a tabletop role-playing scene: ${[sc.name, sc.summary].filter(Boolean).join(", ")}.`);
+      }
       const got = await requestAndFetch(c.lib, {
         kind: "music", state: state === "fight" ? undefined : state, duration_s: len, takes: 1, policy: "generate",
-        description: np?.description || np?.title || sc.name, mood: np?.moods?.[0],
+        description, mood, vocals,
       }, (t) => c.setTakeStatus(t));
       local = got.flatMap((g) => g.assets);
       const err = got.find((g) => g.error)?.error;

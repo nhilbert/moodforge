@@ -47,6 +47,8 @@ export interface Transient {
   flash: { key: number; at: number } | null;
   /** Progress of a new music take being generated from the live screen. */
   takeStatus?: string | null;
+  /** A mood picked in play that none of the music for this scene and state is tagged with. */
+  moodGap?: { sceneId: string; state: GameState; mood: string } | null;
 }
 
 const LS_KEY = "moodforge.live.v1";
@@ -294,6 +296,7 @@ export class LiveController {
     this.s.sceneId = id;
     this.s.state = "normal";
     this.s.mood = sc.default_mood;
+    this.t.moodGap = null;
     this.t.returnAt = null;
     this.t.hold = false;
     this.log({ type: "scene", scene_id: id });
@@ -348,7 +351,10 @@ export class LiveController {
     if (m === this.s.mood) return;
     this.s.mood = m;
     this.log({ type: "mood", mood: m });
-    this.toast(`Playlist re-ranked for ${m}`);
+    const c = this.candidates();
+    const fits = c.ids.some((id) => this.lib.get(id)?.moods?.includes(m));
+    this.t.moodGap = fits || !this.s.sceneId ? null : { sceneId: this.s.sceneId, state: c.state, mood: m };
+    this.toast(fits ? `Playlist re-ranked for ${m}` : `No ${m} music here: the closest fit plays`);
     await this.playNext({ fadeOut: T.moodCrossfade, fadeIn: T.moodCrossfade });
   }
 
@@ -484,6 +490,7 @@ export class LiveController {
   }
 
   setTakeStatus(text: string | null) { this.t.takeStatus = text; this.changed(false); }
+  dismissMoodGap() { this.t.moodGap = null; this.changed(false); }
 
   /**
    * A new take for the music that plays now: joins the current state's slot of this scene (saved,
@@ -500,6 +507,7 @@ export class LiveController {
     };
     put(sc);
     await this.saveScene(sc.id, put);
+    if (this.lib.get(assetId)?.moods?.includes(this.t.moodGap?.mood ?? "")) this.t.moodGap = null;
     this.forcedNext = assetId;
     await this.playNext({ fadeOut: this.fade("track"), fadeIn: this.fade("track") }, "New take crossfading in");
   }
