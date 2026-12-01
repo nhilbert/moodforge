@@ -1,0 +1,455 @@
+// Live controller: turns single taps into engine calls, following the transition table in
+// docs/domain-model.md. Holds LiveState (persisted locally so a reload resumes) and the
+// feedback/play history used for selection.
+
+import {
+  T, emptyHistory, levels, newId, nextInSequence, pickNext,
+  type AmbienceElement, type Asset, type GameState, type History, type Scene, type SessionEvent,
+  type Soundscape, type Verdict, type Weights,
+} from "@moodforge/domain";
+import { AudioEngine } from "../audio/engine";
+import * as db from "../store/db";
+import type { Library } from "../store/library";
+
+export interface LiveState {
+  sceneId: string | null;
+  state: GameState;
+  mood: string;
+  weights: Weights;
+  mode: "tri" | "xf";
+  xf: number; // music(0) .. ambience(1), slider mode
+  fxFixed: number; // sounds level in slider mode
+  main: number;
+  soundscapeId: string | null;
+  /** Scene whose soundscape is playing; differs from sceneId when held from another place. */
+  scapeSceneId: string | null;
+  held: boolean;
+  elOn: Record<string, boolean>;
+  elLevel: Record<string, number>;
+  extra: AmbienceElement[];
+  rated: Record<string, 1 | -1>;
+}
+
+export interface Transient {
+  started: boolean;
+  nowPlaying: string | null;
+  position: number;
+  duration: number;
+  returnAt: number | null; // success auto-return, epoch ms
+  hold: boolean;
+  silenced: 0 | 1 | 2;
+  transition: { text: string; until: number } | null;
+  toast: { text: string; at: number } | null;
+  pinged: Record<string, number>; // element id -> epoch ms of last spot
+  flash: { key: number; at: number } | null;
+}
+
+const LS_KEY = "moodforge.live.v1";
+
+const DEFAULT: LiveState = {
+  sceneId: null, state: "normal", mood: "Mystery",
+  weights: [0.36, 0.44, 0.2], mode: "tri", xf: 0.45, fxFixed: 0.8, main: 0.7,
+  soundscapeId: null, scapeSceneId: null, held: false, elOn: {}, elLevel: {}, extra: [], rated: {},
+};
+
+export class LiveController {
+  s: LiveState;
+  t: Transient = {
+    started: false, nowPlaying: null, position: 0, duration: 0, returnAt: null, hold: false,
+    silenced: 0, transition: null, toast: null, pinged: {}, flash: null,
+  };
+  scenes: Scene[] = [];
+  readonly sessionId = newId();
+  private engine: AudioEngine | null = null;
+  private listeners = new Set<() => void>();
+  private history: History = emptyHistory();
+  private slotExcluded = new Map<string, Set<string>>();
+  private errorStreak = 0;
+  private playStart = 0;
+
+  constructor(readonly lib: Library) {
+    let saved: Partial<LiveState> = {};
+    try { saved = JSON.parse(localStorage.getItem(LS_KEY) || "{}"); } catch { /* fresh start */ }
+    this.s = { ...DEFAULT, ...saved };
+  }
+
+  // ---------------------------------------------------------------- plumbing
+
+  subscribe(f: () => void) { this.listeners.add(f); return () => { this.listeners.delete(f); }; }
+  private changed(persist = true) {
+    if (persist) { try { localStorage.setItem(LS_KEY, JSON.stringify(this.s)); } catch { /* storage full or blocked */ } }
+    for (const f of this.listeners) f();
+  }
+  toast(text: string) { this.t.toast = { text, at: Date.now() }; this.changed(false); }
+  private log(event: SessionEvent) {
+    void db.events.add({ id: newId(), session_id: this.sessionId, at: Date.now(), event }).catch(() => undefined);
+  }
+
+  get engineRef() { return this.engine; }
+  scene(id = this.s.sceneId) { return this.scenes.find((s) => s.id === id) ?? null; }
+  get current() { return this.scene(); }
+
+  setScenes(scenes: Scene[]) {
+    this.scenes = scenes;
+    if (!this.scene()) {
+      this.s.sceneId = scenes[0]?.id ?? null;
+      this.s.mood = scenes[0]?.default_mood ?? this.s.mood;
+      this.s.soundscapeId = null;
+    }
+    this.changed();
+  }
+
+  /** Current soundscape definition including live-added parts. */
+  soundscape(): Soundscape | null {
+    const sc = this.scene(this.s.scapeSceneId) ?? this.current;
+    const base = sc?.soundscapes.find((x) => x.id === this.s.soundscapeId) ?? sc?.soundscapes[0];
+    if (!base) return null;
+    return { ...base, elements: [...base.elements, ...this.s.extra] };
+  }
+
+  elementOn(el: AmbienceElement) { return this.s.elOn[el.id] ?? el.default_on; }
+  elementLevel(el: AmbienceElement) { return this.s.elLevel[el.id] ?? el.level; }
+
+  layerLevels(): Weights {
+    if (this.s.mode === "tri") return levels(this.s.weights);
+    const x = this.s.xf;
+    return [Math.min(1, 2 * (1 - x)), Math.min(1, 2 * x), this.s.fxFixed];
+  }
+
+  // ---------------------------------------------------------------- start
+
+  /** Must run from a user gesture (autoplay policy). */
+  async start() {
+    if (!this.engine) {
+      this.engine = new AudioEngine({ blob: (id) => this.lib.blob(id) });
+      this.engine.on((e) => {
+        if (e.type === "track-ending") void this.onTrackEnding(e.assetId);
+        else if (e.type === "track-ended") void this.onTrackEnding(e.assetId, true);
+        else if (e.type === "track-error") void this.onTrackError(e.assetId);
+        else if (e.type === "spot") { this.t.pinged[e.elementId] = Date.now(); this.changed(false); }
+        else if (e.type === "tick") this.onTick();
+      });
+    }
+    await this.engine.resume();
+    this.applyLevels();
+    this.engine.setMaster(this.s.main);
+    this.t.started = true;
+    this.t.silenced = 0;
+    this.engine.unfade(0.3);
+    await this.startSceneAudio(T.sceneMusicFadeIn, T.sceneAmbienceCrossfade / 2);
+  }
+
+  private async startSceneAudio(musicIn: number, ambIn: number) {
+    const sc = this.current;
+    if (!sc || !this.engine) return;
+    this.preloadPads(sc);
+    await Promise.all([
+      this.playNext({ fadeOut: 0.5, fadeIn: musicIn }),
+      this.applySoundscape(ambIn),
+    ]);
+  }
+
+  private preloadPads(sc: Scene) {
+    void this.engine?.preload(sc.pads.map((p) => p.asset_id).filter((x): x is string => !!x));
+  }
+
+  private async applySoundscape(secs: number) {
+    const sc = this.soundscape();
+    if (!this.engine) return;
+    if (sc) { this.s.soundscapeId = sc.id; this.s.scapeSceneId ??= this.s.sceneId; }
+    const on: Record<string, boolean> = {};
+    const lv: Record<string, number> = {};
+    for (const el of sc?.elements ?? []) { on[el.id] = this.elementOn(el); lv[el.id] = this.elementLevel(el); }
+    await this.engine.setSoundscape(sc, secs, on, lv);
+  }
+
+  // ---------------------------------------------------------------- music selection
+
+  private slotKey(state = this.s.state) { return `${this.s.sceneId}:${state}`; }
+
+  /** Slot resolution, reduced to what exists in this step: scene slot, else the scene's normal slot. */
+  private candidates(): { state: GameState; ids: string[]; mode: "sequence" | "shuffle" } {
+    const sc = this.current;
+    const slot = sc?.slots.find((x) => x.state === this.s.state);
+    const ok = (ids: string[]) => ids.filter((id) => this.lib.get(id)?.status === "active");
+    if (slot && ok(slot.pins).length) return { state: this.s.state, ids: ok(slot.pins), mode: slot.mode };
+    const normal = sc?.slots.find((x) => x.state === "normal");
+    return { state: "normal", ids: ok(normal?.pins ?? []), mode: normal?.mode ?? "shuffle" };
+  }
+
+  private choose(): Asset | undefined {
+    const c = this.candidates();
+    const h: History = { ...this.history, excluded: this.slotExcluded.get(this.slotKey(c.state)) ?? new Set() };
+    const cur = this.t.nowPlaying ?? undefined;
+    const id = c.mode === "sequence"
+      ? nextInSequence(c.ids, h, cur)
+      : pickNext(c.ids.map((id) => ({ id, moods: this.lib.get(id)?.moods })), this.s.mood, h, Date.now(), cur)?.id;
+    return this.lib.get(id);
+  }
+
+  private async playNext(o: { fadeOut: number; fadeIn: number; delay?: number }, label?: string) {
+    if (!this.engine) return;
+    this.logPlayed();
+    const prev = this.lib.get(this.t.nowPlaying)?.title;
+    const next = this.choose();
+    this.t.nowPlaying = next?.id ?? null;
+    this.t.position = 0;
+    this.t.duration = (next?.duration_ms ?? 0) / 1000;
+    this.playStart = Date.now();
+    if (next) this.history.played.push({ id: next.id, at: Date.now() });
+    const secs = (o.delay ?? 0) + o.fadeIn;
+    if (prev && next) this.transition(label ?? `Music crossfading over the ambience from "${prev}"`, secs);
+    this.changed();
+    await this.engine.playMusic(next?.id ?? null, o);
+  }
+
+  private logPlayed() {
+    const id = this.t.nowPlaying;
+    if (!id || !this.s.sceneId) return;
+    const played_ms = Date.now() - this.playStart;
+    const st = this.history.stats.get(id) ?? { ups: 0, downs: 0, skips: 0, plays: 0 };
+    st.plays++;
+    this.history.stats.set(id, st);
+    this.log({ type: "play", asset_id: id, scene_id: this.s.sceneId, layer: "music", played_ms });
+  }
+
+  private transition(text: string, secs: number) {
+    this.t.transition = { text, until: Date.now() + secs * 1000 };
+  }
+
+  private async onTrackEnding(assetId: string, ended = false) {
+    if (assetId !== this.t.nowPlaying || this.t.silenced === 2) return;
+    this.errorStreak = 0;
+    // A success stinger plays to its end, then music returns to normal.
+    if (this.s.state === "success") {
+      if (!ended) return;
+      if (!this.t.hold) return this.leaveSuccess();
+    }
+    await this.playNext(ended ? { fadeOut: 0.2, fadeIn: 2 } : { fadeOut: T.nextTrackCrossfade, fadeIn: T.nextTrackCrossfade });
+  }
+
+  private async onTrackError(assetId: string) {
+    const a = this.lib.get(assetId);
+    this.toast(`Cannot play "${a?.title ?? assetId}"`);
+    if (++this.errorStreak > 3) { this.errorStreak = 0; return; }
+    const ex = this.slotExcluded.get(this.slotKey()) ?? new Set<string>();
+    ex.add(assetId);
+    this.slotExcluded.set(this.slotKey(), ex);
+    await this.playNext({ fadeOut: 0.2, fadeIn: 2 });
+  }
+
+  private onTick() {
+    const np = this.engine?.nowPlaying;
+    if (np && np.assetId === this.t.nowPlaying) {
+      this.t.position = np.position;
+      if (np.duration) this.t.duration = np.duration;
+    }
+    if (this.t.returnAt && !this.t.hold && Date.now() >= this.t.returnAt) void this.leaveSuccess();
+    if (this.t.transition && Date.now() > this.t.transition.until) this.t.transition = null;
+    this.changed(false);
+  }
+
+  // ---------------------------------------------------------------- actions
+
+  async setScene(id: string) {
+    if (id === this.s.sceneId) return;
+    const sc = this.scene(id);
+    if (!sc) return;
+    this.s.sceneId = id;
+    this.s.state = "normal";
+    this.s.mood = sc.default_mood;
+    this.t.returnAt = null;
+    this.t.hold = false;
+    this.log({ type: "scene", scene_id: id });
+    if (!this.s.held) {
+      this.s.soundscapeId = sc.soundscapes[0]?.id ?? null;
+      this.s.scapeSceneId = id;
+      this.s.extra = [];
+    }
+    this.toast(`Scene: ${sc.name}`);
+    if (!this.engine || !this.t.started) { this.changed(); return; }
+    this.preloadPads(sc);
+    await Promise.all([
+      this.playNext({ fadeOut: T.sceneMusicFadeOut, delay: T.sceneMusicFadeOut, fadeIn: T.sceneMusicFadeIn }, "Scene change: music fades out, ambience carries over"),
+      this.s.held ? Promise.resolve() : this.applySoundscape(T.sceneAmbienceCrossfade),
+    ]);
+  }
+
+  async nextScene() {
+    const i = this.scenes.findIndex((s) => s.id === this.s.sceneId);
+    const n = this.scenes[i + 1];
+    if (n) await this.setScene(n.id);
+  }
+
+  async setState(st: GameState) {
+    if (st === this.s.state && st !== "success") return;
+    const from = this.s.state;
+    this.s.state = st;
+    this.t.hold = false;
+    this.t.returnAt = st === "success" ? Date.now() + T.successReturn * 1000 : null;
+    this.log({ type: "state", state: st });
+    if (from === "success" && st === "normal") { await this.playNext({ fadeOut: T.stateCrossfade, fadeIn: T.stateCrossfade }); return; }
+    await this.playNext({ fadeOut: T.stateCrossfade, fadeIn: T.stateCrossfade }, `${st[0].toUpperCase() + st.slice(1)}: music crossfading`);
+  }
+
+  private async leaveSuccess() {
+    if (this.s.state !== "success") return;
+    this.t.returnAt = null;
+    this.s.state = "normal";
+    this.log({ type: "state", state: "normal" });
+    this.toast("Back to Normal");
+    await this.playNext({ fadeOut: T.stateCrossfade, fadeIn: T.stateCrossfade });
+  }
+
+  holdSuccess() { this.t.hold = true; this.t.returnAt = null; this.changed(false); }
+
+  async setMood(m: string) {
+    if (m === this.s.mood) return;
+    this.s.mood = m;
+    this.log({ type: "mood", mood: m });
+    this.toast(`Playlist re-ranked for ${m}`);
+    await this.playNext({ fadeOut: T.moodCrossfade, fadeIn: T.moodCrossfade });
+  }
+
+  private feedback(verdict: Verdict) {
+    const id = this.t.nowPlaying;
+    if (!id || !this.s.sceneId) return;
+    const st = this.history.stats.get(id) ?? { ups: 0, downs: 0, skips: 0, plays: 0 };
+    if (verdict === "up") st.ups++; else if (verdict === "down") st.downs++; else st.skips++;
+    this.history.stats.set(id, st);
+    this.log({
+      type: "feedback", asset_id: id, scene_id: this.s.sceneId, state: this.s.state, mood: this.s.mood,
+      verdict, position_ms: Math.round(this.t.position * 1000),
+    });
+  }
+
+  async skip(silent = false) {
+    if (!this.engine || !this.t.started) return;
+    this.feedback("skip");
+    if (this.s.state === "success") { this.s.state = "normal"; this.t.returnAt = null; }
+    const gap = T.skipGap[0] + Math.random() * (T.skipGap[1] - T.skipGap[0]);
+    this.engine.bridge(T.skipAmbienceBoostDb, T.skipFadeOut + gap + 0.5);
+    if (!silent) this.toast("Skipped: ambience carries the gap");
+    await this.playNext({ fadeOut: T.skipFadeOut, delay: T.skipFadeOut + gap, fadeIn: T.skipFadeIn }, "Skip: ambience bridges the gap");
+  }
+
+  async rate(v: 1 | -1) {
+    const id = this.t.nowPlaying;
+    if (!id) return;
+    if (this.s.rated[id] === v) { delete this.s.rated[id]; this.changed(); return; }
+    this.s.rated[id] = v;
+    if (v === 1) { this.feedback("up"); this.toast("Noted: more like this"); this.changed(); return; }
+    this.feedback("down");
+    const key = this.slotKey(this.candidates().state);
+    const ex = this.slotExcluded.get(key) ?? new Set<string>();
+    ex.add(id);
+    this.slotExcluded.set(key, ex);
+    this.toast("Noted: not in this scene again");
+    await this.skip(true);
+  }
+
+  // ---- ambience
+
+  async toggleElement(id: string) {
+    const el = this.soundscape()?.elements.find((e) => e.id === id);
+    if (!el) return;
+    const on = !this.elementOn(el);
+    this.s.elOn[id] = on;
+    this.toast(`${el.label} ${on ? "fading in" : "fading out"}`);
+    this.changed();
+    await this.engine?.setElement({ ...el, level: this.elementLevel(el) }, on);
+  }
+
+  setElementLevel(id: string, v: number) {
+    this.s.elLevel[id] = v;
+    this.engine?.setElementLevel(id, v);
+    this.changed();
+  }
+
+  async switchSoundscape(sceneId: string, scapeId: string) {
+    if (scapeId === this.s.soundscapeId) return;
+    const sc = this.scene(sceneId);
+    const scape = sc?.soundscapes.find((x) => x.id === scapeId);
+    if (!scape) return;
+    this.s.soundscapeId = scapeId;
+    this.s.scapeSceneId = sceneId;
+    this.s.extra = [];
+    // Held only when taken from another place: a bed of the current scene follows scene changes.
+    this.s.held = sceneId !== this.s.sceneId;
+    this.log({ type: "soundscape", soundscape_id: scapeId, held: this.s.held });
+    this.toast(`Ambience crossfading to "${scape.name}"`);
+    this.changed();
+    await this.applySoundscape(T.soundscapeCrossfade);
+  }
+
+  /** Release a held soundscape and take the current scene's default. */
+  async releaseSoundscape() {
+    const sc = this.current;
+    if (!sc?.soundscapes[0]) return;
+    this.s.held = false;
+    this.s.soundscapeId = sc.soundscapes[0].id;
+    this.s.scapeSceneId = sc.id;
+    this.s.extra = [];
+    this.changed();
+    await this.applySoundscape(T.soundscapeCrossfade);
+  }
+
+  async addElement(a: Asset) {
+    const el: AmbienceElement = {
+      id: newId(), label: a.title, type: a.kind === "ambience_spot" ? "occasional" : "continuous",
+      assets: [a.id], default_on: true, level: 0.6,
+      interval_s: a.kind === "ambience_spot" ? [6, 20] : undefined, pan_range: 0.7,
+    };
+    this.s.extra = [...this.s.extra, el];
+    this.s.elOn[el.id] = true;
+    this.toast(`${a.title} added, fading in`);
+    this.changed();
+    await this.engine?.setElement(el, true);
+  }
+
+  // ---- fx
+
+  async fx(assetId: string | null, key?: number) {
+    if (!assetId) return;
+    if (!this.t.started) await this.start();
+    if (key) { this.t.flash = { key, at: Date.now() }; this.changed(false); }
+    const ok = await this.engine?.playFx(assetId);
+    if (!ok) this.toast("Sound not available locally");
+  }
+
+  async pad(key: number) {
+    const p = this.current?.pads.find((x) => x.key === key);
+    if (p) await this.fx(p.asset_id, key);
+  }
+
+  // ---- levels
+
+  applyLevels() { this.engine?.setLayerLevels(this.layerLevels()); }
+  setWeights(w: Weights) { this.s.weights = w; this.applyLevels(); this.changed(); }
+  setMode(m: "tri" | "xf") { this.s.mode = m; this.applyLevels(); this.changed(); }
+  setXf(v: number) { this.s.xf = v; this.applyLevels(); this.changed(); }
+  setFxFixed(v: number) { this.s.fxFixed = v; this.applyLevels(); this.changed(); }
+  setMain(v: number) { this.s.main = v; this.engine?.setMaster(v); this.changed(); }
+
+  // ---- silence
+
+  /** First press: fade all over 2 s. Second press: hard stop. */
+  silence() {
+    if (!this.engine) return;
+    if (this.t.silenced === 0) { this.engine.fadeAll(T.silenceFade); this.t.silenced = 1; this.toast("Silence: fading out. Press again to stop."); }
+    else if (this.t.silenced === 1) { this.engine.hardStop(); this.t.silenced = 2; this.t.nowPlaying = null; this.toast("Stopped"); }
+    this.changed(false);
+  }
+
+  async resumeFromSilence() {
+    if (!this.engine) return;
+    const was = this.t.silenced;
+    this.t.silenced = 0;
+    this.engine.unfade(was === 2 ? 0.3 : T.silenceFade);
+    if (was === 2) await this.startSceneAudio(T.sceneMusicFadeIn, T.sceneAmbienceCrossfade / 2);
+    this.changed(false);
+  }
+
+  /** Re-read scene data after edits in setup; keeps playing what plays. */
+  async reloadAmbience() { if (this.t.started) await this.applySoundscape(1); }
+}

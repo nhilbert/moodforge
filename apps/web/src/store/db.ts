@@ -1,0 +1,122 @@
+// Local store (architecture.md, "Local store"): IndexedDB for metadata and the session
+// event log, OPFS (Origin Private File System) for audio files. Nothing leaves the browser.
+
+import type { Asset, LoggedEvent, Scene } from "@moodforge/domain";
+
+const DB_NAME = "moodforge";
+const DB_VERSION = 1;
+
+export interface Setup {
+  id: "current";
+  name: string;
+  scenes: Scene[];
+}
+
+let dbp: Promise<IDBDatabase> | null = null;
+
+function db(): Promise<IDBDatabase> {
+  if (!dbp)
+    dbp = new Promise((res, rej) => {
+      const r = indexedDB.open(DB_NAME, DB_VERSION);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        d.createObjectStore("assets", { keyPath: "id" });
+        d.createObjectStore("setup", { keyPath: "id" });
+        d.createObjectStore("events", { keyPath: "id" });
+        // Fallback for audio blobs when OPFS is unavailable.
+        d.createObjectStore("blobs");
+      };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+  return dbp;
+}
+
+function req<T>(r: IDBRequest<T>): Promise<T> {
+  return new Promise((res, rej) => {
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+
+async function store(name: string, mode: IDBTransactionMode = "readonly") {
+  return (await db()).transaction(name, mode).objectStore(name);
+}
+
+export const assets = {
+  all: async (): Promise<Asset[]> => req((await store("assets")).getAll()),
+  put: async (a: Asset) => req((await store("assets", "readwrite")).put(a)),
+  delete: async (id: string) => req((await store("assets", "readwrite")).delete(id)),
+};
+
+export const setup = {
+  get: async (): Promise<Setup | undefined> => req((await store("setup")).get("current")),
+  put: async (s: Setup) => req((await store("setup", "readwrite")).put(s)),
+};
+
+export const events = {
+  add: async (e: LoggedEvent) => req((await store("events", "readwrite")).put(e)),
+  all: async (): Promise<LoggedEvent[]> => req((await store("events")).getAll()),
+};
+
+// ---- audio files ----
+
+async function opfsDir(): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    const root = await navigator.storage.getDirectory();
+    return await root.getDirectoryHandle("audio", { create: true });
+  } catch {
+    return null;
+  }
+}
+
+export const files = {
+  async put(name: string, blob: Blob): Promise<void> {
+    const dir = await opfsDir();
+    if (dir) {
+      const fh = await dir.getFileHandle(name, { create: true });
+      const w = await fh.createWritable();
+      await w.write(blob);
+      await w.close();
+      return;
+    }
+    await req((await store("blobs", "readwrite")).put(blob, name));
+  },
+  async get(name: string): Promise<Blob | undefined> {
+    const dir = await opfsDir();
+    if (dir) {
+      try {
+        return await (await dir.getFileHandle(name)).getFile();
+      } catch {
+        /* fall through to IndexedDB */
+      }
+    }
+    return req((await store("blobs")).get(name));
+  },
+  async delete(name: string): Promise<void> {
+    const dir = await opfsDir();
+    if (dir) await dir.removeEntry(name).catch(() => undefined);
+    await req((await store("blobs", "readwrite")).delete(name));
+  },
+};
+
+export async function clearAll(): Promise<void> {
+  const d = await db();
+  for (const n of ["assets", "setup", "events", "blobs"]) await req(d.transaction(n, "readwrite").objectStore(n).clear());
+  try {
+    const root = await navigator.storage.getDirectory();
+    await root.removeEntry("audio", { recursive: true });
+  } catch {
+    /* nothing stored */
+  }
+}
+
+/** Ask the browser not to evict our storage. Result shown in the status pill. */
+export async function requestPersistence(): Promise<boolean> {
+  try {
+    if (await navigator.storage.persisted()) return true;
+    return await navigator.storage.persist();
+  } catch {
+    return false;
+  }
+}

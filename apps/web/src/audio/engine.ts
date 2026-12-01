@@ -1,0 +1,449 @@
+// Audio engine (architecture.md, "Audio engine"): plain Web Audio, no Tone.js.
+//
+//   music voices ─┐
+//                 ├─ musicBus ─┐
+//   soundscapes ─ ambBoost ─ ambienceBus ─┼─ silence ─ master ─ destination
+//   fx voices ────── fxBus ─┘
+//
+// Music streams through <audio> elements (a 3 min track decoded to a buffer would take
+// ~60 MB); ambience and fx are decoded buffers so they start instantly and loop cleanly.
+
+import {
+  T, dbToGain, faderToGain, nextSpotDelay, nextTake, spotGainJitter, spotPan,
+  type AmbienceElement, type Layer, type Soundscape,
+} from "@moodforge/domain";
+import { fade, glide } from "./fade";
+
+export interface AssetSource {
+  /** Blob of a locally stored asset. */
+  blob(assetId: string): Promise<Blob | undefined>;
+}
+
+type Listener = (e: EngineEvent) => void;
+export type EngineEvent =
+  | { type: "track-ending"; assetId: string }
+  | { type: "track-ended"; assetId: string }
+  | { type: "track-error"; assetId: string }
+  | { type: "spot"; elementId: string }
+  | { type: "tick" };
+
+// ---------------------------------------------------------------- music
+
+class MusicVoice {
+  readonly el: HTMLAudioElement;
+  readonly gain: GainNode;
+  private src: MediaElementAudioSourceNode;
+  private url: string;
+  endingSent = false;
+  stopped = false;
+
+  constructor(private ctx: AudioContext, out: AudioNode, readonly assetId: string, blob: Blob) {
+    this.url = URL.createObjectURL(blob);
+    this.el = new Audio();
+    this.el.preload = "auto";
+    this.el.src = this.url;
+    this.src = ctx.createMediaElementSource(this.el);
+    this.gain = ctx.createGain();
+    this.gain.gain.value = 0;
+    this.src.connect(this.gain).connect(out);
+  }
+
+  get position() { return this.el.currentTime || 0; }
+  get duration() { return Number.isFinite(this.el.duration) ? this.el.duration : 0; }
+
+  async start(fadeIn: number, delay = 0) {
+    if (delay > 0) await new Promise((r) => setTimeout(r, delay * 1000));
+    if (this.stopped) return;
+    fade(this.ctx, this.gain.gain, 1, fadeIn);
+    await this.el.play();
+  }
+
+  stop(fadeOut: number) {
+    if (this.stopped) return;
+    this.stopped = true;
+    fade(this.ctx, this.gain.gain, 0, fadeOut);
+    setTimeout(() => this.dispose(), fadeOut * 1000 + 100);
+  }
+
+  dispose() {
+    this.stopped = true;
+    this.el.pause();
+    this.src.disconnect();
+    this.gain.disconnect();
+    this.el.removeAttribute("src");
+    this.el.load();
+    URL.revokeObjectURL(this.url);
+  }
+}
+
+// ---------------------------------------------------------------- ambience
+
+class ElementPlayer {
+  readonly out: GainNode;
+  private sources = new Set<AudioBufferSourceNode>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private lastTake: string | undefined;
+  /** Epoch ms of the next spot sound (occasional elements), for the UI countdown. */
+  nextAt = 0;
+  on = false;
+  level: number;
+
+  constructor(private eng: AudioEngine, dest: AudioNode, readonly el: AmbienceElement) {
+    this.out = eng.ctx.createGain();
+    this.out.gain.value = 0;
+    this.out.connect(dest);
+    this.level = el.level;
+  }
+
+  private target() { return faderToGain(this.level); }
+
+  async setOn(on: boolean, secs: number = T.elementFade) {
+    if (on === this.on) return;
+    this.on = on;
+    if (on) {
+      await this.run();
+      fade(this.eng.ctx, this.out.gain, this.target(), secs);
+    } else {
+      fade(this.eng.ctx, this.out.gain, 0, secs);
+      const gen = ++this.generation;
+      setTimeout(() => { if (!this.on && gen === this.generation) this.halt(); }, secs * 1000 + 100);
+    }
+  }
+  private generation = 0;
+
+  setLevel(v: number) {
+    this.level = v;
+    if (this.on) glide(this.eng.ctx, this.out.gain, this.target());
+  }
+
+  private async run() {
+    this.halt();
+    const gen = ++this.generation;
+    if (this.el.type === "continuous") await this.playTake(gen, true);
+    else this.scheduleSpot(gen, true);
+  }
+
+  private async playTake(gen: number, first: boolean) {
+    const id = nextTake(this.el.assets, this.lastTake);
+    if (!id || gen !== this.generation || !this.on) return;
+    this.lastTake = id;
+    const buf = await this.eng.buffer(id);
+    if (!buf || gen !== this.generation || !this.on) return;
+    const ctx = this.eng.ctx;
+    const xf = Math.min(T.bedCrossfade, buf.duration / 4);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const g = ctx.createGain();
+    src.connect(g).connect(this.out);
+    this.sources.add(src);
+    src.onended = () => { this.sources.delete(src); g.disconnect(); };
+    // First take starts at a random point so two elements never begin in lockstep.
+    const offset = first ? Math.random() * Math.max(0, buf.duration - 2 * xf) : 0;
+    const remaining = buf.duration - offset;
+    if (this.el.assets.length === 1 && buf.duration < 4 * T.bedCrossfade) {
+      // Very short single take: native looping is the only sensible option.
+      src.loop = true;
+      g.gain.value = 1;
+      src.start(0, offset);
+      return;
+    }
+    g.gain.value = first ? 1 : 0;
+    src.start(0, offset);
+    if (!first) fade(ctx, g.gain, 1, xf);
+    // Hand over to the next take `xf` seconds before this one ends.
+    const handover = Math.max(0.5, remaining - xf);
+    this.timer = setTimeout(() => {
+      if (gen !== this.generation) return;
+      fade(ctx, g.gain, 0, xf);
+      void this.playTake(gen, false);
+    }, handover * 1000);
+  }
+
+  private scheduleSpot(gen: number, first: boolean) {
+    const iv = this.el.interval_s ?? [8, 20];
+    // First spot comes sooner so a freshly switched-on element is audible quickly.
+    const delay = first ? nextSpotDelay([Math.min(2, iv[0]), iv[0]]) : nextSpotDelay(iv);
+    this.nextAt = Date.now() + delay * 1000;
+    this.timer = setTimeout(async () => {
+      if (gen !== this.generation || !this.on) return;
+      await this.fireSpot();
+      this.scheduleSpot(gen, false);
+    }, delay * 1000);
+  }
+
+  private async fireSpot() {
+    const id = nextTake(this.el.assets, this.lastTake);
+    if (!id) return;
+    this.lastTake = id;
+    const buf = await this.eng.buffer(id);
+    if (!buf) return;
+    const ctx = this.eng.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    const g = ctx.createGain();
+    g.gain.value = spotGainJitter();
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = spotPan(this.el.pan_range ?? 0.7);
+    src.connect(g).connect(pan).connect(this.out);
+    this.sources.add(src);
+    src.onended = () => { this.sources.delete(src); pan.disconnect(); };
+    src.start();
+    this.eng.emit({ type: "spot", elementId: this.el.id });
+  }
+
+  halt() {
+    this.generation++;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    for (const s of this.sources) { try { s.stop(); } catch { /* already stopped */ } }
+    this.sources.clear();
+  }
+
+  dispose() {
+    this.on = false;
+    this.halt();
+    this.out.disconnect();
+  }
+}
+
+export class SoundscapePlayer {
+  readonly out: GainNode;
+  readonly elements = new Map<string, ElementPlayer>();
+
+  constructor(private eng: AudioEngine, dest: AudioNode, readonly scape: Soundscape) {
+    this.out = eng.ctx.createGain();
+    this.out.gain.value = 0;
+    this.out.connect(dest);
+  }
+
+  async start(on: Record<string, boolean>, levels: Record<string, number>, secs: number) {
+    for (const el of this.scape.elements) this.add(el, on[el.id] ?? el.default_on, levels[el.id]);
+    await Promise.all(
+      [...this.elements.values()].filter((p) => p.on === false && (on[p.el.id] ?? p.el.default_on))
+        .map((p) => p.setOn(true, 0.05)),
+    );
+    fade(this.eng.ctx, this.out.gain, 1, secs);
+  }
+
+  add(el: AmbienceElement, _on = true, level?: number) {
+    if (this.elements.has(el.id)) return this.elements.get(el.id)!;
+    const p = new ElementPlayer(this.eng, this.out, el);
+    if (level !== undefined) p.level = level;
+    this.elements.set(el.id, p);
+    return p;
+  }
+
+  stop(secs: number) {
+    fade(this.eng.ctx, this.out.gain, 0, secs);
+    setTimeout(() => this.dispose(), secs * 1000 + 150);
+  }
+
+  dispose() {
+    for (const p of this.elements.values()) p.dispose();
+    this.elements.clear();
+    this.out.disconnect();
+  }
+}
+
+// ---------------------------------------------------------------- engine
+
+export class AudioEngine {
+  readonly ctx: AudioContext;
+  readonly master: GainNode;
+  readonly silence: GainNode;
+  readonly bus: Record<Layer, GainNode>;
+  readonly meter: Record<Layer, AnalyserNode>;
+  /** Extra ambience gain used as the "bridge" during skips. */
+  readonly ambBoost: GainNode;
+
+  private music: MusicVoice[] = [];
+  private scape: SoundscapePlayer | null = null;
+  private fxVoices = new Set<AudioBufferSourceNode>();
+  private buffers = new Map<string, Promise<AudioBuffer | undefined>>();
+  private listeners = new Set<Listener>();
+  private tickTimer: ReturnType<typeof setInterval>;
+
+  constructor(private source: AssetSource) {
+    const ctx = new AudioContext({ latencyHint: "playback" });
+    this.ctx = ctx;
+    this.master = ctx.createGain();
+    this.silence = ctx.createGain();
+    this.ambBoost = ctx.createGain();
+    this.silence.connect(this.master).connect(ctx.destination);
+    const mk = (): GainNode => ctx.createGain();
+    this.bus = { music: mk(), ambience: mk(), fx: mk() };
+    this.meter = { music: ctx.createAnalyser(), ambience: ctx.createAnalyser(), fx: ctx.createAnalyser() };
+    for (const l of ["music", "ambience", "fx"] as Layer[]) {
+      this.bus[l].connect(this.silence);
+      this.bus[l].connect(this.meter[l]);
+      this.meter[l].fftSize = 2048;
+    }
+    this.ambBoost.connect(this.bus.ambience);
+    this.tickTimer = setInterval(() => this.tick(), 250);
+  }
+
+  on(f: Listener) { this.listeners.add(f); return () => this.listeners.delete(f); }
+  emit(e: EngineEvent) { for (const f of this.listeners) f(e); }
+
+  async resume() { if (this.ctx.state !== "running") await this.ctx.resume(); }
+
+  // ---- buffers
+
+  buffer(id: string): Promise<AudioBuffer | undefined> {
+    let p = this.buffers.get(id);
+    if (!p) {
+      p = (async () => {
+        const b = await this.source.blob(id);
+        if (!b) return undefined;
+        try {
+          return await this.ctx.decodeAudioData(await b.arrayBuffer());
+        } catch {
+          return undefined;
+        }
+      })();
+      this.buffers.set(id, p);
+    }
+    return p;
+  }
+
+  preload(ids: string[]) { return Promise.all(ids.map((id) => this.buffer(id))); }
+
+  // ---- levels
+
+  setLayerLevels(levels: [number, number, number]) {
+    (["music", "ambience", "fx"] as Layer[]).forEach((l, i) => glide(this.ctx, this.bus[l].gain, faderToGain(levels[i])));
+  }
+
+  setMaster(v: number) { glide(this.ctx, this.master.gain, faderToGain(v)); }
+
+  // ---- music
+
+  get nowPlaying(): { assetId: string; position: number; duration: number } | null {
+    const v = this.music.filter((m) => !m.stopped).at(-1);
+    return v ? { assetId: v.assetId, position: v.position, duration: v.duration } : null;
+  }
+
+  /**
+   * Play a track. Running voices fade out over `fadeOut`; the new one starts `delay`
+   * seconds from now and fades in over `fadeIn`. A crossfade is delay = 0; a gap after
+   * the fade-out is delay = fadeOut + gap.
+   */
+  async playMusic(assetId: string | null, o: { fadeOut: number; fadeIn: number; delay?: number }) {
+    for (const v of this.music) v.stop(o.fadeOut);
+    this.music = this.music.filter((v) => !v.stopped);
+    if (!assetId) return;
+    const blob = await this.source.blob(assetId);
+    if (!blob) { this.emit({ type: "track-error", assetId }); return; }
+    const v = new MusicVoice(this.ctx, this.bus.music, assetId, blob);
+    v.el.onended = () => { if (!v.stopped) this.emit({ type: "track-ended", assetId }); };
+    v.el.onerror = () => { if (!v.stopped) this.emit({ type: "track-error", assetId }); };
+    this.music.push(v);
+    try {
+      await v.start(o.fadeIn, o.delay ?? 0);
+    } catch {
+      this.emit({ type: "track-error", assetId });
+    }
+  }
+
+  stopMusic(secs: number) { for (const v of this.music) v.stop(secs); this.music = []; }
+
+  /** Lift ambience by `db` for `secs` (skip bridge), with short ramps. */
+  bridge(db: number, secs: number) {
+    fade(this.ctx, this.ambBoost.gain, dbToGain(db), 0.8);
+    setTimeout(() => fade(this.ctx, this.ambBoost.gain, 1, 1.5), secs * 1000);
+  }
+
+  private tick() {
+    for (const v of this.music) {
+      if (v.stopped || v.endingSent || !v.duration) continue;
+      if (v.duration - v.position <= T.trackLeadOut) {
+        v.endingSent = true;
+        this.emit({ type: "track-ending", assetId: v.assetId });
+      }
+    }
+    this.emit({ type: "tick" });
+  }
+
+  // ---- ambience
+
+  get soundscape() { return this.scape; }
+
+  async setSoundscape(
+    s: Soundscape | null,
+    secs: number,
+    on: Record<string, boolean> = {},
+    levels: Record<string, number> = {},
+  ) {
+    const old = this.scape;
+    if (old) old.stop(secs);
+    this.scape = null;
+    if (!s) return;
+    const p = new SoundscapePlayer(this, this.ambBoost, s);
+    this.scape = p;
+    await this.preload(s.elements.flatMap((e) => e.assets));
+    if (this.scape !== p) { p.dispose(); return; }
+    await p.start(on, levels, secs);
+  }
+
+  async setElement(el: AmbienceElement, on: boolean) {
+    if (!this.scape) return;
+    const p = this.scape.elements.get(el.id) ?? this.scape.add(el);
+    await this.preload(el.assets);
+    await p.setOn(on);
+  }
+
+  setElementLevel(id: string, v: number) { this.scape?.elements.get(id)?.setLevel(v); }
+
+  spotNextAt(id: string): number { return this.scape?.elements.get(id)?.nextAt ?? 0; }
+
+  // ---- fx
+
+  async playFx(assetId: string) {
+    const buf = await this.buffer(assetId);
+    if (!buf) return false;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(this.bus.fx);
+    this.fxVoices.add(src);
+    src.onended = () => { this.fxVoices.delete(src); src.disconnect(); };
+    src.start();
+    return true;
+  }
+
+  // ---- silence (two-stage panic)
+
+  /** Stage 1: fade everything out but keep it running underneath. */
+  fadeAll(secs: number) { fade(this.ctx, this.silence.gain, 0, secs); }
+
+  /** Undo stage 1. */
+  unfade(secs: number) { fade(this.ctx, this.silence.gain, 1, secs); }
+
+  /** Stage 2: hard stop. */
+  hardStop() {
+    this.silence.gain.cancelScheduledValues(this.ctx.currentTime);
+    this.silence.gain.setValueAtTime(0, this.ctx.currentTime);
+    for (const v of this.music) v.dispose();
+    this.music = [];
+    this.scape?.dispose();
+    this.scape = null;
+    for (const s of this.fxVoices) { try { s.stop(); } catch { /* done */ } }
+    this.fxVoices.clear();
+  }
+
+  /** RMS level of a bus in dBFS, for meters and tests. */
+  rms(l: Layer): number {
+    const a = this.meter[l];
+    const d = new Float32Array(a.fftSize);
+    a.getFloatTimeDomainData(d);
+    let s = 0;
+    for (const x of d) s += x * x;
+    const r = Math.sqrt(s / d.length);
+    return r > 0 ? 20 * Math.log10(r) : -Infinity;
+  }
+
+  dispose() {
+    clearInterval(this.tickTimer);
+    this.hardStop();
+    void this.ctx.close();
+  }
+}
