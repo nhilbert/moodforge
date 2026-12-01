@@ -195,3 +195,14 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 .setup .gen .match .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .setup .gen .b.play{padding:2px 8px;min-width:30px}
 .setup .gen select.cat{max-width:100%}
+
+/* In-app confirmation dialog (ui/Confirm.tsx) */
+dialog.ask{border:1px solid var(--b-line);border-radius:14px;padding:0;background:var(--b-card);color:var(--b-fg);width:min(440px,calc(100vw - 32px));box-shadow:0 18px 50px rgb(0 0 0 / .28)}
+dialog.ask::backdrop{background:color-mix(in oklab,var(--b-bg) 55%,transparent);backdrop-filter:blur(2px)}
+.ask-box{padding:20px 22px 18px}
+.ask-box h2{font-size:1.02rem;margin:0 0 8px;line-height:1.35}
+.ask-box p{margin:0 0 6px;color:var(--b-dim);font-size:.9rem}
+.ask-act{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.ask-b{border:1px solid var(--b-line);background:var(--b-bg);border-radius:8px;padding:7px 14px;font-size:.88rem}
+.ask-b.pri{background:var(--b-fg);color:var(--b-bg);border-color:var(--b-fg);font-weight:700}
+.ask-b.danger{background:#c2412d;color:#fff;border-color:#c2412d;font-weight:700}

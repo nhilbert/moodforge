@@ -10,6 +10,7 @@ import {
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
 import { adventures as api, assetUrl, download, health, setToken, token, type AdventureSummary, type AdventureView, type Health } from "../store/server";
+import { ask } from "./Confirm";
 
 interface Props {
   lib: Library;
@@ -152,7 +153,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual }: Props) {
     const t = tally(items);
     if (t.missing > 0) {
       const what = p ? `“${p.name}”` : "the whole adventure";
-      if (!window.confirm(`Generate ${t.missing} missing items for ${what}?\nAbout ${fmt(t.credits)} ElevenLabs credits (estimate).`)) return;
+      if (!(await ask({ title: `Generate ${t.missing} missing items for ${what}?`, body: [`About ${fmt(t.credits)} ElevenLabs credits (estimate).`], ok: `Generate ${t.missing} items` }))) return;
       await act("Starting generation…", () => api.generate(adv.id, items.filter((i) => !extra(i)?.assets.length).map((i) => i.id)));
     }
     setBusy("Waiting for generation…");
@@ -183,7 +184,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual }: Props) {
   const openLive = async () => {
     if (!plan || !adv) return;
     if (setup.scenes.length && setup.adventure_id !== adv.id &&
-      !window.confirm("The live screen currently holds scenes from the manual setup or another adventure. Replace them with this adventure?")) return;
+      !(await ask({ title: "Replace the scenes on the live screen?", body: ["The live screen currently holds scenes from the manual setup or another adventure."], ok: "Replace" }))) return;
     const local = (serverId: string) => {
       const a = Object.values(adv.extras).flatMap((x) => x.assets).find((x) => x.id === serverId);
       return a?.sha256 ? localBySha.get(a.sha256) : undefined;
@@ -307,9 +308,9 @@ export function PrepScreen({ lib, setup, save, onLive, onManual }: Props) {
             onPrompt={(i, v) => void act(null, () => api.item(adv.id, i.id, { prompt: v }))}
             onFilter={(i, v) => void act(null, () => api.item(adv.id, i.id, i.layer === "music" ? { mood: v } : { category: v }))}
             onRemove={(i) => void act(null, () => api.item(adv.id, i.id, { removed: true })).then(() => { setSel(null); toast("Removed from the plan"); })}
-            onGenerate={(i) => {
+            onGenerate={async (i) => {
               const c = extra(i)?.credits ?? 0;
-              if (c && !window.confirm(`Generate “${i.label}” now? About ${fmt(c)} credits.`)) return;
+              if (c && !(await ask({ title: `Generate “${i.label}” now?`, body: [`About ${fmt(c)} ElevenLabs credits (estimate).`], ok: "Generate" }))) return;
               void act(null, () => api.generate(adv.id, [i.id]));
             }}
             onTake={(i) => void act(null, () => api.take(adv.id, i.id)).then(() => toast("Generating another take"))}

@@ -13,6 +13,7 @@ import { buildDemo } from "../store/demo";
 import { ICONS, padIcon } from "./icons";
 import { GenerateButton } from "./Generate";
 import { health, setToken, syncPlays, token, type Health } from "../store/server";
+import { ask } from "./Confirm";
 
 interface Props {
   lib: Library;
@@ -87,14 +88,14 @@ export function SetupScreen({ lib, setup, save, persisted, onLive, onPrep }: Pro
   const scene = (s: Setup, id: string) => s.scenes.find((x) => x.id === id)!;
 
   const demo = async () => {
-    if (setup.scenes.length && !confirmReplace()) return;
+    if (setup.scenes.length && !(await confirmReplace())) return;
     setBusy("Rendering test tones… 0%");
     const d = await buildDemo(lib, (done, total) => setBusy(`Rendering test tones… ${Math.round((100 * done) / total)}%`));
     await save(d);
     setBusy(null);
   };
   const clear = async () => {
-    if (!window.confirm("Delete all scenes and all files stored in this browser? This cannot be undone.")) return;
+    if (!(await ask({ title: "Delete everything stored in this browser?", body: ["All scenes and all audio files in this browser are removed. This cannot be undone."], ok: "Delete all", danger: true }))) return;
     await lib.clear();
     await save({ id: "current", name: "My adventure", scenes: [] });
   };
@@ -133,7 +134,7 @@ export function SetupScreen({ lib, setup, save, persisted, onLive, onPrep }: Pro
 }
 
 function confirmReplace() {
-  return window.confirm("Replace the current scenes with the test-tone demo? Imported files stay in storage.");
+  return ask({ title: "Replace the current scenes with the test-tone demo?", body: ["Imported files stay in storage."], ok: "Replace" });
 }
 
 function SceneEditor({ lib, srv, sc, index, count, edit }: {
@@ -153,7 +154,7 @@ function SceneEditor({ lib, srv, sc, index, count, edit }: {
         </select>
         <button class="b" disabled={index === 0} onClick={() => edit((_, all) => { const [x] = all.scenes.splice(index, 1); all.scenes.splice(index - 1, 0, x); })}>↑</button>
         <button class="b" disabled={index === count - 1} onClick={() => edit((_, all) => { const [x] = all.scenes.splice(index, 1); all.scenes.splice(index + 1, 0, x); })}>↓</button>
-        <button class="b del" onClick={() => { if (window.confirm(`Remove scene "${sc.name}"? Files stay stored.`)) void edit((_, all) => { all.scenes.splice(index, 1); }); }}>Remove</button>
+        <button class="b del" onClick={async () => { if (await ask({ title: `Remove scene “${sc.name}”?`, body: ["Its files stay stored."], ok: "Remove", danger: true })) void edit((_, all) => { all.scenes.splice(index, 1); }); }}>Remove</button>
       </div>
 
       <h3>Music</h3>
@@ -283,7 +284,7 @@ function ScapeEditor({ lib, srv, hint, b, first, edit, remove }: {
               });
             });
           }} />
-        <button class="b del" onClick={() => { if (window.confirm(`Remove "${b.name}"?`)) void remove(); }}>Remove bed</button>
+        <button class="b del" onClick={async () => { if (await ask({ title: `Remove “${b.name}”?`, ok: "Remove", danger: true })) void remove(); }}>Remove bed</button>
       </div>
       <ul style={{ marginTop: 6 }}>
         {b.elements.map((el, ei) => (

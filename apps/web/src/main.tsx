@@ -9,6 +9,7 @@ import { SetupScreen } from "./ui/SetupScreen";
 import { PrepScreen } from "./ui/PrepScreen";
 import "./ui/prep.css";
 import { encodeWav } from "./audio/testtones";
+import { ConfirmHost } from "./ui/Confirm";
 
 const lib = new Library();
 const ctrl = new LiveController(lib);
@@ -48,4 +49,4 @@ function App() {
     : <LiveScreen c={ctrl} setupName={setup.name} onSetup={() => setScreen("prep")} />;
 }
 
-render(<App />, document.getElementById("app")!);
+render(<><App /><ConfirmHost /></>, document.getElementById("app")!);

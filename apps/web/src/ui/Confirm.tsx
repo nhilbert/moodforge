@@ -1,0 +1,72 @@
+// In-app confirmation dialog in place of window.confirm: same look as the app, names the action on
+// its button, and works with the keyboard (Esc or a click outside cancels). One host is mounted next
+// to the app (main.tsx); anywhere else, `if (!(await ask({...}))) return;`.
+
+import { useEffect, useRef, useState } from "preact/hooks";
+
+export interface Ask {
+  title: string;
+  /** Lines of explanation under the title. */
+  body?: string[];
+  /** Label of the confirming button, naming the action ("Generate", "Remove"). */
+  ok: string;
+  /** Destructive: red button, and Cancel has the focus so Enter does not delete by accident. */
+  danger?: boolean;
+}
+
+type Pending = Ask & { resolve: (yes: boolean) => void };
+let show: ((p: Pending) => void) | null = null;
+
+/** Resolves true when the action is confirmed, false on Cancel, Esc or a click outside. */
+export function ask(a: Ask): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (show) show({ ...a, resolve });
+    else resolve(window.confirm([a.title, ...(a.body ?? [])].join("\n"))); // host not mounted (tests)
+  });
+}
+
+export function ConfirmHost() {
+  const [cur, setCur] = useState<Pending | null>(null);
+  const dlg = useRef<HTMLDialogElement>(null);
+  const okBtn = useRef<HTMLButtonElement>(null);
+  const noBtn = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    show = (p) => setCur((old) => { old?.resolve(false); return p; });
+    return () => { show = null; };
+  }, []);
+
+  useEffect(() => {
+    const d = dlg.current;
+    if (!cur || !d) return;
+    if (!d.open) d.showModal();
+    (cur.danger ? noBtn : okBtn).current?.focus();
+  }, [cur]);
+
+  const done = (yes: boolean) => {
+    dlg.current?.close();
+    cur?.resolve(yes);
+    setCur(null);
+  };
+
+  return (
+    <dialog
+      ref={dlg}
+      class="ask"
+      aria-labelledby="ask-title"
+      onCancel={(e) => { e.preventDefault(); done(false); }}
+      onClick={(e) => { if (e.target === dlg.current) done(false); }}
+    >
+      {cur && (
+        <div class="ask-box">
+          <h2 id="ask-title">{cur.title}</h2>
+          {cur.body?.map((line, i) => <p key={i}>{line}</p>)}
+          <div class="ask-act">
+            <button ref={noBtn} class="ask-b" onClick={() => done(false)}>Cancel</button>
+            <button ref={okBtn} class={`ask-b ${cur.danger ? "danger" : "pri"}`} onClick={() => done(true)}>{cur.ok}</button>
+          </div>
+        </div>
+      )}
+    </dialog>
+  );
+}
