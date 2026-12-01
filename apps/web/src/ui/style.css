@@ -78,7 +78,11 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 .layer .ctr{display:flex;gap:2px;grid-row:1/3;grid-column:3}
 .badge{font-size:.7rem;font-weight:600;border-radius:999px;padding:1px 8px;border:1px solid var(--b-line);color:var(--b-fg);background:var(--b-sunk)}
 .badge.voice{border-color:var(--c-music);color:var(--c-music)}
-.prog{grid-column:2/4;height:3px;background:var(--b-line);border-radius:2px;overflow:hidden}
+.prog{height:3px;background:var(--b-line);border-radius:2px;overflow:hidden;transition:height .12s}
+/* The bar is thin; the box around it is what takes the click or tap (ui/LiveScreen.tsx SeekBar) */
+.progbox{grid-column:2/4;padding:8px 0;margin:-6px 0 -8px;cursor:pointer;touch-action:none;border-radius:4px}
+.progbox.off{cursor:default}
+.progbox:not(.off):hover .prog,.progbox:not(.off):focus-visible .prog{height:6px}
 .prog i{display:block;height:100%;background:var(--lc);transition:width .25s linear}
 .ib{border:0;background:transparent;width:36px;height:36px;border-radius:50%;display:grid;place-items:center}
 .ib:hover{background:var(--b-sunk)}
@@ -301,6 +305,14 @@ dialog.ask::backdrop{background:color-mix(in oklab,var(--b-bg) 55%,transparent);
 .pb-sheet .n{color:var(--b-dim);font-variant-numeric:tabular-nums}
 .pb-sheet small{color:var(--b-dim)}
 .pb-sheet em{grid-column:2/-1;font-style:normal;font-size:.78rem;color:var(--b-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* The music title opens the playlist (ui/Playlist.tsx) */
+.layer .t.tbtn{border:0;background:transparent;padding:0;color:inherit;text-align:left;cursor:pointer;display:block;width:100%;text-decoration:underline dotted color-mix(in oklab,currentColor 35%,transparent);text-underline-offset:4px}
+.layer .t.tbtn:hover{text-decoration-color:currentColor}
+.pl-sheet > button b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.pl-sheet > button:disabled{opacity:.5}
+.pl-sheet .n{color:var(--c-music)}
+.pl-sheet .pl-mood{font-weight:700}
+.pl-sheet .muted{padding:8px}
 
 /* Phone and tablet: pinned part, then three pages to swipe (ambience · balance · sounds) */
 @media (max-width:1100px){

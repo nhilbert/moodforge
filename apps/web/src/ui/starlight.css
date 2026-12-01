@@ -209,7 +209,7 @@ kbd{border-radius:6px}
   .hero .layer .t{font-size:.95rem}
   .hero .layer .ctr{grid-column:2}
   .hero .layer .ctr .ib{width:38px;height:38px}
-  .hero .layer .prog{grid-column:1/-1}
+  .hero .layer .progbox{grid-column:1/-1}
   .seg{height:42px;padding:3px}
   .seg button{font-size:1.12rem}
   .pagetabs{padding:2px}

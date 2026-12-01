@@ -361,6 +361,13 @@ export class AudioEngine {
 
   stopMusic(secs: number) { for (const v of this.music) v.stop(secs); this.music = []; }
 
+  /** Jumps within the playing track, to `seconds` from its start. Near the end the usual handover to the next track follows. */
+  seekMusic(seconds: number) {
+    const v = this.music.filter((m) => !m.stopped).at(-1);
+    if (!v || !v.duration) return;
+    v.el.currentTime = Math.max(0, Math.min(seconds, v.duration - 0.5));
+  }
+
   /** Lift ambience by `db` for `secs` (skip bridge), with short ramps. */
   bridge(db: number, secs: number) {
     fade(this.ctx, this.ambBoost.gain, dbToGain(db), 0.8);

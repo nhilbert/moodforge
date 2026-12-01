@@ -12,6 +12,7 @@ import { Finder } from "./Finder";
 import { PlaceBar } from "./PlaceBar";
 import { NewTakeButton } from "./NewTake";
 import { MoodGap } from "./MoodGap";
+import { Playlist } from "./Playlist";
 import type { NavSlot } from "../main";
 
 const fmt = (s: number) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
@@ -31,6 +32,7 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
   const [, force] = useState(0);
   const [moodOpen, setMoodOpen] = useState(false);
   const [fxEdit, setFxEdit] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
   useEffect(() => setFxEdit(false), [c.s.sceneId]);
   const [sessionStart] = useState(Date.now());
   // Phone and tablet: which of the three pages shows (0 ambience, 1 balance, 2 sounds); starts on balance.
@@ -132,7 +134,7 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
             <MoodGap c={c} adventureId={adventureId} />
             <div class="layer" style={{ "--lc": "var(--c-music)" }}>
               <span class="tag">Music</span>
-              <div class="t" data-testid="now-playing">{np ? np.title : t.started ? "No music in this slot" : "Not started"}</div>
+              <button class="t tbtn" data-testid="now-playing" onClick={() => setListOpen(true)} aria-haspopup="dialog" title="Open the playlist">{np ? np.title : t.started ? "No music in this slot" : "Not started"}</button>
               <div class="ctr">
                 <button class="ib" onClick={() => void c.skip()} title="Skip (K): fades out, ambience bridges the gap" aria-label="Skip">{I.skip}</button>
                 <NewTakeButton c={c} adventureId={adventureId} />
@@ -145,7 +147,7 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
                 {t.takeStatus && <span class="take"><span class="spin" aria-hidden="true" /> New take: {t.takeStatus}</span>}
                 {s.state !== "normal" && !sc.slots.find((x) => x.state === s.state)?.pins.length && <span>no {s.state} music, playing normal</span>}
               </div>
-              <div class="prog"><i style={{ width: `${t.duration ? (100 * t.position) / t.duration : 0}%` }} /></div>
+              <SeekBar position={t.position} duration={t.duration} title={np?.title} onSeek={(f) => c.seek(f)} />
             </div>
           </section>
           <div class="seg">
@@ -192,6 +194,7 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
         </div>
       </div>
 
+      {listOpen && <Playlist c={c} close={() => setListOpen(false)} />}
       <PlaceBar c={c} />
 
       {!t.started && (
@@ -351,6 +354,26 @@ function Sounds({ c, adventureId, editing }: { c: LiveController; adventureId?: 
       <Finder c={c} kind="fx" adventureId={adventureId} inputId="fx-find" placeholder={replacing ? "Find the new sound" : "Find a sound"}
         replace={replacing ?? undefined} onPlaced={() => setReplacing(null)} />
     </>
+  );
+}
+
+/** The music's progress; a click, tap or drag on it jumps to that point (arrow keys: 10 s). */
+function SeekBar({ position, duration, title, onSeek }: { position: number; duration: number; title?: string; onSeek: (fraction: number) => void }) {
+  const at = (e: PointerEvent) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); return r.width ? (e.clientX - r.left) / r.width : 0; };
+  const can = duration > 0;
+  return (
+    <div class={`progbox ${can ? "" : "off"}`} role="slider" tabIndex={can ? 0 : -1} aria-label={`Position in ${title ?? "the music"}`}
+      aria-valuemin={0} aria-valuemax={Math.round(duration)} aria-valuenow={Math.round(position)} aria-valuetext={`${fmt(position)} of ${fmt(duration)}`}
+      title={can ? "Click to jump" : undefined}
+      onPointerDown={(e) => { if (!can) return; (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); onSeek(at(e)); }}
+      onPointerMove={(e) => { if (can && e.buttons & 1) onSeek(at(e)); }}
+      onKeyDown={(e) => {
+        if (!can || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+        e.preventDefault(); e.stopPropagation();
+        onSeek((position + (e.key === "ArrowRight" ? 10 : -10)) / duration);
+      }}>
+      <div class="prog"><i style={{ width: `${can ? (100 * position) / duration : 0}%` }} /></div>
+    </div>
   );
 }
 

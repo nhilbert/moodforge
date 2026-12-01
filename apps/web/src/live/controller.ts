@@ -198,8 +198,31 @@ export class LiveController {
     return { state: "normal", ids: ok(normal?.pins ?? []), mode: normal?.mode ?? "shuffle" };
   }
 
-  /** A track to play next regardless of the slot's order (a new take that just arrived). */
+  /** A track to play next regardless of the slot's order (a new take that just arrived, or one picked from the playlist). */
   private forcedNext: string | null = null;
+
+  /** What can play now: this scene's music for the current state (or the normal music it falls back to), and what was set aside with 👎. */
+  playlist(): { state: GameState; ids: string[]; mode: "sequence" | "shuffle"; skipped: Set<string> } {
+    const c = this.candidates();
+    return { ...c, skipped: this.slotExcluded.get(this.slotKey(c.state)) ?? new Set() };
+  }
+
+  /** Jumps within the playing track: 0 is its start, 1 its end. */
+  seek(fraction: number) {
+    if (!this.engine || !this.t.started || !this.t.nowPlaying || !this.t.duration) return;
+    const to = Math.max(0, Math.min(1, fraction)) * this.t.duration;
+    this.engine.seekMusic(to);
+    this.t.position = to;
+    this.changed(false);
+  }
+
+  /** Plays one track of the current playlist now; starts the session if it has not started. */
+  async playTrack(assetId: string) {
+    if (!this.candidates().ids.includes(assetId) || assetId === this.t.nowPlaying) return;
+    this.forcedNext = assetId;
+    if (!this.t.started) { await this.start(); return; }
+    await this.playNext({ fadeOut: this.fade("track"), fadeIn: this.fade("track") });
+  }
 
   private choose(): Asset | undefined {
     if (this.forcedNext) {
