@@ -59,7 +59,7 @@
 .err-text{color:#c2412d;font-size:.86rem}
 .meter{display:grid;gap:6px;margin:4px 0 14px;font-size:.88rem}
 .mbar{height:6px;border-radius:3px;background:var(--b-line);overflow:hidden;max-width:460px}.mbar i{display:block;height:100%;background:var(--accent)}
-.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--b-line);margin-top:14px;padding-top:12px}
+div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--b-line);margin-top:14px;padding-top:12px}
 
 /* banners: errors and notices above the content, with a way out */
 .banner{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:var(--b-card);border:1px solid var(--b-line);font-size:.86rem;margin:0 0 12px}

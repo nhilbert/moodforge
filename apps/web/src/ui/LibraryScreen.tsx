@@ -178,7 +178,9 @@ export function LibraryScreen({ lib, setup, save, srv }: {
       title: `Delete “${e.a.title}”?`,
       body: [
         scenes.length ? `It is taken out of ${scenes.length === 1 ? "the scene" : `${scenes.length} scenes`}: ${scenes.join(", ")}.${onKey ? " Sound keys it was on stay empty." : ""}` : "No scene uses it.",
-        [e.local ? "It is removed from this browser" : "", e.server ? "hidden in the server library and its matches (it can be restored there under Where: deleted)" : ""].filter(Boolean).join(" and ") + ".",
+        e.local && e.server ? "It is removed from this browser and hidden in the server library and its matches. You can restore it under Where → deleted."
+          : e.server ? "It is hidden in the server library and its matches. You can restore it under Where → deleted."
+          : "It is removed from this browser. There is no copy in the server library, so this cannot be undone.",
       ],
       ok: "Delete", danger: true,
     }))) return;

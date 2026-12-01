@@ -235,7 +235,8 @@ dialog.ask::backdrop{background:color-mix(in oklab,var(--b-bg) 55%,transparent);
 .ask-box{padding:20px 22px 18px}
 .ask-box h2{font-size:1.02rem;margin:0 0 8px;line-height:1.35}
 .ask-box p{margin:0 0 6px;color:var(--b-dim);font-size:.9rem}
-.ask-act{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.ask-act{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:16px}
+.ask-act .ask-b{min-height:38px;padding:0 18px;margin:0;line-height:1}
 .ask-b{border:1px solid var(--b-line);background:var(--b-bg);border-radius:8px;padding:7px 14px;font-size:.88rem}
 .ask-b.pri{background:var(--b-fg);color:var(--b-bg);border-color:var(--b-fg);font-weight:700}
 .ask-b.danger{background:#c2412d;color:#fff;border-color:#c2412d;font-weight:700}
