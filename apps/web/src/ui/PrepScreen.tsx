@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
-  activeItems, buildScenes, DEFAULT_MOODS, DEFAULT_SETTING, locateQuote, MUSIC_MOODS, neededItems, paragraphs, soundCategory, SOUND_CATEGORIES,
+  activeItems, buildScenes, playlistIds, DEFAULT_MOODS, DEFAULT_SETTING, locateQuote, MUSIC_MOODS, neededItems, paragraphs, soundCategory, SOUND_CATEGORIES,
   type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanItem, type PlanPlace, type PlanSection,
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
@@ -13,6 +13,7 @@ import type { NavSlot } from "../main";
 import { Problem } from "./Problem";
 import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health } from "../store/server";
 import { ask } from "./Confirm";
+import { planMusic } from "../store/planMusic";
 
 interface Props {
   lib: Library;
@@ -198,11 +199,44 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
     if (!plan || !adv) return;
     if (setup.scenes.length && setup.adventure_id !== adv.id &&
       !(await ask({ title: "Replace the scenes on the live screen?", body: ["The live screen currently holds scenes built by hand or from another adventure."], ok: "Replace" }))) return;
+    // The scenes are built anew from the plan. Music this browser added to them by hand (before the
+    // plan knew about it, or while the server was away) goes into the plan first, so it stays.
+    let cur = adv;
+    if (setup.adventure_id === adv.id) {
+      try {
+        const shaOf = new Map(Object.values(adv.extras).flatMap((x) => x.assets).map((a) => [a.id, a.sha256]));
+        let changed = false;
+        for (const sc of setup.scenes) {
+          const pl = plan.places.find((p) => p.id === sc.id && !p.removed);
+          if (!pl) continue;
+          for (const slot of sc.slots) {
+            const inPlan = new Set(playlistIds(plan, pl, slot.state).map((id) => shaOf.get(id)));
+            const held = [...slot.pins, ...(slot.opener ? [slot.opener] : [])].map((id) => lib.get(id)).filter((a): a is Asset => !!a && a.source !== "test_tone");
+            const unknown = held.filter((a) => !a.sha256 || !inPlan.has(a.sha256));
+            // An order set here before the plan kept orders is handed over once.
+            const order = !pl.music?.[slot.state] && slot.mode === "sequence" ? held : undefined;
+            if (!unknown.length && !order) continue;
+            setBusy(`Saving music added by hand to the plan · ${sc.name}`);
+            if (await planMusic(lib, adv.id, sc.id, slot.state, { adopt: unknown, ...(order ? { order, mode: "sequence" as const } : {}) })) changed = true;
+          }
+        }
+        if (changed) { cur = await api.get(adv.id); setAdv(cur); }
+      } catch {
+        setBusy(null);
+        if (!(await ask({
+          title: "The plan could not take the music added by hand",
+          body: ["The server did not answer. Opening the live screen now builds the scenes from the plan as it is: music added to them by hand in this browser drops out of the scenes (the files stay)."],
+          ok: "Open anyway",
+        }))) return;
+      } finally { setBusy(null); }
+    }
+    const fresh = cur.plan ?? plan;
+    const bySha = new Map(lib.all().filter((a) => a.sha256).map((a) => [a.sha256!, a]));
     const local = (serverId: string) => {
-      const a = Object.values(adv.extras).flatMap((x) => x.assets).find((x) => x.id === serverId);
-      return a?.sha256 ? localBySha.get(a.sha256) : undefined;
+      const a = Object.values(cur.extras).flatMap((x) => x.assets).find((x) => x.id === serverId);
+      return a?.sha256 ? bySha.get(a.sha256) : undefined;
     };
-    const scenes = buildScenes(plan, local);
+    const scenes = buildScenes(fresh, local);
     await save({ id: "current", name: adv.name, scenes, adventure_id: adv.id });
     // Start at the place on screen if it is ready, else at the first ready place.
     const ready = (p: PlanPlace) => { const s = scopeItems(p); return s.length > 0 && s.every(isLocal); };
@@ -652,6 +686,27 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, o
     x?.progress && p === "run" ? `${x.progress.done}/${x.progress.total}` : "",
   ].filter(Boolean);
   const title = p === "gen" ? "Click: keep as a suggestion only" : p === "dem" ? "Click: generate before play" : "";
+  if (i.manual) {
+    // Music added by hand: nothing to describe or generate, only what it holds and a way out of the plan.
+    const n = x?.assets.length ?? 0;
+    return (
+      <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LC[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) onSel(i.id); }}>
+        <span class="n">{i.label} <em>{n} track{n === 1 ? "" : "s"}</em></span>
+        <span class={`st ${p}`}>{p === "rdy" && !isLocal(i) ? "In the library" : PILL[p]}</span>
+        <span class="p">{x?.assets.map((a) => a.title).join(" · ")}</span>
+        {on && (
+          <div class="ed">
+            <div class="row">{x?.assets.map((a) => a.title).join(" · ")}</div>
+            <div class="row">
+              {n > 0 && <button onClick={() => onListen(i)}>▶ Listen</button>}
+              <button onClick={() => onRemove(i)}>Take out of the plan</button>
+              <span>Added on the Scenes page, from the Library or in play. Change the tracks and their order on the Scenes page; the files stay in the library.</span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LC[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("textarea,button,select")) onSel(i.id); }}>
       <span class="n">{i.label} {tags.map((t) => <em key={t}>{t}</em>)}</span>

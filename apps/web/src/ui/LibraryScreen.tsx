@@ -17,6 +17,7 @@ import { ACCEPT } from "../store/library";
 import { importMany, mutateStored } from "./ScenesScreen";
 import { Problem } from "./Problem";
 import { EditableTitle } from "./EditableTitle";
+import { planMusic, PLAN_NOT_UPDATED } from "../store/planMusic";
 
 type Group = "all" | "music" | "ambience" | "fx";
 const GROUPS: Record<Exclude<Group, "all">, AssetKind[]> = {
@@ -190,6 +191,10 @@ export function LibraryScreen({ lib, setup, save, srv }: {
     try {
       if (e.local) {
         const id = e.local.id;
+        // In an adventure the plan must forget the track too, or the next build of the scenes brings it back.
+        for (const sc of setup.scenes) for (const sl of sc.slots) {
+          if (sl.pins.includes(id) || sl.opener === id) void planMusic(lib, setup.adventure_id, sc.id, sl.state, { remove: [e.local] }).catch(() => undefined);
+        }
         if (scenes.length) await mutateStored(setup, save, (s) => { for (const sc of s.scenes) unuse(sc, id); });
         await lib.remove(id);
       }
@@ -437,6 +442,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
                 <AddToScene e={e} setup={setup} defaultState={st} onAdd={async (sceneId, target) => {
                   const local = await localCopy(e);
                   await mutateStored(setup, save, (s) => addTo(s.scenes.find((x) => x.id === sceneId), local, target));
+                  if ("state" in target) void planMusic(lib, setup.adventure_id, sceneId, target.state, { add: [local] }).catch((x) => setErr(new Error(`${PLAN_NOT_UPDATED} (${(x as Error).message})`)));
                   setOpen(null);
                 }} onError={setErr} />
               )}

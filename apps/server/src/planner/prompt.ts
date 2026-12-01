@@ -72,7 +72,8 @@ function previousKeys(p: AdventurePlan): string {
   for (const pl of p.places.filter((x) => !x.removed)) {
     lines.push(`${pl.key}: ${pl.name}`);
     for (const s of pl.soundscapes) lines.push(`  soundscape ${s.key}: ${s.name}`);
-    for (const i of pl.items.filter((x) => !x.removed)) lines.push(`  ${i.layer} ${i.key}: ${i.label}`);
+    // Music the GM added by hand is not the planner's to keep or rename.
+    for (const i of pl.items.filter((x) => !x.removed && !x.manual)) lines.push(`  ${i.layer} ${i.key}: ${i.label}`);
   }
   return lines.join("\n");
 }

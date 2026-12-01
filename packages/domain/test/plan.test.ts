@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
-  buildPlan, buildScenes, checkRawPlan, rawPlanSchema, soundCategoryList, locateQuote, findQuotePage, paragraphs, itemRequest, expandRequest,
+  buildPlan, buildScenes, changePlaylist, checkRawPlan, rawPlanSchema, soundCategoryList, locateQuote, findQuotePage, paragraphs, itemRequest, expandRequest,
   neededItems, DEFAULT_SETTING, type Asset, type RawPlan,
 } from "../src";
 
@@ -174,5 +174,59 @@ describe("plan items as requests and scenes", () => {
     expect(s1.pads[0]).toMatchObject({ key: 1, label: "Coins on a table", asset_id: "local-s7" });
     expect(s2.soundscapes[0].elements).toEqual([]); // hiss is on demand
     expect(s1.routes).toEqual([cellar.id]);
+  });
+});
+
+describe("a place's playlist set by hand", () => {
+  const plan = buildPlan(raw, ctx());
+  const [mill] = plan.places;
+  const normal = mill.items.find((i) => i.key === "mill-normal")!;
+  normal.asset_ids = ["g1", "g2"];
+  plan.defaults.find((d) => d.state === "fight")!.asset_ids = ["df1"];
+  const local = (id: string): Asset => ({ id: `L${id}`, kind: "music", title: id, source: "generated", file: "", format: "mp3", bytes: 1, status: "active", created_at: "" });
+  const slot = (st: string, of = plan) => buildScenes(of, local)[0].slots.find((s) => s.state === st)!;
+  const id = () => `m${++n}`;
+
+  it("adds tracks, takes tracks out, orders them and sets shuffle or in order", () => {
+    changePlaylist(plan, mill, "normal", { add: ["own1", "own2", "g1"] }, id);
+    // g1 is the plan's own track: no second copy. The others form one line "added by hand".
+    expect(mill.items.find((i) => i.manual)).toMatchObject({ layer: "music", state: "normal", status: "library", asset_ids: ["own1", "own2"] });
+    expect(slot("normal")).toMatchObject({ pins: ["Lg1", "Lg2", "Lown1", "Lown2"], mode: "shuffle" });
+
+    changePlaylist(plan, mill, "normal", { remove: ["g2", "own1"] }, id);
+    expect(slot("normal").pins).toEqual(["Lg1", "Lown2"]);
+
+    changePlaylist(plan, mill, "normal", { order: ["own2", "g1"], mode: "sequence" }, id);
+    expect(slot("normal")).toMatchObject({ pins: ["Lown2", "Lg1"], mode: "sequence" });
+
+    // A take generated later joins at the end; nothing the GM set is lost.
+    normal.asset_ids.push("g3");
+    expect(slot("normal").pins).toEqual(["Lown2", "Lg1", "Lg3"]);
+  });
+
+  it("adopts what a browser still holds without bringing back what was taken out", () => {
+    changePlaylist(plan, mill, "normal", { adopt: ["g2", "own1", "own3"] }, id);
+    expect(slot("normal").pins).toEqual(["Lown2", "Lg1", "Lg3", "Lown3"]);
+    changePlaylist(plan, mill, "normal", { add: ["g2"] }, id); // adding on purpose brings it back
+    expect(slot("normal").pins).toContain("Lg2");
+  });
+
+  it("keeps the default fight music next to a fight track added by hand, and retires an emptied line", () => {
+    changePlaylist(plan, mill, "fight", { add: ["ownf"] }, id);
+    expect(slot("fight").pins).toEqual(["Ldf1", "Lownf"]);
+    changePlaylist(plan, mill, "fight", { remove: ["ownf"] }, id);
+    expect(slot("fight").pins).toEqual(["Ldf1"]);
+    // Nothing left in the line: it must not count as something to generate or to store.
+    expect(mill.items.find((i) => i.manual && i.state === "fight")!.removed).toBe(true);
+    expect(neededItems(plan).some((i) => i.manual && i.state === "fight")).toBe(false);
+  });
+
+  it("survives planning again", () => {
+    const again = buildPlan(raw, ctx(), plan);
+    const line = again.places[0].items.find((i) => i.manual && i.state === "normal")!;
+    expect(line).toMatchObject({ asset_ids: ["own2", "own3"], manual: true });
+    expect(line.removed).toBeFalsy();
+    expect(again.places[0].music?.normal).toMatchObject({ order: ["own2", "g1"], mode: "sequence" });
+    expect(slot("normal", again).pins).toEqual(slot("normal").pins);
   });
 });

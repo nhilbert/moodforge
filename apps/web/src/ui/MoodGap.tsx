@@ -9,6 +9,7 @@ import { DEFAULT_MOODS, type Asset, type GameState } from "@moodforge/domain";
 import type { LiveController } from "../live/controller";
 import { assetsOfKind, download } from "../store/server";
 import { newTake } from "./NewTake";
+import { planMusic } from "../store/planMusic";
 
 const MAX = 5;
 const mmss = (ms?: number) => { if (!ms) return ""; const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
@@ -57,6 +58,7 @@ export function MoodGap({ c, adventureId }: { c: LiveController; adventureId?: s
     try {
       const a = ch.where === "library" ? await download(c.lib, ch.asset) : ch.asset;
       await c.addTake(a.id);
+      void planMusic(c.lib, adventureId, sc.id, c.s.state, { add: [a] }).catch(() => c.toast("It plays here, but the adventure plan could not be updated"));
     } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
   };
 

@@ -12,7 +12,7 @@ import {
 import type { Db } from "./db";
 import { BudgetError, type GenerationService } from "./generation";
 import type { LibraryService } from "./library";
-import { Conflict, InvalidUpload, NotFound, type AdventureService } from "./adventures";
+import { Conflict, InvalidUpload, NotFound, type AdventureService, type PlaylistPatch } from "./adventures";
 import { contentTypeOf, StorageError } from "./store/types";
 import { SettingsError, type ServerSettings } from "./settings";
 
@@ -205,7 +205,9 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   }
   if ((p = path.match(/^\/api\/adventures\/([\w-]+)\/places\/([\w-]+)$/)) && m === "PATCH") {
     const b = (await readJson(req)) as Record<string, unknown>;
-    return json(res, 200, { adventure: d.adventures.patchPlace(p[1], p[2], { mood: typeof b?.mood === "string" ? b.mood : undefined, name: typeof b?.name === "string" ? b.name : undefined }) });
+    return json(res, 200, { adventure: d.adventures.patchPlace(p[1], p[2], {
+      mood: typeof b?.mood === "string" ? b.mood : undefined, name: typeof b?.name === "string" ? b.name : undefined, music: parsePlaylist(b?.music),
+    }) });
   }
 
   if (m === "GET" && path === "/api/vocabulary") {
@@ -308,6 +310,20 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     return json(res, 200, { month, ...u, cap: d.settings.budgetCreditsMonth, left: d.settings.budgetCreditsMonth ? d.settings.budgetCreditsMonth - u.spent - u.reserved : null });
   }
   throw new HttpError(404, "not found");
+}
+
+/** A playlist change for a place: a state, lists of content hashes, shuffle or in order. */
+function parsePlaylist(v: unknown): PlaylistPatch | undefined {
+  if (v === undefined || v === null) return undefined;
+  const o = v as Record<string, unknown>;
+  if (!STATES.includes(o.state as GameState)) throw new HttpError(400, `music.state must be one of ${STATES.join(", ")}`);
+  const shas = (x: unknown, k: string) => {
+    if (x === undefined) return undefined;
+    if (!Array.isArray(x) || x.length > 500 || !x.every((s) => typeof s === "string" && /^[0-9a-f]{64}$/.test(s))) throw new HttpError(400, `music.${k} must be a list of content hashes`);
+    return x as string[];
+  };
+  if (o.mode !== undefined && o.mode !== "shuffle" && o.mode !== "sequence") throw new HttpError(400, "music.mode must be shuffle or sequence");
+  return { state: o.state as GameState, add: shas(o.add, "add"), adopt: shas(o.adopt, "adopt"), remove: shas(o.remove, "remove"), order: shas(o.order, "order"), mode: o.mode as PlaylistPatch["mode"] };
 }
 
 /** The fields of an asset the API lets callers change; unknown or invalid values are dropped. */

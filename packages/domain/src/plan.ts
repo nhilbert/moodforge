@@ -77,6 +77,11 @@ export interface PlanItem {
   request_group?: string;
   /** The GM changed prompt or status; a re-plan keeps those changes. */
   edited?: boolean;
+  /**
+   * Music the GM added by hand (own files, library tracks, takes made in play): one such line per
+   * place and state. A re-plan keeps it as it is; it is never generated or matched.
+   */
+  manual?: boolean;
   /** Dropped by a later plan; kept so ids are never reused. */
   removed?: boolean;
 }
@@ -107,7 +112,17 @@ export interface PlanPlace {
   routes: PlanRoute[];
   soundscapes: PlanSoundscape[];
   items: PlanItem[];
+  /** What the GM set by hand for the playlist of a state: tracks taken out, the order, shuffle or in order. */
+  music?: Partial<Record<GameState, PlaceMusic>>;
   removed?: boolean;
+}
+
+export interface PlaceMusic {
+  /** Server asset ids the GM took out of this playlist (also tracks added by hand and removed again). */
+  hidden: string[];
+  /** Server asset ids in the GM's order; tracks not listed follow in the plan's order. */
+  order: string[];
+  mode?: "shuffle" | "sequence";
 }
 
 export interface PlanSection {
@@ -398,7 +413,8 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
     });
     const scapeId = (k: string) => soundscapes.find((s) => s.key === k)?.id ?? soundscapes[0].id;
 
-    const oldItems = old?.items ?? [];
+    // Music added by hand is not the planner's: it never matches a planned line and stays as it is.
+    const oldItems = (old?.items ?? []).filter((x) => !x.manual);
     const usedItem = new Set<string>();
     const make = (layer: PlanLayer, r: RawSource & { key: string; label: string; prompt: string; status: "generate" | "on_demand" }, extra: Partial<PlanItem>): PlanItem => {
       const o = matchPrev(oldItems.filter((x) => x.layer === layer), usedItem, r.key, (x) => x.label, r.label);
@@ -441,6 +457,7 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
       if (items.length < before) warnings.push(`${p.name}: ${before - items.length} guessed parts left out (only what the text describes)`);
     }
     for (const o of oldItems) if (!usedItem.has(o.id)) items.push({ ...o, removed: true });
+    items.push(...(old?.items ?? []).filter((x) => x.manual));
 
     return {
       id, key: p.key, name: p.name.trim(), summary: p.summary.trim(),
@@ -450,6 +467,7 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
       fight: { planned: !!p.fight_planned, reason: p.fight_reason.trim() },
       routes: p.routes.map((r) => ({ to: placeIdByKey.get(r.to) ?? "", label: r.label.trim() })).filter((r) => r.to && r.to !== id),
       soundscapes, items,
+      ...(old?.music ? { music: old.music } : {}),
     };
   });
   for (const o of prevPlaces) if (!usedPlace.has(o.id)) places.push({ ...o, removed: true });
@@ -535,6 +553,74 @@ export const neededItems = (plan: AdventurePlan): PlanItem[] =>
 
 export const activeItems = (p: PlanPlace) => p.items.filter((i) => !i.removed);
 
+// ---------- a place's playlist ----------
+
+/**
+ * The music lines the plan itself brings for a state: the place's own (not those added by hand),
+ * or the adventure's defaults when the place has none with files (fight and success only).
+ * `filled` says which files of a line count (the browser: those stored locally).
+ */
+function planMusicLines(plan: AdventurePlan, p: PlanPlace, state: GameState, filled: (i: PlanItem) => string[]): PlanItem[] {
+  const own = activeItems(p).filter((i) => i.layer === "music" && i.state === state && !i.manual);
+  return own.some((i) => filled(i).length) || state === "normal" ? own : plan.defaults.filter((d) => d.state === state && !d.removed);
+}
+
+const usableIds = (i: PlanItem) => (i.removed || i.status === "on_demand" ? [] : i.asset_ids);
+
+/**
+ * Server asset ids of a place's playlist for a state, as it plays: the plan's music, then the
+ * tracks added by hand, without what the GM took out, in the GM's order (unlisted tracks follow).
+ */
+export function playlistIds(plan: AdventurePlan, p: PlanPlace, state: GameState, filled: (i: PlanItem) => string[] = usableIds): string[] {
+  const byHand = activeItems(p).filter((i) => i.layer === "music" && i.state === state && i.manual);
+  const m = p.music?.[state];
+  const hidden = new Set(m?.hidden ?? []);
+  const ids = [...new Set([...planMusicLines(plan, p, state, filled), ...byHand].flatMap(filled))].filter((id) => !hidden.has(id));
+  const at = new Map((m?.order ?? []).map((id, k) => [id, k]));
+  return ids.map((id, k) => ({ id, k })).sort((a, b) => (at.get(a.id) ?? 1e9 + a.k) - (at.get(b.id) ?? 1e9 + b.k)).map((x) => x.id);
+}
+
+export interface PlaylistChange {
+  /** Put these tracks into the playlist (also brings back a track taken out before). */
+  add?: string[];
+  /** Like add, but leaves out what the GM took out: for a browser handing in what it still holds. */
+  adopt?: string[];
+  remove?: string[];
+  /** The whole order as the GM sees it. */
+  order?: string[];
+  mode?: "shuffle" | "sequence";
+}
+
+/** Applies a change the GM made to a place's playlist. Ids are server asset ids. */
+export function changePlaylist(plan: AdventurePlan, p: PlanPlace, state: GameState, ch: PlaylistChange, newId: () => string): void {
+  const m = ((p.music ??= {})[state] ??= { hidden: [], order: [] });
+  const fromPlan = new Set(planMusicLines(plan, p, state, usableIds).flatMap(usableIds));
+  let line = p.items.find((i) => i.layer === "music" && i.state === state && i.manual);
+  const put = (id: string, bringBack: boolean) => {
+    if (m.hidden.includes(id)) { if (!bringBack) return; m.hidden = m.hidden.filter((x) => x !== id); }
+    if (fromPlan.has(id)) return;
+    if (!line) {
+      line = {
+        id: newId(), key: `own-${state}`, layer: "music", state, label: "Added by hand", prompt: "Music added by hand",
+        status: "library", source: null, guess: false, asset_ids: [], manual: true, edited: true,
+      };
+      p.items.push(line);
+    }
+    if (!line.asset_ids.includes(id)) line.asset_ids.push(id);
+  };
+  for (const id of ch.add ?? []) put(id, true);
+  for (const id of ch.adopt ?? []) put(id, false);
+  for (const id of ch.remove ?? []) {
+    if (line) line.asset_ids = line.asset_ids.filter((x) => x !== id);
+    if (!m.hidden.includes(id)) m.hidden.push(id);
+    m.order = m.order.filter((x) => x !== id);
+  }
+  // A line without tracks must not look like something to generate.
+  if (line) line.removed = !line.asset_ids.length;
+  if (ch.order) m.order = [...new Set(ch.order)];
+  if (ch.mode === "shuffle" || ch.mode === "sequence") m.mode = ch.mode;
+}
+
 // ---------- plan -> live scenes ----------
 
 /**
@@ -544,15 +630,13 @@ export const activeItems = (p: PlanPlace) => p.items.filter((i) => !i.removed);
  */
 export function buildScenes(plan: AdventurePlan, local: (serverId: string) => Asset | undefined): Scene[] {
   const assetsOf = (i: PlanItem) => (i.removed || i.status === "on_demand" ? [] : i.asset_ids.map(local).filter((a): a is Asset => !!a));
-  const defaults = (s: GameState) => plan.defaults.filter((d) => d.state === s && !d.removed);
+  const localIds = (i: PlanItem) => (i.removed || i.status === "on_demand" ? [] : i.asset_ids.filter((id) => local(id)));
   return plan.places.filter((p) => !p.removed).map((p): Scene => {
     const items = activeItems(p);
     const slots: MusicSlot[] = GAME_STATES.map((state) => {
-      let src = items.filter((i) => i.layer === "music" && i.state === state);
-      if (!src.some((i) => assetsOf(i).length) && state !== "normal") src = defaults(state);
-      const all = src.flatMap(assetsOf);
+      const all = playlistIds(plan, p, state, localIds).map(local).filter((a): a is Asset => !!a);
       const opener = all.find((a) => a.role === "opener");
-      return { state, pins: all.filter((a) => a.role !== "opener").map((a) => a.id), mode: "shuffle" as const, opener: opener?.id ?? null };
+      return { state, pins: all.filter((a) => a.role !== "opener").map((a) => a.id), mode: p.music?.[state]?.mode ?? "shuffle", opener: opener?.id ?? null };
     });
     const soundscapes: Soundscape[] = p.soundscapes.map((s) => ({
       id: s.id, name: s.name,

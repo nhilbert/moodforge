@@ -18,6 +18,7 @@ import { labelServerCopy, shareWithServer, syncPlays, type Health } from "../sto
 import type { NavSlot } from "../main";
 import { GenerateButton } from "./Generate";
 import { EditableTitle } from "./EditableTitle";
+import { planMusic, PLAN_NOT_UPDATED, type PlaylistEdit } from "../store/planMusic";
 import { ICONS, padIcon } from "./icons";
 import { ask } from "./Confirm";
 
@@ -215,7 +216,11 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
     setPlaying(id);
     void el.play().catch(() => { setPlaying(null); setProblem("This file cannot be played in this browser."); });
   };
-  const ctx: Ctx = { lib, srv, sc: sc!, edit, files, listen, playing, sel, setSel };
+  const plan = (state: GameState, change: PlaylistEdit) => {
+    if (!setup.adventure_id || !sc) return;
+    void planMusic(lib, setup.adventure_id, sc.id, state, change).catch((e) => setProblem(`${PLAN_NOT_UPDATED} (${(e as Error).message})`));
+  };
+  const ctx: Ctx = { lib, srv, sc: sc!, edit, plan, files, listen, playing, sel, setSel };
 
   return (
     <div class="pv sv" style={{ "--mood": DEFAULT_MOODS[sc?.default_mood ?? "Mystery"] ?? "#5168cf" }}>
@@ -226,7 +231,7 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
           <div class="adv">
             <label class="hd5" for="advname">Adventure</label>
             <input id="advname" type="text" value={setup.name} onChange={(e) => void mutate((s) => { s.name = (e.target as HTMLInputElement).value; })} />
-            {setup.adventure_id && <span class="muted">Built from a planned adventure. Changes here stay in this browser.</span>}
+            {setup.adventure_id && <span class="muted">Built from a planned adventure. Changes to the music are saved in its plan, so every device gets them. Other changes here stay in this browser for now.</span>}
           </div>
           <div class="places">
             {setup.scenes.map((s) => (
@@ -269,6 +274,8 @@ interface Ctx {
   srv: Health | null;
   sc: Scene;
   edit: (f: (s: Scene, all: Setup) => void) => Promise<void>;
+  /** Writes a change to this scene's music into the adventure plan too (nothing happens for scenes built by hand). */
+  plan: (state: GameState, edit: PlaylistEdit) => void;
   files: (f: FileList | null, kind: AssetKind) => Promise<Asset[]>;
   listen: (id: string) => Promise<void>;
   playing: string | null;
@@ -347,6 +354,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
   const { sc, lib, sel, setSel } = c;
   const is = (s: Sel) => JSON.stringify(s) === JSON.stringify(sel);
   const title = (id: string) => lib.get(id)?.title ?? "(file missing in this browser)";
+  const assetsOf = (ids: string[]) => ids.map((id) => lib.get(id)).filter((a): a is Asset => !!a);
   const normalEmpty = !sc.slots.find((s) => s.state === "normal")?.pins.length;
 
   return (
@@ -367,7 +375,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
                 {slot.pins.length > 1 && (
                   <span class="mode" role="group" aria-label={`${STATE_LABEL[st]} order`}>
                     {(["shuffle", "sequence"] as const).map((m) => (
-                      <button key={m} class={slot.mode === m ? "on" : ""} onClick={() => c.edit((s) => { s.slots.find((x) => x.state === st)!.mode = m; })}>{m === "shuffle" ? "shuffle" : "in order"}</button>
+                      <button key={m} class={slot.mode === m ? "on" : ""} onClick={() => { void c.edit((s) => { s.slots.find((x) => x.state === st)!.mode = m; }); c.plan(st, { mode: m, ...(m === "sequence" ? { order: assetsOf(slot.pins) } : {}) }); }}>{m === "shuffle" ? "shuffle" : "in order"}</button>
                     ))}
                   </span>
                 )}
@@ -375,12 +383,21 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
               {st === "fight" && slot.opener && (
                 <Line sel={is({ k: "opener" })} onSel={() => setSel({ k: "opener" })} name={title(slot.opener)} tags={["opener, once at fight start"]} chip="Ready" />
               )}
-              {slot.pins.map((id) => {
+              {slot.pins.map((id, k) => {
                 const a = lib.get(id);
+                // "In order" plays from the top: the list is numbered and each track can move up or down.
+                const ordered = slot.mode === "sequence" && slot.pins.length > 1;
+                const move = (to: number) => {
+                  const next = [...slot.pins];
+                  next.splice(to, 0, ...next.splice(k, 1));
+                  void c.edit((s) => { s.slots.find((x) => x.state === st)!.pins = next; });
+                  c.plan(st, { order: assetsOf(next) });
+                };
                 return (
                   <Line key={id} sel={is({ k: "track", state: st, id })} onSel={() => setSel({ k: "track", state: st, id })} name={title(id)}
                     tags={[a?.moods?.[0] ?? "", a?.vocals && a.vocals !== "none" ? (a.vocals === "wordless" ? "wordless choir" : "lyrics") : "", a?.duration_ms ? dur(a.duration_ms) : ""]}
-                    chip={a ? "Ready" : "Missing"} />
+                    chip={a ? "Ready" : "Missing"}
+                    order={ordered ? { n: k + 1, up: k > 0 ? () => move(k - 1) : undefined, down: k < slot.pins.length - 1 ? () => move(k + 1) : undefined } : undefined} />
                 );
               })}
               {!slot.pins.length && (
@@ -453,10 +470,21 @@ function takeLabels(list: Asset[]): Map<string, string> {
   return out;
 }
 
-function Line({ name, tags, chip, sel, onSel }: { name: string; tags: string[]; chip: "Ready" | "Empty" | "Missing"; sel: boolean; onSel: () => void }) {
+function Line({ name, tags, chip, sel, onSel, order }: {
+  name: string; tags: string[]; chip: "Ready" | "Empty" | "Missing"; sel: boolean; onSel: () => void;
+  /** Position in a playlist that plays in order, with what moves the track (absent at the ends). */
+  order?: { n: number; up?: () => void; down?: () => void };
+}) {
   return (
-    <div class={`it ${sel ? "sel" : ""}`} onClick={onSel} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSel(); } }}>
-      <span class="n">{name} {tags.filter(Boolean).map((t) => <em key={t}>{t}</em>)}</span>
+    <div class={`it ${sel ? "sel" : ""} ${order ? "ord" : ""}`} onClick={(e) => { if (!(e.target as HTMLElement).closest(".mv")) onSel(); }} role="button" tabIndex={0}
+      onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && !(e.target as HTMLElement).closest(".mv")) { e.preventDefault(); onSel(); } }}>
+      <span class="n">{order && <b class="ordn">{order.n}.</b>} {name} {tags.filter(Boolean).map((t) => <em key={t}>{t}</em>)}</span>
+      {order && (
+        <span class="mv">
+          <button disabled={!order.up} onClick={order.up} aria-label={`Move ${name} up`} title="Play earlier">↑</button>
+          <button disabled={!order.down} onClick={order.down} aria-label={`Move ${name} down`} title="Play later">↓</button>
+        </span>
+      )}
       <span class={`st ${chip === "Ready" ? "lib" : chip === "Missing" ? "fail" : "dem"}`}>{chip}</span>
     </div>
   );
@@ -483,14 +511,20 @@ function Detail({ c }: { c: Ctx }) {
       <AddPanel c={c} eyebrow="Add to music" title={`${STATE_LABEL[st]} music`} kinds={st === "success" ? ["stinger", "music"] : ["music"]}
         inScene={[...slot.pins, ...(slot.opener ? [slot.opener] : [])]}
         fileKind={st === "success" ? "stinger" : "music"} genKind="music" state={st}
-        onAdd={(assets) => c.edit((s) => { const p = s.slots.find((x) => x.state === st)!; for (const a of assets) if (!p.pins.includes(a.id)) p.pins.push(a.id); })}
-        onGenerated={(res) => c.edit((s) => {
-          const p = s.slots.find((x) => x.state === st)!;
-          for (const r of res) {
-            if (r.spec.role === "opener") { if (r.assets[0]) p.opener = r.assets[0].id; continue; }
-            for (const a of r.assets) if (!p.pins.includes(a.id)) p.pins.push(a.id);
-          }
-        })} />
+        onAdd={async (assets) => {
+          await c.edit((s) => { const p = s.slots.find((x) => x.state === st)!; for (const a of assets) if (!p.pins.includes(a.id)) p.pins.push(a.id); });
+          c.plan(st, { add: assets });
+        }}
+        onGenerated={async (res) => {
+          await c.edit((s) => {
+            const p = s.slots.find((x) => x.state === st)!;
+            for (const r of res) {
+              if (r.spec.role === "opener") { if (r.assets[0]) p.opener = r.assets[0].id; continue; }
+              for (const a of r.assets) if (!p.pins.includes(a.id)) p.pins.push(a.id);
+            }
+          });
+          c.plan(st, { add: res.flatMap((r) => r.assets) });
+        }} />
     );
   }
   return <AddPart c={c} bedId={sel.bed} />;
@@ -646,10 +680,13 @@ function TrackDetail({ c }: { c: Ctx }) {
         </>
       ) : <p class="muted">The file is not stored in this browser any more. Remove it here, or prepare the adventure again.</p>}
       <div class="danger">
-        <button class="btn del" onClick={() => void c.edit((s) => {
-          const p = s.slots.find((x) => x.state === slot.state)!;
-          if (sel.k === "opener") p.opener = null; else p.pins = p.pins.filter((x) => x !== id);
-        }).then(() => c.setSel(null))}>Remove from this scene</button>
+        <button class="btn del" onClick={() => {
+          if (a) c.plan(slot.state, { remove: [a] });
+          void c.edit((s) => {
+            const p = s.slots.find((x) => x.state === slot.state)!;
+            if (sel.k === "opener") p.opener = null; else p.pins = p.pins.filter((x) => x !== id);
+          }).then(() => c.setSel(null));
+        }}>Remove from this scene</button>
         <span class="muted">The file stays stored.</span>
       </div>
     </div>

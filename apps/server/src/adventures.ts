@@ -2,8 +2,8 @@
 // The plan's items become library requests (match before generate) when the GM generates.
 
 import {
-  buildPlan, itemRequest, isMusicMood, isSoundCategory, neededItems, newId, DEFAULT_SETTING,
-  type AdventurePlan, type AdventureSetting, type Asset, type PlanItem, type PlanPlace, type PlanStatus, type Vocals,
+  buildPlan, changePlaylist, itemRequest, isMusicMood, isSoundCategory, neededItems, newId, DEFAULT_SETTING,
+  type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanItem, type PlanPlace, type PlanStatus, type Vocals,
 } from "@moodforge/domain";
 import type { AdventureRecord, Db } from "./db";
 import { BudgetError, type GenerationService } from "./generation";
@@ -21,6 +21,17 @@ export interface ItemExtra {
   credits: number;
   progress?: ItemProgress;
   assets: Asset[];
+}
+
+/** A change to a place's playlist for one state; tracks as sha256 of their content. */
+export interface PlaylistPatch {
+  state: GameState;
+  add?: string[];
+  /** Tracks a browser still holds: added unless the GM took them out. */
+  adopt?: string[];
+  remove?: string[];
+  order?: string[];
+  mode?: "shuffle" | "sequence";
 }
 
 export interface AdventureView extends AdventureRecord {
@@ -280,7 +291,13 @@ export class AdventureService {
 
   patchItem(id: string, itemId: string, patch: { status?: PlanStatus; prompt?: string; removed?: boolean; label?: string; category?: string; mood?: string }): AdventureView {
     const r = this.get(id);
-    const { item } = this.find(r, itemId);
+    const { item, place } = this.find(r, itemId);
+    // Music added by hand has no description to generate from: it can only leave the plan, with its tracks.
+    if (item.manual) {
+      if (patch.removed === true && place && item.state) changePlaylist(r.plan!, place, item.state, { remove: [...item.asset_ids] }, newId);
+      this.save(r);
+      return this.view(id);
+    }
     if (patch.status && ["library", "generate", "on_demand"].includes(patch.status)) {
       if (patch.status === "library" && !item.asset_ids.length) throw new Conflict("nothing in the library for this item yet");
       item.status = patch.status;
@@ -306,14 +323,32 @@ export class AdventureService {
     return this.view(id);
   }
 
-  patchPlace(id: string, placeId: string, patch: { mood?: string; name?: string }): AdventureView {
+  patchPlace(id: string, placeId: string, patch: { mood?: string; name?: string; music?: PlaylistPatch }): AdventureView {
     const r = this.get(id);
     const p = r.plan?.places.find((x) => x.id === placeId);
     if (!p) throw new NotFound("place not found");
     if (patch.mood) p.mood = patch.mood;
     if (patch.name?.trim()) p.name = patch.name.trim();
+    if (patch.music) this.changeMusic(r.plan!, p, patch.music);
     this.save(r);
     return this.view(id);
+  }
+
+  /**
+   * What the GM changed in a place's playlist. Tracks come as content hashes, because every
+   * browser has its own ids for its copies; a track must be in the library before it is added.
+   */
+  private changeMusic(plan: AdventurePlan, p: PlanPlace, m: PlaylistPatch) {
+    const known = (shas?: string[]) => (shas ?? []).map((s) => this.db.assetBySha(s)).filter((a): a is Asset => !!a);
+    const wanted = [...(m.add ?? []), ...(m.adopt ?? [])];
+    const missing = wanted.filter((s) => !this.db.assetBySha(s)).length;
+    if (missing) throw new Conflict(`${missing === 1 ? "A track is" : `${missing} tracks are`} not in the server library yet. Upload first, then add.`);
+    const music = (a: Asset) => a.kind === "music" || a.kind === "stinger";
+    if (known(wanted).some((a) => !music(a))) throw new Conflict("Only music can go into a playlist.");
+    changePlaylist(plan, p, m.state, {
+      add: known(m.add).map((a) => a.id), adopt: known(m.adopt).map((a) => a.id), remove: known(m.remove).map((a) => a.id),
+      order: m.order ? known(m.order).map((a) => a.id) : undefined, mode: m.mode,
+    }, newId);
   }
 
   /**
@@ -347,6 +382,7 @@ export class AdventureService {
   anotherTake(id: string, itemId: string): AdventureView {
     const r = this.get(id);
     const { item, place } = this.find(r, itemId);
+    if (item.manual) throw new Conflict("This line holds music added by hand: there is nothing to generate another take from.");
     const reqs = item.request_group ? this.gen.group(item.request_group) : [];
     const target = reqs.filter((q) => q.spec.role !== "opener").at(-1);
     if (target) this.gen.addTake(target.id);

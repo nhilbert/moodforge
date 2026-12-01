@@ -177,6 +177,49 @@ describe("adventures", () => {
   });
 });
 
+describe("a place's playlist set by hand", () => {
+  it("takes library music by content, orders it, guards it and keeps it when planning again", async () => {
+    const adv = await planned();
+    const place = adv.plan.places[0];
+    const up = async (kind: string, f: number) => (await api(`/api/assets?kind=${kind}&filename=own${f}.wav`, { body: wav(0.3, f) })).body.asset;
+    const a = await up("music", 700), b = await up("music", 710), knock = await up("fx", 720);
+    const url = `/api/adventures/${adv.id}/places/${place.id}`;
+    const patch = (music: object) => api(url, { method: "PATCH", json: { music } });
+    const byHand = (r: any) => r.body.adventure.plan.places[0].items.find((i: any) => i.manual);
+
+    let r = await patch({ state: "normal", add: [a.sha256, b.sha256] });
+    expect(r.status).toBe(200);
+    const line = byHand(r);
+    expect(line).toMatchObject({ layer: "music", state: "normal", status: "library", asset_ids: [a.id, b.id] });
+    // The browser finds the files to store through the line, like for any other line of the plan.
+    expect(r.body.adventure.extras[line.id].assets.map((x: any) => x.id)).toEqual([a.id, b.id]);
+
+    r = await patch({ state: "normal", order: [b.sha256, a.sha256], mode: "sequence" });
+    expect(r.body.adventure.plan.places[0].music.normal).toMatchObject({ order: [b.id, a.id], mode: "sequence" });
+
+    expect((await patch({ state: "normal", add: ["0".repeat(64)] })).status).toBe(409); // not in the library
+    expect((await patch({ state: "normal", add: [knock.sha256] })).status).toBe(409); // not music
+    expect((await patch({ state: "battle" })).status).toBe(400);
+    expect((await api(`/api/adventures/${adv.id}/items/${line.id}/takes`, { json: {} })).status).toBe(409); // nothing to generate from
+    // Its description cannot be edited into a generation request.
+    r = await api(`/api/adventures/${adv.id}/items/${line.id}`, { method: "PATCH", json: { prompt: "something else", status: "generate" } });
+    expect(byHand(r)).toMatchObject({ status: "library", asset_ids: [a.id, b.id] });
+
+    await api(`/api/adventures/${adv.id}/plan`, { json: {} });
+    await app.adventures.whenPlanned(adv.id);
+    const again = (await api(`/api/adventures/${adv.id}`)).body.adventure.plan.places[0];
+    expect(again.items.find((i: any) => i.manual)).toMatchObject({ id: line.id, asset_ids: [a.id, b.id] });
+    expect(again.music.normal).toMatchObject({ order: [b.id, a.id], mode: "sequence" });
+    expect(planner.calls.at(-1)!.previous!.places[0].items.some((i) => i.manual)).toBe(true);
+    // The planner is not shown the line: it is not the planner's to keep, rename or drop.
+    expect(userMessage(planner.calls.at(-1)!)).not.toContain("Added by hand");
+
+    r = await patch({ state: "normal", remove: [a.sha256] });
+    expect(byHand(r).asset_ids).toEqual([b.id]);
+    expect(r.body.adventure.plan.places[0].music.normal.hidden).toEqual([a.id]);
+  });
+});
+
 describe("music prompt", () => {
   it("writes a prompt for a scene and checks the input", async () => {
     const r = await api("/api/music-prompt", { json: { scene: "Mine, north", summary: "Ice-bound dwarf gate", state: "fight", mood: "Danger" } });

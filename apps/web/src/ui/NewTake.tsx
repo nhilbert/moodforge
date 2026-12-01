@@ -11,6 +11,7 @@ import type { Asset, GameState, PlanItem, Vocals } from "@moodforge/domain";
 import type { LiveController } from "../live/controller";
 import { adventures as api, download, musicPrompt, requestAndFetch, settings as serverSettings, type AdventureView } from "../store/server";
 import { ask } from "./Confirm";
+import { planMusic } from "../store/planMusic";
 
 const plus = <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>;
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
@@ -85,6 +86,8 @@ export async function newTake(c: LiveController, adventureId?: string) {
     c.setTakeStatus(null);
     if (!take) throw new Error("Nothing came back from the server.");
     await c.addTake(take.id);
+    // A take that did not come from a line of the plan is written into it, so the next build of the scenes keeps it.
+    if (!(fromPlan && adv && item)) void planMusic(c.lib, adventureId, sc.id, state, { add: [take] }).catch(() => c.toast("The take plays here, but the adventure plan could not be updated"));
   } catch (e) {
     c.setTakeStatus(null);
     c.toast(`New take failed: ${(e as Error).message}`);
@@ -96,7 +99,7 @@ function planItem(adv: AdventureView, placeId: string, state: GameState, np: Ass
   const plan = adv.plan;
   if (!plan) return undefined;
   const place = plan.places.find((p) => p.id === placeId && !p.removed);
-  const items = (place?.items ?? []).filter((i) => i.layer === "music" && i.state === state && !i.removed);
+  const items = (place?.items ?? []).filter((i) => i.layer === "music" && i.state === state && !i.removed && !i.manual);
   const has = (i: PlanItem) => adv.extras[i.id]?.assets.length;
   const playing = (i: PlanItem) => !!np?.sha256 && !!adv.extras[i.id]?.assets.some((a) => a.sha256 === np.sha256);
   return items.find(playing) ?? items.find(has) ?? items[0]

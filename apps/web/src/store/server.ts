@@ -286,6 +286,9 @@ export const adventures = {
   take: (id: string, item: string) => call<One>(`/api/adventures/${id}/items/${item}/takes`, { method: "POST", body: "{}" }).then((r) => r.adventure),
   place: (id: string, place: string, patch: { mood?: string }) =>
     call<One>(`/api/adventures/${id}/places/${place}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
+  /** A change to a place's playlist for one state; tracks as content hashes (see store/planMusic.ts). */
+  music: (id: string, place: string, music: { state: GameState; add?: string[]; adopt?: string[]; remove?: string[]; order?: string[]; mode?: "shuffle" | "sequence" }) =>
+    call<One>(`/api/adventures/${id}/places/${place}`, { method: "PATCH", body: JSON.stringify({ music }) }).then((r) => r.adventure),
 };
 
 /** Server URL to listen to an asset that is not stored locally yet. */
