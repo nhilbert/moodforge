@@ -2,13 +2,13 @@
 // and download of finished assets into the browser's local library (OPFS), so live play
 // never depends on the network.
 
-import type { Asset, AssetKind, AssetRequestInput, RequestChoices, RequestPlan, RequestSpec } from "@moodforge/domain";
+import type { AdventurePlan, AdventureSetting, Asset, AssetKind, AssetRequestInput, PlanStatus, RequestChoices, RequestPlan, RequestSpec } from "@moodforge/domain";
 import type { Library } from "./library";
 import * as db from "./db";
 
 const TOKEN_KEY = "moodforge.server.token";
 
-export interface Health { ok: boolean; storage: string; generator: boolean; auth: boolean }
+export interface Health { ok: boolean; storage: string; generator: boolean; auth: boolean; planner?: { provider: string; model: string } | null }
 
 export interface ServerRequest {
   id: string;
@@ -117,6 +117,56 @@ export async function download(lib: Library, a: Asset): Promise<Asset> {
   });
 }
 
+// ---------- adventures (prep view) ----------
+
+export interface ItemExtra {
+  credits: number;
+  progress?: { state: "queued" | "generating" | "ready" | "failed"; done: number; total: number; error?: string };
+  assets: Asset[];
+}
+
+export interface AdventureView {
+  id: string;
+  name: string;
+  setting: AdventureSetting;
+  source: { filename: string; kind: "pdf" | "text"; pages: string[]; chars: number };
+  planning: { status: "idle" | "running" | "failed"; started_at?: string; error?: string; chars?: number; places?: number };
+  plan: AdventurePlan | null;
+  extras: Record<string, ItemExtra>;
+  planner_ready: boolean;
+  updated_at: string;
+}
+
+export interface AdventureSummary { id: string; name: string; setting_name: string; places: number; planning: string; updated_at: string; pages: number }
+
+type One = { adventure: AdventureView };
+
+export const adventures = {
+  list: () => call<{ adventures: AdventureSummary[] }>("/api/adventures").then((r) => r.adventures),
+  get: (id: string) => call<One>(`/api/adventures/${id}`).then((r) => r.adventure),
+  async create(body: Blob | string, filename: string): Promise<AdventureView> {
+    const t = token();
+    const res = await fetch(`/api/adventures?filename=${encodeURIComponent(filename)}`, {
+      method: "POST", body, headers: t ? { authorization: `Bearer ${t}` } : {},
+    });
+    const b = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error((b as { error?: string }).error ?? `server answered ${res.status}`);
+    return (b as One).adventure;
+  },
+  update: (id: string, patch: { name?: string; setting?: Partial<AdventureSetting> }) =>
+    call<One>(`/api/adventures/${id}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
+  plan: (id: string) => call<One>(`/api/adventures/${id}/plan`, { method: "POST", body: "{}" }).then((r) => r.adventure),
+  generate: (id: string, items?: string[]) =>
+    call<One>(`/api/adventures/${id}/generate`, { method: "POST", body: JSON.stringify({ items }) }).then((r) => r.adventure),
+  item: (id: string, item: string, patch: { status?: PlanStatus; prompt?: string; removed?: boolean; category?: string; mood?: string }) =>
+    call<One>(`/api/adventures/${id}/items/${item}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
+  take: (id: string, item: string) => call<One>(`/api/adventures/${id}/items/${item}/takes`, { method: "POST", body: "{}" }).then((r) => r.adventure),
+  place: (id: string, place: string, patch: { mood?: string }) =>
+    call<One>(`/api/adventures/${id}/places/${place}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
+};
+
+/** Server URL to listen to an asset that is not stored locally yet. */
+export const assetUrl = (id: string) => call<{ url: string }>(`/api/assets/${id}/url`).then((r) => r.url);
 const SYNC_KEY = "moodforge.server.playsSyncedUntil";
 
 /**

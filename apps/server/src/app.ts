@@ -12,6 +12,10 @@ import { Db } from "./db";
 import { ElevenLabs, type AudioGenerator } from "./elevenlabs";
 import { GenerationService, type GenerationOptions } from "./generation";
 import { LibraryService } from "./library";
+import { AdventureService } from "./adventures";
+import { AnthropicPlanner } from "./planner/anthropic";
+import { RecordedPlanner } from "./planner/recorded";
+import type { LlmPlanner } from "./planner/types";
 import { UrlSigner } from "./signer";
 import { LocalStore } from "./store/local";
 import { S3Store } from "./store/s3";
@@ -22,6 +26,7 @@ export interface App {
   db: Db;
   lib: LibraryService;
   gen: GenerationService;
+  adventures: AdventureService;
   backup: Backup;
   close(): Promise<void>;
 }
@@ -31,6 +36,8 @@ export interface AppOptions {
   generation?: Partial<GenerationOptions>;
   backupDelayMs?: number;
   log?: (m: string) => void;
+  /** null: no planner; undefined: from the config. */
+  planner?: LlmPlanner | null;
 }
 
 /** Secret for signing download links; created once and kept in the data directory. */
@@ -40,6 +47,14 @@ function signingSecret(dataDir: string): string {
   const s = randomBytes(32).toString("base64url");
   writeFileSync(p, s, { mode: 0o600 });
   return s;
+}
+
+function makePlanner(cfg: Config): LlmPlanner | null {
+  const p = cfg.planner;
+  if (p.kind === "anthropic")
+    return new AnthropicPlanner({ apiKey: cfg.anthropicApiKey, model: p.model, effort: p.effort, baseURL: p.baseUrl, maxTokens: p.maxTokens });
+  if (p.kind === "recorded" && p.recording) return new RecordedPlanner(p.recording, 3000);
+  return null;
 }
 
 export function createStore(cfg: Config): ObjectStore {
@@ -70,8 +85,10 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
     log,
     ...opts.generation,
   });
+  const planner = opts.planner !== undefined ? opts.planner : makePlanner(cfg);
+  const adventures = new AdventureService(db, gen, planner, log);
   const server = createApi({
-    db, lib, gen,
+    db, lib, gen, adventures,
     token: cfg.token,
     budgetCreditsMonth: cfg.budgetCreditsMonth,
     generatorReady: !!opts.generator || !!cfg.elevenlabs.apiKey,
@@ -80,7 +97,7 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
   });
   gen.start();
   return {
-    server, db, lib, gen, backup,
+    server, db, lib, gen, adventures, backup,
     async close() {
       await gen.stop();
       await new Promise<void>((res) => server.close(() => res()));

@@ -1,3 +1,4 @@
+// Shared test helpers: a sine-tone WAV and a fake generator (no network, no credits).
 import { GenerationError, type AudioGenerator, type GenerateResult, type MusicParams, type SfxParams } from "../src/elevenlabs";
 
 /** 16-bit stereo WAV with a sine tone; frequency makes each file unique. */

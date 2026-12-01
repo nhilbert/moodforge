@@ -1,0 +1,717 @@
+// Prep view (accepted mockup prep-view-v1): 1 give the adventure and the setting, 2 review the
+// plan place by place next to the source text, 3 generate what is missing, store it in this
+// browser and open the live screen. The manual Setup stays as a fallback editor.
+
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+  activeItems, buildScenes, DEFAULT_MOODS, locateQuote, MUSIC_MOODS, neededItems, paragraphs, soundCategory, SOUND_CATEGORIES,
+  type AdventurePlan, type Asset, type GameState, type PlanItem, type PlanPlace, type PlanSection,
+} from "@moodforge/domain";
+import type { Library } from "../store/library";
+import type { Setup } from "../store/db";
+import { adventures as api, assetUrl, download, health, setToken, token, type AdventureSummary, type AdventureView, type Health } from "../store/server";
+
+interface Props {
+  lib: Library;
+  setup: Setup;
+  save: (s: Setup) => Promise<void>;
+  /** Opens the live screen, optionally at a scene (a place id). */
+  onLive: (sceneId?: string) => void;
+  onManual: () => void;
+}
+
+const LAST_KEY = "moodforge.adventure";
+const remember = (id: string) => { try { localStorage.setItem(LAST_KEY, id); } catch { /* private mode */ } };
+const recall = () => { try { return localStorage.getItem(LAST_KEY) ?? ""; } catch { return ""; } };
+
+const LC = { music: "var(--c-music)", ambience: "var(--c-atmo)", fx: "var(--c-fx)" } as const;
+const STATES: [GameState, string][] = [["normal", "Normal"], ["fight", "Fight"], ["success", "Success"]];
+const fmt = (n: number) => n.toLocaleString("en-US");
+const DEFAULTS = "defaults";
+
+type Pill = "lib" | "gen" | "dem" | "run" | "rdy" | "fail";
+const PILL: Record<Pill, string> = { lib: "Library", gen: "Generate", dem: "On demand", run: "Generating…", rdy: "Ready", fail: "Failed" };
+
+export function PrepScreen({ lib, setup, save, onLive, onManual }: Props) {
+  const [srv, setSrv] = useState<Health | null | undefined>(undefined);
+  const [list, setList] = useState<AdventureSummary[]>([]);
+  const [adv, setAdv] = useState<AdventureView | null>(null);
+  const [step, setStep] = useState<1 | 2>(1);
+  const [placeId, setPlaceId] = useState<string>("");
+  const [sel, setSel] = useState<string | null>(null);
+  const [section, setSection] = useState<PlanSection | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [toastMsg, setToast] = useState<string | null>(null);
+  const [tok, setTok] = useState(token());
+  const [, force] = useState(0);
+  const toastT = useRef<number | undefined>(undefined);
+  const audio = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
+  const toast = (m: string) => { setToast(m); clearTimeout(toastT.current); toastT.current = window.setTimeout(() => setToast(null), 2200); };
+
+  // ---- loading ----
+  const load = async (id?: string) => {
+    const h = await health();
+    setSrv(h);
+    if (!h) return;
+    try {
+      const l = await api.list();
+      setList(l);
+      const want = id ?? recall();
+      const pick = l.find((x) => x.id === want) ?? l[0];
+      if (pick) {
+        const a = await api.get(pick.id);
+        show(a, true);
+      }
+    } catch (e) { setErr((e as Error).message); }
+  };
+  useEffect(() => { void load(); }, []);
+
+  const show = (a: AdventureView, fresh = false) => {
+    setAdv(a);
+    remember(a.id);
+    if (fresh) {
+      setStep(a.plan ? 2 : 1);
+      setPlaceId(a.plan?.places.find((p) => !p.removed)?.id ?? "");
+      setSel(null);
+      setSection(null);
+    }
+  };
+
+  // Poll while the planner or generation runs.
+  const running = !!adv && (adv.planning.status === "running" || Object.values(adv.extras).some((x) => x.progress && (x.progress.state === "queued" || x.progress.state === "generating")));
+  useEffect(() => {
+    if (!running || !adv) return;
+    const t = window.setInterval(async () => {
+      try {
+        const a = await api.get(adv.id);
+        const wasPlanning = adv.planning.status === "running";
+        setAdv(a);
+        if (wasPlanning && a.planning.status !== "running") {
+          if (a.plan) { show(a, true); toast(`Plan ready: ${a.plan.places.filter((p) => !p.removed).length} places`); }
+          setList(await api.list());
+        }
+      } catch { /* next tick */ }
+    }, 1500);
+    return () => clearInterval(t);
+  }, [running, adv?.id, adv?.planning.status]);
+
+  const act = async (label: string | null, f: () => Promise<AdventureView | void>) => {
+    setErr(null);
+    if (label) setBusy(label);
+    try { const a = await f(); if (a) setAdv(a); } catch (e) { setErr((e as Error).message); } finally { if (label) setBusy(null); }
+  };
+
+  // ---- local files ----
+  const localBySha = useMemo(() => {
+    const m = new Map<string, Asset>();
+    for (const a of lib.all()) if (a.sha256) m.set(a.sha256, a);
+    return m;
+  }, [lib.size, adv]);
+  const extra = (i: PlanItem) => adv?.extras[i.id];
+  const isLocal = (i: PlanItem) => { const a = extra(i)?.assets ?? []; return a.length > 0 && a.every((x) => x.sha256 && localBySha.has(x.sha256)); };
+  const pill = (i: PlanItem): Pill => {
+    const x = extra(i);
+    if (x?.progress && (x.progress.state === "queued" || x.progress.state === "generating")) return "run";
+    if (x?.assets.length) return i.status === "library" ? "lib" : "rdy";
+    if (x?.progress?.state === "failed") return "fail";
+    return i.status === "on_demand" ? "dem" : i.status === "library" ? "lib" : "gen";
+  };
+
+  const plan = adv?.plan ?? null;
+  const places = plan?.places.filter((p) => !p.removed) ?? [];
+  const place = places.find((p) => p.id === placeId) ?? null;
+
+  /** Items needed for a scope: one place (with the defaults it falls back to) or the whole adventure. */
+  const scopeItems = (p: PlanPlace | null): PlanItem[] => {
+    if (!plan) return [];
+    const all = neededItems(plan);
+    if (!p) return all;
+    const own = activeItems(p).filter((i) => i.status !== "on_demand");
+    const fallback = plan.defaults.filter((d) => !d.removed && d.status !== "on_demand" && !own.some((i) => i.layer === "music" && i.state === d.state));
+    return [...own, ...fallback];
+  };
+  const tally = (items: PlanItem[]) => {
+    const missing = items.filter((i) => !extra(i)?.assets.length);
+    return {
+      total: items.length,
+      local: items.filter(isLocal).length,
+      missing: missing.filter((i) => pill(i) !== "run").length,
+      running: items.filter((i) => pill(i) === "run").length,
+      credits: missing.reduce((s, i) => s + (extra(i)?.credits ?? 0), 0),
+      toStore: items.filter((i) => extra(i)?.assets.length && !isLocal(i)).length,
+    };
+  };
+
+  /** Generate what is missing in a scope, wait for it, then copy every file of the scope into this browser. */
+  const prepare = async (p: PlanPlace | null) => {
+    if (!adv) return;
+    const items = scopeItems(p);
+    const t = tally(items);
+    if (t.missing > 0) {
+      const what = p ? `“${p.name}”` : "the whole adventure";
+      if (!window.confirm(`Generate ${t.missing} missing items for ${what}?\nAbout ${fmt(t.credits)} ElevenLabs credits (estimate).`)) return;
+      await act("Starting generation…", () => api.generate(adv.id, items.filter((i) => !extra(i)?.assets.length).map((i) => i.id)));
+    }
+    setBusy("Waiting for generation…");
+    try {
+      let a = await api.get(adv.id);
+      for (;;) {
+        const busyItems = items.filter((i) => { const pr = a.extras[i.id]?.progress; return pr && (pr.state === "queued" || pr.state === "generating"); });
+        setAdv(a);
+        if (!busyItems.length) break;
+        const jobs = items.map((i) => a.extras[i.id]?.progress).filter(Boolean);
+        setBusy(`Generating · ${jobs.reduce((s, j) => s + j!.done, 0)}/${jobs.reduce((s, j) => s + j!.total, 0)} takes done`);
+        await new Promise((r) => setTimeout(r, 1500));
+        a = await api.get(adv.id);
+      }
+      const assets = items.flatMap((i) => a.extras[i.id]?.assets ?? []);
+      const todo = assets.filter((x) => !x.sha256 || !localBySha.has(x.sha256));
+      let n = 0;
+      for (const x of todo) {
+        setBusy(`Storing locally ${++n}/${todo.length} · ${x.title}`);
+        await download(lib, x);
+      }
+      const failed = items.filter((i) => a.extras[i.id]?.progress?.state === "failed");
+      if (failed.length) setErr(`${failed.length} items failed: ${failed.map((i) => i.label).join(", ")}. ${a.extras[failed[0].id]?.progress?.error ?? ""}`);
+      else toast(p ? `${p.name} is stored locally` : "All needed sounds are stored locally");
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
+  };
+
+  const openLive = async () => {
+    if (!plan || !adv) return;
+    if (setup.scenes.length && setup.adventure_id !== adv.id &&
+      !window.confirm("The live screen currently holds scenes from the manual setup or another adventure. Replace them with this adventure?")) return;
+    const local = (serverId: string) => {
+      const a = Object.values(adv.extras).flatMap((x) => x.assets).find((x) => x.id === serverId);
+      return a?.sha256 ? localBySha.get(a.sha256) : undefined;
+    };
+    const scenes = buildScenes(plan, local);
+    await save({ id: "current", name: adv.name, scenes, adventure_id: adv.id });
+    // Start at the place on screen if it is ready, else at the first ready place.
+    const ready = (p: PlanPlace) => { const s = scopeItems(p); return s.length > 0 && s.every(isLocal); };
+    const start = place && ready(place) ? place : places.find(ready);
+    onLive(start?.id);
+  };
+
+  const listen = async (i: PlanItem) => {
+    const x = extra(i)?.assets ?? [];
+    const pick = x[Math.floor(Math.random() * x.length)];
+    if (!pick) return;
+    audio.current?.pause();
+    const local = pick.sha256 ? localBySha.get(pick.sha256) : undefined;
+    let src: string;
+    if (local) { const b = await lib.blob(local.id); if (!b) return; src = URL.createObjectURL(b); }
+    else src = await assetUrl(pick.id);
+    const el = new Audio(src);
+    audio.current = el;
+    void el.play();
+    toast(`▶ ${i.label}${x.length > 1 ? ` (take ${x.indexOf(pick) + 1} of ${x.length})` : ""}`);
+  };
+  const stop = () => { audio.current?.pause(); audio.current = null; };
+  useEffect(() => stop, []);
+
+  // ---- render ----
+  if (srv === undefined) return <div class="pv"><div class="pv-empty">Connecting to the library server…</div></div>;
+  if (srv === null)
+    return (
+      <div class="pv">
+        <Steps step={1} title="moodforge" sub="Prep" canPlan={false} onStep={() => {}} right={<button class="lnk" onClick={onManual}>Manual setup</button>} />
+        <div class="pv-empty">
+          <h2>The library server is not running</h2>
+          <p>Planning and generation run on the server. Start it with <code>npm run server</code>, then reload this page.</p>
+          <p>Without it you can still build scenes from your own files in the <button class="lnk" onClick={onManual}>manual setup</button>.</p>
+        </div>
+      </div>
+    );
+
+  const all = plan ? scopeItems(null) : [];
+  const t = tally(all);
+  const anyLocal = places.some((p) => { const s = scopeItems(p); return s.length > 0 && s.every(isLocal); });
+  const counts = plan ? {
+    lib: all.filter((i) => i.status === "library").length,
+    gen: all.filter((i) => i.status !== "library" && !extra(i)?.assets.length).length,
+    dem: [...places.flatMap(activeItems), ...plan.defaults].filter((i) => !i.removed && i.status === "on_demand").length,
+  } : null;
+
+  const right = (
+    <>
+      {step === 2 && plan && counts && (
+        <span class="sum">
+          <span><b>{counts.lib}</b> from library</span>
+          <span><b>{counts.gen}</b> to generate{t.credits ? <> · ~{fmt(t.credits)} credits</> : null}</span>
+          <span><b>{counts.dem}</b> on demand</span>
+          <span><b>{t.local}/{t.total}</b> local</span>
+        </span>
+      )}
+      {step === 2 && plan && (
+        t.missing || t.toStore || t.running
+          ? <button class="go" disabled={!!busy} onClick={() => void prepare(null)}>{t.missing ? `Generate ${t.missing} missing` : t.running ? "Wait and store" : `Store ${t.toStore} locally`}</button>
+          : <button class="go ok" onClick={() => void openLive()}>Open live screen ▸</button>
+      )}
+    </>
+  );
+
+  return (
+    <div class="pv" style={{ "--mood": DEFAULT_MOODS[place?.mood ?? "Mystery"] ?? "#5168cf" }}>
+      <Steps
+        step={step} done={!!plan && t.total > 0 && t.local === t.total}
+        title={adv?.name ?? "New adventure"} sub={[adv?.setting.name, adv ? `${adv.source.pages.length} pages` : ""].filter(Boolean).join(" · ") || "Prep"}
+        canPlan={!!plan} onStep={(s) => { setStep(s); setSection(null); }}
+        right={<>{right}<span class="links"><button class="lnk" onClick={onManual} title="Edit scenes by hand, own files">Manual setup</button>{plan && (t.missing || t.toStore) && anyLocal
+          ? <button class="lnk" onClick={() => void openLive()} title="Open the live screen with the places that are stored locally">Play what is ready ▸</button>
+          : <button class="lnk" onClick={() => onLive()}>Live screen ▸</button>}</span></>}
+      />
+      {(busy || err) && <div class={`bar ${err ? "err" : ""}`}>{err ?? busy}{err && <button class="lnk" onClick={() => setErr(null)}>Dismiss</button>}</div>}
+      {step === 1 || !plan || !adv ? (
+        <Intake
+          srv={srv} adv={adv} list={list} tok={tok}
+          onTok={(v) => { setTok(v); setToken(v); }}
+          onPick={(id) => void act(null, async () => { const a = await api.get(id); show(a, true); setStep(1); })}
+          onNew={() => { setAdv(null); setStep(1); }}
+          onCreate={(body, name, setting) => act("Reading the file…", async () => {
+            let a = await api.create(body, name);
+            if (setting.name || setting.sound || setting.vocals_default !== "none" || setting.literal_only || !setting.reuse_library) a = await api.update(a.id, { setting });
+            show(a, true);
+            setList(await api.list());
+          })}
+          onSetting={(patch) => adv && act(null, () => api.update(adv.id, patch))}
+          onPlan={() => adv && act(null, () => api.plan(adv.id))}
+          onShowPlan={() => setStep(2)}
+        />
+      ) : (
+        <div class="cols">
+          <Places
+            plan={plan} places={places} placeId={section ? "" : placeId} sectionId={section?.id}
+            progress={(p) => { const s = scopeItems(p); return [s.filter(isLocal).length, s.length]; }}
+            onPlace={(id) => { setPlaceId(id); setSel(null); setSection(null); }}
+            onSection={(s) => { setSection(s); setSel(null); }}
+          />
+          <PlanColumn
+            plan={plan} adv={adv} place={place} places={places} sel={sel} busy={!!busy}
+            pill={pill} isLocal={isLocal} scope={place ? tally(scopeItems(place)) : null}
+            onSel={(id) => setSel(sel === id ? null : id)}
+            onPlace={(id) => { setPlaceId(id); setSel(null); }}
+            onPrepare={() => void prepare(place)}
+            onMood={(m) => place && act(null, () => api.place(adv.id, place.id, { mood: m }))}
+            onCycle={(i) => {
+              const p = pill(i);
+              if (p === "gen") void act(null, () => api.item(adv.id, i.id, { status: "on_demand" })).then(() => toast("Kept as a suggestion. Generated only when you ask for it."));
+              else if (p === "dem") void act(null, () => api.item(adv.id, i.id, { status: "generate" })).then(() => toast("Will be generated before play"));
+              else if (p === "lib") toast("Already in your library. Reused, no generation.");
+              else if (p === "rdy") toast(isLocal(i) ? "Generated and stored locally" : "Generated; stored locally with the next “Store locally”");
+              else if (p === "fail") toast(extra(i)?.progress?.error ?? "Generation failed");
+            }}
+            onPrompt={(i, v) => void act(null, () => api.item(adv.id, i.id, { prompt: v }))}
+            onFilter={(i, v) => void act(null, () => api.item(adv.id, i.id, i.layer === "music" ? { mood: v } : { category: v }))}
+            onRemove={(i) => void act(null, () => api.item(adv.id, i.id, { removed: true })).then(() => { setSel(null); toast("Removed from the plan"); })}
+            onGenerate={(i) => {
+              const c = extra(i)?.credits ?? 0;
+              if (c && !window.confirm(`Generate “${i.label}” now? About ${fmt(c)} credits.`)) return;
+              void act(null, () => api.generate(adv.id, [i.id]));
+            }}
+            onTake={(i) => void act(null, () => api.take(adv.id, i.id)).then(() => toast("Generating another take"))}
+            onListen={(i) => void listen(i)}
+          />
+          <SourceColumn adv={adv} place={place} section={section} sel={sel} onMark={(id) => setSel(id)} />
+        </div>
+      )}
+      {toastMsg && <div class="toast on" role="status">{toastMsg}</div>}
+    </div>
+  );
+}
+
+// ---------- steps bar ----------
+
+function Steps({ step, done = false, title, sub, canPlan, onStep, right }: {
+  step: 1 | 2; done?: boolean; title: string; sub: string; canPlan: boolean; onStep: (s: 1 | 2) => void; right: preact.ComponentChildren;
+}) {
+  return (
+    <div class="steps">
+      <div class="ttl"><b>{title}</b>{sub}</div>
+      <button class={`step ${step === 1 ? "on" : canPlan ? "done" : ""}`} onClick={() => onStep(1)}><i>{step === 1 || !canPlan ? 1 : "✓"}</i>Adventure</button>
+      <button class={`step ${step === 2 && !done ? "on" : step === 2 ? "done" : ""}`} disabled={!canPlan} onClick={() => onStep(2)}><i>{done ? "✓" : 2}</i>Plan</button>
+      <span class={`step ${done ? "on" : ""}`}><i>3</i>Ready to play</span>
+      <span class="sp" />
+      {right}
+    </div>
+  );
+}
+
+// ---------- step 1: adventure and setting ----------
+
+function Intake({ srv, adv, list, tok, onTok, onPick, onNew, onCreate, onSetting, onPlan, onShowPlan }: {
+  srv: Health; adv: AdventureView | null; list: AdventureSummary[]; tok: string;
+  onTok: (v: string) => void; onPick: (id: string) => void; onNew: () => void;
+  onCreate: (body: Blob | string, name: string, setting: AdventureView["setting"]) => void;
+  onSetting: (p: { name?: string; setting?: Partial<AdventureView["setting"]> }) => void;
+  onPlan: () => void; onShowPlan: () => void;
+}) {
+  const [paste, setPaste] = useState("");
+  // Before an adventure exists the setting is kept here and sent with the upload.
+  const [draft, setDraft] = useState<AdventureView["setting"]>({ name: "", sound: "", vocals_default: "none", literal_only: false, reuse_library: true });
+  const [drag, setDrag] = useState(false);
+  const plan = adv?.plan;
+  const places = plan?.places.filter((p) => !p.removed) ?? [];
+  const minutes = places.reduce((s, p) => s + p.planned_minutes, 0);
+  const fights = places.filter((p) => p.fight.planned);
+  const other = plan?.sections.filter((s) => s.kind !== "place") ?? [];
+  const routes = places.reduce((s, p) => s + p.routes.length, 0);
+  const pl = adv?.planning;
+  const elapsed = pl?.started_at ? Math.round((Date.now() - Date.parse(pl.started_at)) / 1000) : 0;
+  const s = adv?.setting ?? draft;
+  const setS = (p: Partial<AdventureView["setting"]>) => (adv ? onSetting({ setting: p }) : setDraft({ ...draft, ...p }));
+  const file = (f: File | undefined) => { if (f) onCreate(f, f.name, draft); };
+
+  return (
+    <div class="intake">
+      <div class="icard">
+        <div class="hrow2">
+          <span class="hd5">1 · The adventure</span>
+          {list.length > 0 && (
+            <select aria-label="Adventure" value={adv?.id ?? ""} onChange={(e) => { const v = (e.target as HTMLSelectElement).value; v ? onPick(v) : onNew(); }}>
+              {!adv && <option value="">New adventure</option>}
+              {list.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              {adv && <option value="">＋ New adventure</option>}
+            </select>
+          )}
+        </div>
+        <h3>{adv ? adv.name : "What are you running?"}</h3>
+        {!adv ? (
+          <>
+            <label class={`drop ${drag ? "over" : ""}`}
+              onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+              onDrop={(e) => { e.preventDefault(); setDrag(false); file(e.dataTransfer?.files[0]); }}>
+              <b>Drop the adventure here, or click to choose</b>
+              <span>PDF, Markdown or text. The text stays on your server and is sent to the planner only when you press “Read and plan”.</span>
+              <input type="file" accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown" onChange={(e) => file((e.target as HTMLInputElement).files?.[0])} />
+            </label>
+            <textarea rows={4} placeholder="…or paste the text" value={paste} onInput={(e) => setPaste((e.target as HTMLTextAreaElement).value)} />
+            <div><button class="b" disabled={paste.trim().length < 200} onClick={() => onCreate(paste, "pasted.txt", draft)}>Use pasted text</button></div>
+          </>
+        ) : (
+          <>
+            <div class="drop static"><b>{adv.source.filename}</b><span>{adv.source.pages.length} pages · {fmt(adv.source.chars)} characters{plan?.language ? ` · ${plan.language}` : ""} · <button class="lnk" onClick={onNew}>use another text</button></span></div>
+            {plan ? (
+              <dl class="kv">
+                <dt>Found</dt><dd>{places.length} places{routes ? " with routes between them" : ""}, {other.length} sections without a place</dd>
+                {plan.structure && <><dt>Structure</dt><dd>{plan.structure}</dd></>}
+                <dt>Time</dt><dd>{minutes ? `${minutes} minutes from the guide's own numbers` : "no times in the text"}</dd>
+                <dt>Fights</dt><dd>{fights.length ? `${fights.length} ${fights.length === 1 ? "place" : "places"} (${fights.map((p) => p.name).join(", ")})` : "none planned"}</dd>
+                {plan.warnings.length > 0 && <><dt>Check</dt><dd>{plan.warnings.join("; ")}</dd></>}
+                <dt>Planner</dt><dd>{plan.planner.model}{plan.planner.usage?.usd != null && plan.planner.usage.input_tokens ? ` · ${fmt(plan.planner.usage.input_tokens)} in, ${fmt(plan.planner.usage.output_tokens)} out · about $${plan.planner.usage.usd.toFixed(2)}` : ""}</dd>
+              </dl>
+            ) : <p class="muted">Not planned yet.</p>}
+          </>
+        )}
+      </div>
+
+      <div class="icard">
+        <span class="hd5">2 · The setting</span>
+        <input class="h3in" type="text" aria-label="Campaign or world" placeholder="Campaign or world" value={s.name} 
+          onChange={(e) => setS({ name: (e.target as HTMLInputElement).value })} />
+        <label for="sound" class="hd5">How it should sound</label>
+        <textarea id="sound" rows={4} placeholder="E.g. northern, sparse, old. Acoustic instruments only. Music stays in the background under speech."
+          value={s.sound} onChange={(e) => setS({ sound: (e.target as HTMLTextAreaElement).value })} />
+        <dl class="kv">
+          <dt>Vocals</dt>
+          <dd>
+            <select value={s.vocals_default} onChange={(e) => setS({ vocals_default: (e.target as HTMLSelectElement).value as "none" })}>
+              <option value="none">Instrumental by default</option>
+              <option value="wordless">Wordless choir by default</option>
+              <option value="lyrics">Sung lyrics allowed</option>
+            </select>
+          </dd>
+          <dt>Library</dt>
+          <dd><label class="chk"><input type="checkbox" checked={s.reuse_library} onChange={(e) => setS({ reuse_library: (e.target as HTMLInputElement).checked })} /> Reuse matching sounds from the library first</label></dd>
+          <dt>Ambience</dt>
+          <dd><label class="chk"><input type="checkbox" checked={s.literal_only} onChange={(e) => setS({ literal_only: (e.target as HTMLInputElement).checked })} /> Only what the text describes (no guesses)</label></dd>
+        </dl>
+      </div>
+
+      <div class="reading">
+        {!srv.planner ? (
+          <div class="muted">The planner is off: set <code>ANTHROPIC_API_KEY</code> in the server's <code>.env</code> and restart <code>npm run server</code>.</div>
+        ) : pl?.status === "running" ? (
+          <>
+            <div>{pl.places ? `Writing the plan · ${pl.places} ${pl.places === 1 ? "place" : "places"} so far` : `Reading ${adv!.source.pages.length} pages and thinking`} · {elapsed} s</div>
+            <div class="pbar"><i class="indet" /></div>
+          </>
+        ) : (
+          <div class="row">
+            <button class="go" disabled={!adv} onClick={onPlan}>{plan ? "Plan again" : "Read and plan"}</button>
+            {plan && <button class="b" onClick={onShowPlan}>Show plan ▸</button>}
+            <span class="muted">
+              {adv ? `One request to ${srv.planner.model}, about ${fmt(Math.round(adv.source.chars / 3.2 / 1000))}k tokens of text.` : "Give the adventure first."}
+              {plan && " Planning again keeps your edits and the ids of everything that stays."}
+            </span>
+          </div>
+        )}
+        {pl?.status === "failed" && <div class="err">{pl.error}</div>}
+        {srv.auth && <div class="muted">Server token <input type="password" value={tok} aria-label="Server token" onChange={(e) => onTok((e.target as HTMLInputElement).value)} /></div>}
+        {!srv.generator && <div class="muted">Generation is off on the server (no ELEVENLABS_API_KEY): only library matches can be used.</div>}
+      </div>
+    </div>
+  );
+}
+
+// ---------- places column ----------
+
+function Places({ plan, places, placeId, sectionId, progress, onPlace, onSection }: {
+  plan: AdventurePlan; places: PlanPlace[]; placeId: string; sectionId?: string;
+  progress: (p: PlanPlace | null) => [number, number]; onPlace: (id: string) => void; onSection: (s: PlanSection) => void;
+}) {
+  const other = plan.sections.filter((s) => s.kind !== "place");
+  return (
+    <div class="col places">
+      {places.map((p) => {
+        const [h, n] = progress(p);
+        return (
+          <button key={p.id} class={`pl ${p.id === placeId ? "on" : ""}`} style={{ "--mood": DEFAULT_MOODS[p.mood] }} onClick={() => onPlace(p.id)}>
+            <b>{p.name}</b>
+            <span>{p.planned_minutes ? `${p.planned_minutes} min` : p.optional ? "optional" : "no time given"} · {p.mood}{p.fight.planned ? " · fight" : ""}</span>
+            <div class="pbar"><i style={{ width: `${n ? (100 * h) / n : 0}%` }} /></div>
+            <span>{h}/{n} local</span>
+          </button>
+        );
+      })}
+      <button class={`pl dflt ${placeId === DEFAULTS ? "on" : ""}`} onClick={() => onPlace(DEFAULTS)}>
+        <b>Whole adventure</b><span>fallback fight and success music</span>
+      </button>
+      {other.length > 0 && (
+        <div class="skipd">
+          <b>Not turned into places</b>
+          {other.map((s, i) => <>{i > 0 && " · "}<button key={s.id} class={`lnk ${s.id === sectionId ? "on" : ""}`} onClick={() => onSection(s)}>{s.title}</button></>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- plan column ----------
+
+interface PlanColProps {
+  plan: AdventurePlan; adv: AdventureView; place: PlanPlace | null; places: PlanPlace[]; sel: string | null; busy: boolean;
+  pill: (i: PlanItem) => Pill; isLocal: (i: PlanItem) => boolean;
+  scope: { total: number; local: number; missing: number; credits: number; toStore: number; running: number } | null;
+  onSel: (id: string) => void; onPlace: (id: string) => void; onPrepare: () => void; onMood: (m: string) => void;
+  onCycle: (i: PlanItem) => void; onPrompt: (i: PlanItem, v: string) => void; onFilter: (i: PlanItem, v: string) => void; onRemove: (i: PlanItem) => void;
+  onGenerate: (i: PlanItem) => void; onTake: (i: PlanItem) => void; onListen: (i: PlanItem) => void;
+}
+
+function PlanColumn(props: PlanColProps) {
+  const { plan, place, places, scope } = props;
+  const defaults = plan.defaults.filter((d) => !d.removed);
+  if (!place)
+    return (
+      <div class="col plan">
+        <div class="phead"><span class="hd5">Whole adventure</span><h2>Fallback music</h2>
+          <div class="meta"><span class="mchip why">plays wherever a place has no fight or success music of its own</span></div></div>
+        <div class="sect" style={{ "--lc": LC.music }}>
+          <h3>Music</h3>
+          {STATES.filter(([s]) => s !== "normal").map(([s, label]) => (
+            <div key={s}><div class="grp">{label}</div>{defaults.filter((d) => d.state === s).map((i) => <Row key={i.id} i={i} {...props} />)}</div>
+          ))}
+        </div>
+      </div>
+    );
+
+  const items = activeItems(place);
+  const music = items.filter((i) => i.layer === "music");
+  const fx = items.filter((i) => i.layer === "fx");
+  const idx = places.indexOf(place);
+  const pages = place.page_from ? `guide p. ${place.page_from}${place.page_to > place.page_from ? `–${place.page_to}` : ""}` : "no page";
+  const fallback = (s: GameState) => defaults.find((d) => d.state === s);
+
+  return (
+    <div class="col plan">
+      <div class="phead">
+        <span class="hd5">Place {idx + 1} of {places.length} · {pages}</span>
+        <h2>{place.name}</h2>
+        <div class="meta">
+          <select class="mchip mood" aria-label="Mood" value={place.mood} onChange={(e) => props.onMood((e.target as HTMLSelectElement).value)}>
+            {Object.keys(DEFAULT_MOODS).map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+          {place.planned_minutes ? <span class="mchip">{place.planned_minutes} min</span> : <span class="mchip why">{place.optional ? "optional, " : ""}no time given</span>}
+          <span class={`mchip ${place.fight.planned ? "" : "why"}`}>{place.fight.planned ? "Fight planned" : "No fight planned"}{place.fight.reason ? `: ${place.fight.reason}` : ""}</span>
+        </div>
+        {place.routes.length > 0 && (
+          <div class="meta routes"><span class="hd5">Ways</span>
+            {place.routes.map((r) => { const to = places.find((p) => p.id === r.to); return to ? <button key={r.to} class="mchip lnkchip" onClick={() => props.onPlace(r.to)}>{r.label || to.name} → {to.name}</button> : null; })}
+          </div>
+        )}
+        {place.summary && <p class="psum">{place.summary}</p>}
+        {scope && scope.total > 0 && (
+          <div class="meta">
+            {scope.local === scope.total
+              ? <span class="mchip okchip">This place is stored locally</span>
+              : <button class="mchip act" disabled={props.busy} onClick={props.onPrepare}>
+                  {scope.missing ? `Prepare only this place · ${scope.missing} to generate · ~${fmt(scope.credits)} credits` : scope.running ? "Prepare only this place · generating…" : `Store this place locally · ${scope.toStore}`}
+                </button>}
+          </div>
+        )}
+      </div>
+
+      <div class="sect" style={{ "--lc": LC.music }}>
+        <h3>Music</h3>
+        {STATES.map(([s, label]) => {
+          const own = music.filter((i) => i.state === s);
+          if (own.length)
+            return (
+              <div key={s}>
+                <div class="grp">{label}{s === "normal" && place.planned_minutes ? <small>{place.planned_minutes} min planned · the list continues with new takes when it runs out</small> : null}</div>
+                {own.map((i) => <Row key={i.id} i={i} {...props} />)}
+              </div>
+            );
+          const f = fallback(s);
+          return (
+            <div key={s}>
+              <div class="grp">{label}</div>
+              <div class="none">
+                Not planned for this place{s === "fight" && place.fight.reason ? ` (${place.fight.reason})` : ""}.
+                {s === "normal" ? " Nothing plays until you add music." : f ? <> If you press {label} here, the adventure's fallback plays: <button class="lnk" onClick={() => props.onPlace(DEFAULTS)}>“{f.label}”</button>.</> : ` ${label} keeps the normal music.`}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      <div class="sect" style={{ "--lc": LC.ambience }}>
+        <h3>Ambience</h3>
+        {place.soundscapes.map((sc, j) => {
+          const parts = items.filter((i) => i.layer === "ambience" && i.soundscape_id === sc.id);
+          if (!parts.length) return null;
+          return (
+            <div key={sc.id}>
+              <div class="grp">{sc.name} <small>{j === 0 ? "background when the scene opens" : "another background, one click away in play"}</small></div>
+              {parts.map((i) => <Row key={i.id} i={i} {...props} />)}
+            </div>
+          );
+        })}
+        {!items.some((i) => i.layer === "ambience") && <div class="none">No ambience planned.</div>}
+      </div>
+
+      <div class="sect" style={{ "--lc": LC.fx, paddingBottom: "16px" }}>
+        <h3>Sounds</h3>
+        {fx.map((i) => <Row key={i.id} i={i} {...props} />)}
+        {!fx.length && <div class="none">No sounds planned.</div>}
+        {fx.filter((i) => i.status !== "on_demand").length > 8 && <div class="note2">The first eight ready sounds become pads 1 to 8.</div>}
+      </div>
+    </div>
+  );
+}
+
+function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, onRemove, onGenerate, onTake, onListen, busy }: PlanColProps & { i: PlanItem }) {
+  const on = sel === i.id;
+  const p = pill(i);
+  const x = adv.extras[i.id];
+  const [draft, setDraft] = useState(i.prompt);
+  useEffect(() => setDraft(i.prompt), [i.prompt]);
+  const tags = [
+    i.layer === "music" && (i.takes ?? 1) > 1 ? `×${i.takes}` : "",
+    i.layer === "music" ? i.mood ?? "" : soundCategory(i.category)?.label.replace(/^Ambience: /, "") ?? "",
+    i.layer === "music" && i.vocals && i.vocals !== "none" ? (i.vocals === "wordless" ? "wordless choir" : "lyrics") : "",
+    i.element ? (i.element.type === "continuous" ? "continuous" : `now and then${i.element.interval_s ? `, ${i.element.interval_s[0]}–${i.element.interval_s[1]} s` : ""}`) : "",
+    i.element && !i.element.default_on ? "starts off" : "",
+    i.guess ? "guess, not in text" : "",
+    i.source?.quote && !i.source.verified ? "quote not found" : "",
+    x?.progress && p === "run" ? `${x.progress.done}/${x.progress.total}` : "",
+  ].filter(Boolean);
+  const title = p === "gen" ? "Click: keep as a suggestion only" : p === "dem" ? "Click: generate before play" : "";
+  return (
+    <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LC[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("textarea,button,select")) onSel(i.id); }}>
+      <span class="n">{i.label} {tags.map((t) => <em key={t}>{t}</em>)}</span>
+      <button class={`st ${p}`} title={title} onClick={() => onCycle(i)}>{p === "rdy" && !isLocal(i) ? "Generated" : PILL[p]}</button>
+      <span class="p">{i.prompt}</span>
+      {on && (
+        <div class="ed">
+          <textarea aria-label="Description for generation" value={draft} onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)}
+            onBlur={() => { if (draft.trim() && draft.trim() !== i.prompt) onPrompt(i, draft); }} />
+          {i.element?.condition && <div class="row">When: {i.element.condition}</div>}
+          <div class="row">
+            <label title="The library only offers sounds of this kind; changing it drops what was reused">
+              {i.layer === "music" ? "Mood " : "Kind of sound "}
+              <select value={(i.layer === "music" ? i.mood : i.category) ?? ""} onChange={(e) => onFilter(i, (e.target as HTMLSelectElement).value)}>
+                {!(i.layer === "music" ? i.mood : i.category) && <option value="">(guessed from the description)</option>}
+                {i.layer === "music"
+                  ? MUSIC_MOODS.map((m) => <option key={m} value={m}>{m}</option>)
+                  : SOUND_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+            </label>
+          </div>
+          <div class="row">
+            {x?.assets.length ? (
+              <>
+                <button onClick={() => onListen(i)}>▶ Listen</button>
+                <button disabled={busy || p === "run"} onClick={() => onTake(i)}>Other take</button>
+              </>
+            ) : p !== "run" ? <button disabled={busy} onClick={() => onGenerate(i)}>Generate this now{x?.credits ? ` · ~${fmt(x.credits)} credits` : ""}</button> : null}
+            <button onClick={() => onRemove(i)}>Remove</button>
+            <span>
+              {i.source?.quote
+                ? i.source.verified ? `Source passage on p. ${i.source.page} is marked on the right.` : `The planner quoted “${i.source.quote}”, but this is not in the text word for word.`
+                : "No passage in the text. Added as a guess."}
+            </span>
+          </div>
+          {x?.progress?.error && p === "fail" && <div class="row err">{x.progress.error}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- source column ----------
+
+function SourceColumn({ adv, place, section, sel, onMark }: { adv: AdventureView; place: PlanPlace | null; section: PlanSection | null; sel: string | null; onMark: (id: string) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const pages = adv.source.pages;
+  const from = section ? section.page_from : place?.page_from ?? 0;
+  const to = section ? section.page_to : place?.page_to ?? 0;
+  const items = section || !place ? [] : activeItems(place).filter((i) => i.source?.verified && i.source.quote);
+
+  useEffect(() => {
+    const el = ref.current?.querySelector("mark.act");
+    if (el && ref.current) {
+      const c = ref.current.getBoundingClientRect(), r = el.getBoundingClientRect();
+      if (r.top < c.top + 40 || r.bottom > c.bottom - 20) ref.current.scrollTop += r.top - c.top - 90;
+    }
+  }, [sel]);
+  useEffect(() => { if (ref.current) ref.current.scrollTop = 0; }, [place?.id, section?.id]);
+
+  if (!from) return <div class="col src"><div class="hd5"><span>From your guide</span></div><p class="muted">{place?.summary || "No page given for this place."}</p></div>;
+
+  const blocks: { page: number; para: string; marks: { a: number; b: number; item: PlanItem }[] }[] = [];
+  for (let pg = from; pg <= to && pg <= pages.length; pg++) {
+    for (const para of paragraphs(pages[pg - 1])) {
+      const marks: { a: number; b: number; item: PlanItem }[] = [];
+      for (const it of items) {
+        if (Math.abs(it.source!.page - pg) > 0 && it.source!.page) continue;
+        const hit = locateQuote(para, it.source!.quote);
+        if (hit && !marks.some((m) => hit[0] < m.b && hit[1] > m.a)) marks.push({ a: hit[0], b: hit[1], item: it });
+      }
+      blocks.push({ page: pg, para, marks: marks.sort((x, y) => x.a - y.a) });
+    }
+  }
+  const linked = new Set(blocks.flatMap((b) => b.marks.map((m) => m.item.id))).size;
+
+  return (
+    <div class="col src" ref={ref}>
+      <div class="hd5"><span>{section ? section.title : "From your guide"} · p. {from}{to > from ? `–${to}` : ""}</span>{!section && <span>{linked} lines linked</span>}</div>
+      {blocks.map((b, k) => {
+        const parts: preact.ComponentChildren[] = [];
+        let pos = 0;
+        for (const m of b.marks) {
+          if (m.a > pos) parts.push(b.para.slice(pos, m.a));
+          parts.push(<mark key={m.item.id} style={{ "--mk": LC[m.item.layer] }} class={sel === m.item.id ? "act" : ""} title={m.item.label} onClick={() => onMark(m.item.id)}>{b.para.slice(m.a, m.b)}</mark>);
+          pos = m.b;
+        }
+        parts.push(b.para.slice(pos));
+        const firstOnPage = k === 0 || blocks[k - 1].page !== b.page;
+        return <>{firstOnPage && from !== to && <div class="pgno">p. {b.page}</div>}<p key={k}>{parts}</p></>;
+      })}
+      <div class="lang">Text stays in {adv.plan?.language || "its language"}. Descriptions for generation are written in English.</div>
+    </div>
+  );
+}

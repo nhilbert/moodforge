@@ -1,0 +1,155 @@
+// Adventure planning and generation against a recorded planner answer and the fake generator.
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AddressInfo } from "node:net";
+import type { RawPlan } from "@moodforge/domain";
+import { createApp, type App } from "../src/app";
+import { readConfig } from "../src/config";
+import { extractPages } from "../src/adventures";
+import { RecordedPlanner } from "../src/planner/recorded";
+import { userMessage } from "../src/planner/prompt";
+import { FakeGenerator } from "./helpers";
+
+const fixture = (f: string) => readFileSync(new URL(`../../../packages/domain/test/fixtures/${f}`, import.meta.url), "utf8");
+const pages: string[] = JSON.parse(fixture("mill-pages.json"));
+const raw: RawPlan = JSON.parse(fixture("mill-raw.json"));
+// Plain text with form feeds keeps the fixture's pages.
+const text = pages.join("\f");
+
+let dir: string, app: App, base: string, fake: FakeGenerator, planner: RecordedPlanner;
+
+const api = async (path: string, init: { method?: string; json?: unknown; body?: string | Buffer } = {}) => {
+  const res = await fetch(base + path, {
+    method: init.method ?? (init.json !== undefined || init.body ? "POST" : "GET"),
+    headers: init.json !== undefined ? { "content-type": "application/json" } : {},
+    body: init.json !== undefined ? JSON.stringify(init.json) : init.body,
+  });
+  return { status: res.status, body: (await res.json()) as any };
+};
+
+async function start(env: Record<string, string> = {}) {
+  app = await createApp(readConfig({ DATA_DIR: dir, ...env }), { generator: fake, planner, generation: { backoffMs: () => 10, log: () => undefined } });
+  await new Promise<void>((r) => app.server.listen(0, "127.0.0.1", r));
+  base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+}
+
+async function planned() {
+  const created = await api("/api/adventures?filename=mill.txt", { body: text });
+  expect(created.status).toBe(201);
+  const id = created.body.adventure.id;
+  await api(`/api/adventures/${id}`, { method: "PATCH", json: { setting: { name: "Test world", sound: "Folk, sparse" } } });
+  const started = await api(`/api/adventures/${id}/plan`, { method: "POST", json: {} });
+  expect(started.status).toBe(202);
+  await app.adventures.whenPlanned(id);
+  return (await api(`/api/adventures/${id}`)).body.adventure;
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "moodforge-adv-"));
+  fake = new FakeGenerator(5);
+  planner = new RecordedPlanner(raw);
+  await start();
+});
+afterEach(async () => {
+  await app.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("adventures", () => {
+  it("splits text at form feeds and reads PDF pages", async () => {
+    expect((await extractPages(Buffer.from(text), "x.txt")).pages).toHaveLength(3);
+    const long = Array.from({ length: 30 }, (_, i) => `Absatz ${i} `.repeat(30)).join("\n\n");
+    expect((await extractPages(Buffer.from(long), "x.md")).pages.length).toBeGreaterThan(3);
+  });
+
+  it("refuses files without text", async () => {
+    const r = await api("/api/adventures?filename=empty.txt", { body: "   " });
+    expect(r.status).toBe(409);
+  });
+
+  it("plans with the setting and keeps ids on a second run", async () => {
+    const a = await planned();
+    expect(a.planning.status).toBe("idle");
+    expect(planner.calls[0].setting).toMatchObject({ name: "Test world", sound: "Folk, sparse" });
+    expect(a.plan.places.map((p: any) => p.name)).toEqual(["Die Mühle am Fluss", "Der Salzkeller"]);
+    const wheel = a.plan.places[0].items.find((i: any) => i.key === "wheel");
+    expect(a.extras[wheel.id].credits).toBeGreaterThan(0);
+
+    await api(`/api/adventures/${a.id}/items/${wheel.id}`, { method: "PATCH", json: { prompt: "Old wooden wheel, slow" } });
+    await api(`/api/adventures/${a.id}/plan`, { method: "POST", json: {} });
+    await app.adventures.whenPlanned(a.id);
+    const b = (await api(`/api/adventures/${a.id}`)).body.adventure;
+    expect(planner.calls[1].previous?.places).toHaveLength(2);
+    expect(userMessage(planner.calls[1])).toContain("ambience wheel: Mill wheel creaking");
+    const wheel2 = b.plan.places[0].items.find((i: any) => i.key === "wheel");
+    expect(wheel2).toMatchObject({ id: wheel.id, prompt: "Old wooden wheel, slow", edited: true });
+  });
+
+  it("generates one place only, then reuses the library for the same plan elsewhere", async () => {
+    const a = await planned();
+    const mill = a.plan.places[0];
+    const needed = mill.items.filter((i: any) => i.status !== "on_demand").map((i: any) => i.id);
+    const g = await api(`/api/adventures/${a.id}/generate`, { json: { items: needed } });
+    expect(g.status).toBe(202);
+    await app.gen.whenIdle();
+    const after = (await api(`/api/adventures/${a.id}`)).body.adventure;
+    for (const id of needed) {
+      expect(after.extras[id].progress.state).toBe("ready");
+      expect(after.extras[id].assets.length).toBeGreaterThan(0);
+    }
+    const cellar = after.plan.places[1];
+    expect(cellar.items.every((i: any) => !i.asset_ids.length)).toBe(true);
+    const generated = fake.calls.length;
+    expect(generated).toBe(2 + 2 + 3 + 1); // music takes, wheel bed takes, drip spot takes, coins
+  });
+
+  it("marks plan items found in the library as library", async () => {
+    const a = await planned();
+    const coins = a.plan.places[0].items.find((i: any) => i.key === "coins");
+    await api(`/api/adventures/${a.id}/generate`, { json: { items: [coins.id] } });
+    await app.gen.whenIdle();
+    // A second adventure from the same text finds the coins in the library.
+    const b = await planned();
+    const coins2 = b.plan.places[0].items.find((i: any) => i.key === "coins");
+    expect(coins2.status).toBe("library");
+    expect(b.extras[coins2.id]).toMatchObject({ credits: 0 });
+    expect(b.extras[coins2.id].assets[0].category).toBe("coins");
+    // Another kind of sound no longer fits what the library had.
+    const patched = await api(`/api/adventures/${b.id}/items/${coins2.id}`, { method: "PATCH", json: { category: "glass" } });
+    const coins3 = patched.body.adventure.plan.places[0].items.find((i: any) => i.key === "coins");
+    expect(coins3).toMatchObject({ category: "glass", status: "generate", asset_ids: [], edited: true });
+  });
+
+  it("refuses a batch over the budget before submitting anything", async () => {
+    await app.close();
+    await start({ BUDGET_CREDITS_MONTH: "100" });
+    const a = await planned();
+    const r = await api(`/api/adventures/${a.id}/generate`, { json: {} });
+    expect(r.status).toBe(402);
+    expect(fake.calls).toHaveLength(0);
+  });
+
+  it("reports a missing planner", async () => {
+    await app.close();
+    planner = undefined as unknown as RecordedPlanner;
+    app = await createApp(readConfig({ DATA_DIR: dir }), { generator: fake, planner: null });
+    await new Promise<void>((r) => app.server.listen(0, "127.0.0.1", r));
+    base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    const created = await api("/api/adventures?filename=mill.txt", { body: text });
+    const r = await api(`/api/adventures/${created.body.adventure.id}/plan`, { method: "POST", json: {} });
+    expect(r.status).toBe(409);
+    expect(r.body.error).toMatch(/ANTHROPIC_API_KEY/);
+  });
+});
+
+describe("pdf text", () => {
+  it("drops running headers and footers", async () => {
+    const { stripRunningLines } = await import("../src/adventures");
+    const body = ["The mill.", "The cellar.", "The river.", "The road."];
+    const pages = body.map((b, n) => `${n + 1}Guide · Draft 3\n${b}\nSection 1 of 4 continues\nFooter line`);
+    // Repeating edge lines go, digits ignored; the body stays.
+    expect(stripRunningLines(pages)).toEqual(body);
+  });
+});

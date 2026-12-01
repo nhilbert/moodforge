@@ -3,8 +3,9 @@
 Browser app for tabletop RPG music and atmosphere: an LLM plans scenes from adventure text, ElevenLabs generates
 matching music, ambience and sound effects, and a reusable library keeps generation to what is new.
 
-Status: the browser audio engine and live screen are in, plus the library server: it finds matching sounds in the
-shared library and generates only what is missing with ElevenLabs. The LLM planner comes next. Design: [docs/domain-model.md](docs/domain-model.md), [docs/architecture.md](docs/architecture.md).
+Status: the browser audio engine and live screen, the library server (finds matching sounds in the shared library and
+generates only what is missing with ElevenLabs), and the prep view with the LLM planner (reads the adventure, plans
+places with music, ambience and sounds, shows each line next to its source passage). Design: [docs/domain-model.md](docs/domain-model.md), [docs/architecture.md](docs/architecture.md).
 
 This repository contains code and documentation only. It never contains generated or imported audio.
 
@@ -29,7 +30,7 @@ git-ignored, so keys stay on your machine. `.env.example` lists every setting wi
 
 ```
 ELEVENLABS_API_KEY=sk_...                # ElevenLabs → Developers → API keys
-ANTHROPIC_API_KEY=sk-ant-...             # for the planner step; not used yet
+ANTHROPIC_API_KEY=sk-ant-...             # planner; console.anthropic.com → API keys
 BUDGET_CREDITS_MONTH=60000               # optional cap; 0 = none
 ```
 
@@ -37,8 +38,29 @@ Claude Code may show a note that it does not use `ANTHROPIC_API_KEY` for its own
 Restart `npm run server` after changing `.env`. The server never prints keys. An `apps/server/.env` works too and is
 read first; values already set in the shell win over both files.
 
-First start opens **Setup**. Either press **Build test-tone demo** (three scenes rendered in the browser, about
-20 MB stored locally) or add your own scenes and files. Then **Live screen**, **Start session**.
+First start opens the **prep view**:
+
+1. **Adventure**: drop the PDF (or Markdown, or paste text), describe how it should sound, choose vocals, library
+   reuse and "only what the text describes". **Read and plan** sends the text once to the planner (Claude Opus 5.5 by
+   default, effort medium; the cost of the run is shown afterwards).
+2. **Plan**: places on the left, the plan of the selected place in the middle (music per state, ambience backgrounds
+   with parts and conditions, sounds), your text on the right with every quoted passage marked. Click a line to edit
+   its English description, listen, generate it alone or remove it. Click its status to move it between *Generate*
+   (made before play) and *On demand* (description only, costs nothing).
+   **Prepare only this place** generates and stores one place (plus the fallback fight and success music it needs):
+   the cheap way to test with real ElevenLabs credits.
+3. **Ready to play**: **Generate N missing** (credit estimate first), files are copied into this browser, then
+   **Open live screen**. **Play what is ready** opens it with the places stored so far.
+
+**Plan again** keeps the ids of everything that stays, your edited descriptions and statuses, and generated files.
+
+The **manual setup** (link at the top right) stays for building scenes from your own files, and has the test-tone
+demo (three scenes rendered in the browser, about 20 MB): **Build test-tone demo**, then **Live screen**,
+**Start session**.
+
+Try the whole flow without spending credits: `npm run dry-run -w @moodforge/server` instead of `npm run server` uses a
+fake generator (sine tones, own data folder `apps/server/data-dry-run`). With `PLANNER=recorded
+PLANNER_RECORDING=<file>` it also replays a saved planner answer instead of calling Claude.
 
 Keys on the live screen: `1`–`8` sounds, `N` `F` `S` normal / fight / success, `K` skip, `A` ambience tab,
 `Space` next scene, `Esc` silence (twice: hard stop).
@@ -83,6 +105,17 @@ API (JSON; `Authorization: Bearer $MOODFORGE_TOKEN` when a token is set):
 | `GET /api/assets/:id/url` | Time-limited download URL |
 | `GET /api/usage`, `GET /api/jobs` | Credits this month, job list |
 
+Prep view (adventures):
+
+| Call | Does |
+| --- | --- |
+| `POST /api/adventures?filename=…` | Upload PDF or text (raw body); extracts pages, drops running headers |
+| `GET /api/adventures`, `GET/PATCH /api/adventures/:id` | List; plan with per-item credits, progress and assets; name and setting |
+| `POST /api/adventures/:id/plan` | Start the planner (background; poll the adventure) |
+| `PATCH /api/adventures/:id/items/:item` | Status, description, remove |
+| `POST /api/adventures/:id/generate` | Generate the given items (`{"items":[…]}`) or everything needed; checks the budget first |
+| `POST /api/adventures/:id/items/:item/takes` | One more take |
+
 Example: `curl -s localhost:8787/api/requests -H 'content-type: application/json' -d '{"kind":"fx","description":"heavy wooden door slams"}'`
 
 `npm run live-check -w @moodforge/server` makes one real 1 s sound effect (about 11 credits) through the whole
@@ -95,13 +128,15 @@ apps/web/          browser app: Vite + Preact + TypeScript
   src/audio/       engine.ts (Web Audio graph), fade.ts, testtones.ts
   src/live/        controller.ts: taps -> transitions, LiveState, selection history
   src/store/       IndexedDB metadata + OPFS audio files, demo builder
-  src/ui/          LiveScreen (Stage revision 4), SetupScreen
+  src/ui/          PrepScreen (prep view v1), LiveScreen (Stage revision 4), SetupScreen (manual)
   e2e/smoke.mjs    headless browser check of the engine through bus meters
-apps/server/        library server: API, generation queue, ElevenLabs adapter, storage (local, S3)
+apps/server/        library server: API, generation queue, ElevenLabs adapter, storage (local, S3), adventures
+  src/planner/     LLM port: prompt + JSON schema, Anthropic adapter, recorded adapter
   src/store/       ObjectStore interface + local and S3 adapters
   test/            API tests against a fake generator (no network, no credits)
 packages/domain/   shared types, balance triangle, selection scoring, transition defaults,
-                   request expansion, matching, prompts, cost estimates (unit-tested)
+                   request expansion, matching, prompts, cost estimates, plan building with
+                   stable ids and quote checks, plan -> live scenes (unit-tested)
 ```
 
 ## Checks

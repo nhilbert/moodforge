@@ -268,6 +268,11 @@ Status 2026-12-01: steps 1 and 2 merged; steps 3 and 4 built together as `apps/s
 file storage behind the ObjectStore interface, S3 adapter ready for deployment). Fight music follows the listening
 test: a short crescendo opener, then steady fight takes.
 
+Status 2026-12-01 (later): step 5 built as the prep view plus `apps/server/src/planner` (Anthropic adapter with
+structured JSON output, a recorded adapter for tests and free trials). Only `planAdventure` exists so far; the
+other LlmPlanner operations come with step 6. The plan keeps the full text of every section (SourceSection) for the
+guidance extension. Re-planning keeps ids by the planner's keys, then by name.
+
 Steps 1 and 2 need no API keys and no cost, and can be tested at the table with Norman's own music.
 
 ## Open questions

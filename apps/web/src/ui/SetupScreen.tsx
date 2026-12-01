@@ -20,6 +20,7 @@ interface Props {
   save: (s: Setup) => Promise<void>;
   persisted: boolean | null;
   onLive: () => void;
+  onPrep: () => void;
 }
 
 function audioDuration(f: Blob): Promise<number | undefined> {
@@ -64,7 +65,7 @@ const emptyScene = (n: number): Scene => ({
   pads: Array.from({ length: 8 }, (_, i) => ({ key: i + 1, label: "", asset_id: null })),
 });
 
-export function SetupScreen({ lib, setup, save, persisted, onLive }: Props) {
+export function SetupScreen({ lib, setup, save, persisted, onLive, onPrep }: Props) {
   const [, force] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [srv, setSrv] = useState<Health | null>(null);
@@ -101,7 +102,8 @@ export function SetupScreen({ lib, setup, save, persisted, onLive }: Props) {
   return (
     <div class="setup">
       <header>
-        <h1>Setup</h1>
+        <button class="b" onClick={onPrep}>◂ Prep view</button>
+        <h1>Manual setup</h1>
         <button class="b" onClick={demo} disabled={!!busy}>Build test-tone demo</button>
         <button class="b del" onClick={clear} disabled={!!busy}>Delete everything</button>
         <button class="b pri" onClick={onLive}>Live screen ▸</button>

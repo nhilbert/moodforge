@@ -4,7 +4,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Asset, AssetRequestInput, MatchCandidate, RequestSpec } from "@moodforge/domain";
+import type { AdventurePlan, AdventureSetting, Asset, AssetRequestInput, MatchCandidate, RequestSpec } from "@moodforge/domain";
 
 export type RequestStatus = "matched" | "queued" | "generating" | "ready" | "failed" | "proposed";
 export type JobStatus = "queued" | "running" | "done" | "failed";
@@ -23,6 +23,18 @@ export interface RequestRecord {
   asset_ids: string[];
   estimated_credits: number;
   error?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdventureRecord {
+  id: string;
+  name: string;
+  setting: AdventureSetting;
+  /** Uploaded text, never in the repository: published adventures are copyrighted. */
+  source: { filename: string; kind: "pdf" | "text"; pages: string[]; chars: number };
+  planning: { status: "idle" | "running" | "failed"; started_at?: string; error?: string; chars?: number; places?: number };
+  plan: AdventurePlan | null;
   created_at: string;
   updated_at: string;
 }
@@ -81,6 +93,8 @@ export class Db {
         estimated_credits INTEGER NOT NULL DEFAULT 0, credits INTEGER, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, lane, created_at);
       CREATE INDEX IF NOT EXISTS jobs_request ON jobs(request_id);
+      CREATE TABLE IF NOT EXISTS adventures (
+        id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, data TEXT NOT NULL);
       -- Every reuse decision: the labelled pairs that can calibrate the match threshold later.
       CREATE TABLE IF NOT EXISTS decisions (
         id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, request_id TEXT, kind TEXT NOT NULL,
@@ -193,6 +207,26 @@ export class Db {
     const running = this.jobs("running");
     for (const j of running) this.putJob({ ...j, status: "queued", started_at: undefined });
     return running.length;
+  }
+
+  // ---- adventures ----
+
+  putAdventure(a: AdventureRecord) {
+    this.sql
+      .prepare(`INSERT INTO adventures (id, created_at, updated_at, data) VALUES (?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, data = excluded.data`)
+      .run(a.id, a.created_at, a.updated_at, JSON.stringify(a));
+  }
+
+  adventure(id: string): AdventureRecord | undefined {
+    const r = this.sql.prepare(`SELECT data FROM adventures WHERE id = ?`).get(id) as { data: string } | undefined;
+    return r ? (JSON.parse(r.data) as AdventureRecord) : undefined;
+  }
+
+  adventures(): AdventureRecord[] {
+    return (this.sql.prepare(`SELECT data FROM adventures ORDER BY updated_at DESC`).all() as { data: string }[]).map(
+      (r) => JSON.parse(r.data) as AdventureRecord,
+    );
   }
 
   // ---- decisions and plays ----

@@ -23,8 +23,16 @@ export interface Config {
     musicConcurrency: number;
     sfxConcurrency: number;
   };
-  /** For the LLM planner (next step); not used yet. */
   anthropicApiKey: string;
+  planner: {
+    /** anthropic (needs ANTHROPIC_API_KEY), recorded (replays PLANNER_RECORDING), or none. */
+    kind: "anthropic" | "recorded" | "none";
+    model: string;
+    effort: "low" | "medium" | "high" | "xhigh" | "max";
+    baseUrl?: string;
+    recording?: string;
+    maxTokens: number;
+  };
   rates: CreditRates;
   /** Monthly credit cap for generation; 0 = no cap. */
   budgetCreditsMonth: number;
@@ -81,6 +89,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       sfxConcurrency: num("XI_SFX_CONCURRENCY", 2),
     },
     anthropicApiKey: env.ANTHROPIC_API_KEY || "",
+    planner: plannerConfig(env, num),
     rates: {
       music_per_min: num("XI_MUSIC_CREDITS_PER_MIN", DEFAULT_RATES.music_per_min),
       sfx_per_s: num("XI_SFX_CREDITS_PER_S", DEFAULT_RATES.sfx_per_s),
@@ -88,5 +97,24 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     budgetCreditsMonth: num("BUDGET_CREDITS_MONTH", 0),
     webDist: webDist && existsSync(webDist) ? webDist : undefined,
+  };
+}
+
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+function plannerConfig(env: NodeJS.ProcessEnv, num: (k: string, d: number) => number): Config["planner"] {
+  const kind = (env.PLANNER || (env.ANTHROPIC_API_KEY ? "anthropic" : "none")).toLowerCase();
+  if (kind !== "anthropic" && kind !== "recorded" && kind !== "none") throw new Error(`PLANNER must be anthropic, recorded or none, not ${kind}`);
+  if (kind === "anthropic" && !env.ANTHROPIC_API_KEY) throw new Error("PLANNER=anthropic needs ANTHROPIC_API_KEY");
+  if (kind === "recorded" && !env.PLANNER_RECORDING) throw new Error("PLANNER=recorded needs PLANNER_RECORDING (path to a recorded plan)");
+  const effort = (env.PLANNER_EFFORT || "medium") as Config["planner"]["effort"];
+  if (!EFFORTS.includes(effort)) throw new Error(`PLANNER_EFFORT must be one of ${EFFORTS.join(", ")}`);
+  return {
+    kind,
+    model: env.PLANNER_MODEL || "claude-opus-5-5",
+    effort,
+    baseUrl: env.PLANNER_BASE_URL || undefined,
+    recording: env.PLANNER_RECORDING ? resolve(env.PLANNER_RECORDING) : undefined,
+    maxTokens: num("PLANNER_MAX_TOKENS", 64000),
   };
 }

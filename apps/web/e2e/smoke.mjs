@@ -26,6 +26,8 @@ const page = await browser.newPage({ viewport: { width: 1366, height: 700 } });
 page.on("pageerror", (e) => console.log("pageerror:", e.message));
 try {
   await page.goto(`http://localhost:${PORT}/`);
+  // An empty browser opens the prep view; without a server it points to the manual setup.
+  await page.getByRole("button", { name: "Manual setup" }).first().click();
   await page.getByText("Build test-tone demo").click();
   await page.getByText(/Rendering test tones… 100%/).waitFor({ state: "detached", timeout: 120_000 }).catch(() => {});
   await page.waitForFunction(() => window.moodforge.ctrl.scenes.length === 3, null, { timeout: 120_000 });
