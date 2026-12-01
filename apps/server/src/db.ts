@@ -1,0 +1,192 @@
+// SQLite library index, requests, generation jobs and usage (docs/architecture.md, "Backend").
+// node:sqlite (built into Node 22) keeps the server free of native modules.
+
+import { DatabaseSync } from "node:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import type { Asset, AssetRequestInput, MatchCandidate, RequestSpec } from "@moodforge/domain";
+
+export type RequestStatus = "matched" | "queued" | "generating" | "ready" | "failed" | "proposed";
+export type JobStatus = "queued" | "running" | "done" | "failed";
+export type Lane = "music" | "sfx";
+
+export interface RequestRecord {
+  id: string;
+  /** Requests expanded from one input share a group (fight: opener + bed). */
+  group_id: string;
+  family_id: string;
+  status: RequestStatus;
+  input: AssetRequestInput;
+  spec: RequestSpec;
+  matches: { id: string; score: number }[];
+  reused: string[];
+  asset_ids: string[];
+  estimated_credits: number;
+  error?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface JobRecord {
+  id: string;
+  request_id: string;
+  lane: Lane;
+  take: number;
+  status: JobStatus;
+  attempts: number;
+  not_before: number;
+  provider: string;
+  model: string;
+  params: Record<string, unknown>;
+  estimated_credits: number;
+  credits?: number;
+  credits_source?: "provider" | "estimate";
+  asset_id?: string;
+  error?: string;
+  created_at: string;
+  started_at?: string;
+  finished_at?: string;
+}
+
+export class Db {
+  readonly sql: DatabaseSync;
+
+  constructor(path: string) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    this.sql = new DatabaseSync(path);
+    this.sql.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS assets (
+        id TEXT PRIMARY KEY, sha256 TEXT UNIQUE, kind TEXT NOT NULL, status TEXT NOT NULL,
+        created_at TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS requests (
+        id TEXT PRIMARY KEY, group_id TEXT NOT NULL, status TEXT NOT NULL,
+        created_at TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS requests_group ON requests(group_id);
+      CREATE TABLE IF NOT EXISTS jobs (
+        id TEXT PRIMARY KEY, request_id TEXT NOT NULL, lane TEXT NOT NULL, status TEXT NOT NULL,
+        not_before INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, finished_at TEXT,
+        estimated_credits INTEGER NOT NULL DEFAULT 0, credits INTEGER, data TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, lane, created_at);
+      CREATE INDEX IF NOT EXISTS jobs_request ON jobs(request_id);
+    `);
+  }
+
+  close() {
+    this.sql.close();
+  }
+
+  // ---- assets ----
+
+  putAsset(a: Asset) {
+    this.sql
+      .prepare(`INSERT INTO assets (id, sha256, kind, status, created_at, data) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET status = excluded.status, kind = excluded.kind, data = excluded.data`)
+      .run(a.id, a.sha256 ?? null, a.kind, a.status, a.created_at, JSON.stringify(a));
+  }
+
+  asset(id: string): Asset | undefined {
+    const r = this.sql.prepare(`SELECT data FROM assets WHERE id = ?`).get(id) as { data: string } | undefined;
+    return r ? (JSON.parse(r.data) as Asset) : undefined;
+  }
+
+  assetBySha(sha: string): Asset | undefined {
+    const r = this.sql.prepare(`SELECT data FROM assets WHERE sha256 = ?`).get(sha) as { data: string } | undefined;
+    return r ? (JSON.parse(r.data) as Asset) : undefined;
+  }
+
+  assets(filter: { kind?: string; status?: string } = {}): Asset[] {
+    const where: string[] = [];
+    const args: string[] = [];
+    if (filter.kind) (where.push("kind = ?"), args.push(filter.kind));
+    if (filter.status) (where.push("status = ?"), args.push(filter.status));
+    const q = `SELECT data FROM assets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY created_at, id`;
+    return (this.sql.prepare(q).all(...args) as { data: string }[]).map((r) => JSON.parse(r.data) as Asset);
+  }
+
+  // ---- requests ----
+
+  putRequest(r: RequestRecord) {
+    this.sql
+      .prepare(`INSERT INTO requests (id, group_id, status, created_at, data) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data`)
+      .run(r.id, r.group_id, r.status, r.created_at, JSON.stringify(r));
+  }
+
+  request(id: string): RequestRecord | undefined {
+    const r = this.sql.prepare(`SELECT data FROM requests WHERE id = ?`).get(id) as { data: string } | undefined;
+    return r ? (JSON.parse(r.data) as RequestRecord) : undefined;
+  }
+
+  requestsInGroup(group: string): RequestRecord[] {
+    return (this.sql.prepare(`SELECT data FROM requests WHERE group_id = ? ORDER BY created_at, id`).all(group) as { data: string }[]).map(
+      (r) => JSON.parse(r.data) as RequestRecord,
+    );
+  }
+
+  recentRequests(limit = 50): RequestRecord[] {
+    return (this.sql.prepare(`SELECT data FROM requests ORDER BY created_at DESC, id DESC LIMIT ?`).all(limit) as { data: string }[]).map(
+      (r) => JSON.parse(r.data) as RequestRecord,
+    );
+  }
+
+  // ---- jobs ----
+
+  putJob(j: JobRecord) {
+    this.sql
+      .prepare(`INSERT INTO jobs (id, request_id, lane, status, not_before, created_at, finished_at, estimated_credits, credits, data)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET status = excluded.status, not_before = excluded.not_before,
+                  finished_at = excluded.finished_at, credits = excluded.credits, data = excluded.data`)
+      .run(j.id, j.request_id, j.lane, j.status, j.not_before, j.created_at, j.finished_at ?? null, j.estimated_credits, j.credits ?? null, JSON.stringify(j));
+  }
+
+  job(id: string): JobRecord | undefined {
+    const r = this.sql.prepare(`SELECT data FROM jobs WHERE id = ?`).get(id) as { data: string } | undefined;
+    return r ? (JSON.parse(r.data) as JobRecord) : undefined;
+  }
+
+  jobsFor(requestId: string): JobRecord[] {
+    return (this.sql.prepare(`SELECT data FROM jobs WHERE request_id = ? ORDER BY created_at, id`).all(requestId) as { data: string }[]).map(
+      (r) => JSON.parse(r.data) as JobRecord,
+    );
+  }
+
+  jobs(status?: JobStatus): JobRecord[] {
+    const rows = status
+      ? this.sql.prepare(`SELECT data FROM jobs WHERE status = ? ORDER BY created_at, id`).all(status)
+      : this.sql.prepare(`SELECT data FROM jobs ORDER BY created_at DESC, id DESC LIMIT 200`).all();
+    return (rows as { data: string }[]).map((r) => JSON.parse(r.data) as JobRecord);
+  }
+
+  /** Next runnable job in a lane, oldest first. */
+  nextJob(lane: Lane, now: number): JobRecord | undefined {
+    const r = this.sql
+      .prepare(`SELECT data FROM jobs WHERE status = 'queued' AND lane = ? AND not_before <= ? ORDER BY created_at, id LIMIT 1`)
+      .get(lane, now) as { data: string } | undefined;
+    return r ? (JSON.parse(r.data) as JobRecord) : undefined;
+  }
+
+  /** Jobs left running by a stopped process go back to the queue. */
+  requeueRunning(): number {
+    const running = this.jobs("running");
+    for (const j of running) this.putJob({ ...j, status: "queued", started_at: undefined });
+    return running.length;
+  }
+
+  // ---- usage ----
+
+  /** Credits charged in a month (YYYY-MM), and still reserved by queued or running jobs. */
+  usage(month: string): { spent: number; reserved: number; jobs: number; estimated_jobs: number } {
+    const spent = this.sql
+      .prepare(`SELECT COALESCE(SUM(credits), 0) AS c, COUNT(*) AS n FROM jobs WHERE status = 'done' AND substr(finished_at, 1, 7) = ?`)
+      .get(month) as { c: number; n: number };
+    const est = this.sql
+      .prepare(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'done' AND substr(finished_at, 1, 7) = ? AND json_extract(data, '$.credits_source') = 'estimate'`)
+      .get(month) as { n: number };
+    const reserved = this.sql
+      .prepare(`SELECT COALESCE(SUM(estimated_credits), 0) AS c FROM jobs WHERE status IN ('queued', 'running')`)
+      .get() as { c: number };
+    return { spent: spent.c, reserved: reserved.c, jobs: spent.n, estimated_jobs: est.n };
+  }
+}

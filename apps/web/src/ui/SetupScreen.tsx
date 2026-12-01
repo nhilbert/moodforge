@@ -11,6 +11,8 @@ import { ACCEPT, type Library } from "../store/library";
 import type { Setup } from "../store/db";
 import { buildDemo } from "../store/demo";
 import { ICONS, padIcon } from "./icons";
+import { GenerateButton } from "./Generate";
+import { health, setToken, token, type Health } from "../store/server";
 
 interface Props {
   lib: Library;
@@ -65,7 +67,10 @@ const emptyScene = (n: number): Scene => ({
 export function SetupScreen({ lib, setup, save, persisted, onLive }: Props) {
   const [, force] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
+  const [srv, setSrv] = useState<Health | null>(null);
+  const [tok, setTok] = useState(token());
   useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
+  useEffect(() => { void health().then(setSrv); }, []);
 
   const mutate = async (f: (s: Setup) => void) => {
     const next: Setup = structuredClone(setup);
@@ -100,6 +105,11 @@ export function SetupScreen({ lib, setup, save, persisted, onLive }: Props) {
         Storage protected from eviction: <b>{persisted === null ? "unknown" : persisted ? "yes" : "no (the browser may delete files under storage pressure)"}</b>.
         {" "}{lib.size} files stored. {busy && <b>{busy}</b>}
       </p>
+      <p class="note">
+        Library server: <b>{srv ? `connected (${srv.storage} storage${srv.generator ? ", generation on" : ", generation off"})` : "not running"}</b>.
+        {srv ? " ✦ Generate buttons find matching sounds in the library first and generate only what is missing; results are copied into this browser." : " Start it with npm run server to generate sounds."}
+        {srv?.auth && <> Token <input type="text" value={tok} aria-label="Server token" onChange={(e) => { const v = (e.target as HTMLInputElement).value; setTok(v); setToken(v); }} /></>}
+      </p>
       <section>
         <div class="row">
           <label>Adventure name <input type="text" value={setup.name} onChange={(e) => mutate((s) => { s.name = (e.target as HTMLInputElement).value; })} /></label>
@@ -107,7 +117,7 @@ export function SetupScreen({ lib, setup, save, persisted, onLive }: Props) {
         </div>
       </section>
       {setup.scenes.map((sc, i) => (
-        <SceneEditor key={sc.id} lib={lib} sc={sc} index={i} count={setup.scenes.length}
+        <SceneEditor key={sc.id} lib={lib} srv={srv} sc={sc} index={i} count={setup.scenes.length}
           edit={(f) => mutate((s) => f(scene(s, sc.id), s))} />
       ))}
     </div>
@@ -118,11 +128,12 @@ function confirmReplace() {
   return window.confirm("Replace the current scenes with the test-tone demo? Imported files stay in storage.");
 }
 
-function SceneEditor({ lib, sc, index, count, edit }: {
-  lib: Library; sc: Scene; index: number; count: number;
+function SceneEditor({ lib, srv, sc, index, count, edit }: {
+  lib: Library; srv: Health | null; sc: Scene; index: number; count: number;
   edit: (f: (sc: Scene, all: Setup) => void) => Promise<void>;
 }) {
   const title = (id: string) => lib.get(id)?.title ?? "(missing file)";
+  const hint = [sc.name, sc.summary].filter(Boolean).join(": ");
   return (
     <section>
       <div class="row">
@@ -151,7 +162,19 @@ function SceneEditor({ lib, sc, index, count, edit }: {
                   const added = await importMany(lib, f, st === "success" ? "stinger" : "music");
                   await edit((s) => { s.slots.find((x) => x.state === st)!.pins.push(...added.map((a) => a.id)); });
                 }} />
+                <GenerateButton lib={lib} srv={srv} kind="music" state={st} hint={hint} onDone={(res) => edit((s) => {
+                  const slot = s.slots.find((x) => x.state === st)!;
+                  for (const r of res) {
+                    if (r.spec.role === "opener") { if (r.assets[0]) slot.opener = r.assets[0].id; continue; }
+                    for (const a of r.assets) if (!slot.pins.includes(a.id)) slot.pins.push(a.id);
+                  }
+                })} />
               </div>
+              {slot.opener && (
+                <div class="row muted">Opener: {title(slot.opener)}
+                  <button class="b del" aria-label="Remove opener" onClick={() => edit((s) => { s.slots.find((x) => x.state === st)!.opener = null; })}>×</button>
+                </div>
+              )}
               <ul>
                 {slot.pins.map((id) => {
                   const a = lib.get(id);
@@ -172,7 +195,7 @@ function SceneEditor({ lib, sc, index, count, edit }: {
       </div>
 
       <h3>Ambience</h3>
-      {sc.soundscapes.map((b, bi) => <ScapeEditor key={b.id} lib={lib} b={b} first={bi === 0}
+      {sc.soundscapes.map((b, bi) => <ScapeEditor key={b.id} lib={lib} srv={srv} hint={hint} b={b} first={bi === 0}
         edit={(f) => edit((s) => f(s.soundscapes[bi]))}
         remove={() => edit((s) => { s.soundscapes.splice(bi, 1); })} />)}
       <button class="b" style={{ marginTop: 8 }} onClick={() => edit((s) => { s.soundscapes.push({ id: newId(), name: `Ambience ${s.soundscapes.length + 1}`, elements: [] }); })}>＋ Ambience bed</button>
@@ -194,6 +217,10 @@ function SceneEditor({ lib, sc, index, count, edit }: {
                 <option value="">stored…</option>
                 {lib.byKind("fx").map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
               </select>
+              <GenerateButton lib={lib} srv={srv} kind="fx" hint={p.label} label="✦" onDone={(res, desc) => {
+                const a = res[0]?.assets[0];
+                if (a) return edit((s) => { s.pads[pi] = { ...s.pads[pi], key: p.key, label: desc.length > 24 ? `${desc.slice(0, 23)}…` : desc, asset_id: a.id }; });
+              }} />
               {p.asset_id && <button class="b del" aria-label="Clear" onClick={() => edit((s) => { s.pads[pi] = { key: p.key, label: "", asset_id: null }; })}>×</button>}
             </div>
             <div class="row">
@@ -213,8 +240,8 @@ function SceneEditor({ lib, sc, index, count, edit }: {
   );
 }
 
-function ScapeEditor({ lib, b, first, edit, remove }: {
-  lib: Library; b: Soundscape; first: boolean;
+function ScapeEditor({ lib, srv, hint, b, first, edit, remove }: {
+  lib: Library; srv: Health | null; hint: string; b: Soundscape; first: boolean;
   edit: (f: (b: Soundscape) => void) => Promise<void>; remove: () => Promise<void>;
 }) {
   const [newType, setNewType] = useState<AmbienceElement["type"]>("continuous");
@@ -237,6 +264,17 @@ function ScapeEditor({ lib, b, first, edit, remove }: {
             });
           });
         }} />
+        <GenerateButton lib={lib} srv={srv} kind={newType === "continuous" ? "ambience_bed" : "ambience_spot"} hint="" label="✦ Generate part"
+          onDone={(res, desc) => {
+            const added = res.flatMap((r) => r.assets);
+            if (!added.length) return;
+            return edit((x) => {
+              x.elements.push({
+                id: newId(), label: desc.length > 32 ? desc.slice(0, 31) + "…" : desc, type: newType, assets: added.map((a) => a.id), default_on: true, level: 0.7,
+                interval_s: newType === "occasional" ? [8, 25] : undefined, pan_range: 0.7,
+              });
+            });
+          }} />
         <button class="b del" onClick={() => { if (window.confirm(`Remove "${b.name}"?`)) void remove(); }}>Remove bed</button>
       </div>
       <ul style={{ marginTop: 6 }}>

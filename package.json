@@ -10,8 +10,9 @@
     "dev": "npm run dev -w @moodforge/web",
     "build": "npm run build -w @moodforge/web",
     "test": "vitest run",
-    "typecheck": "tsc -p packages/domain && tsc -p apps/web --noEmit",
-    "e2e": "node apps/web/e2e/smoke.mjs"
+    "typecheck": "tsc -p packages/domain && tsc -p apps/web --noEmit && tsc -p apps/server",
+    "e2e": "node apps/web/e2e/smoke.mjs",
+    "server": "npm run dev -w @moodforge/server"
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.10.6",

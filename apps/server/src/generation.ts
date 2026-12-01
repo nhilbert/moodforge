@@ -1,0 +1,295 @@
+// Requests and the generation queue: match before generate, a persistent job queue with
+// a music lane (Creator plan: 2 concurrent music generations) and a sound-effects lane,
+// retries for rate limits and provider errors, credit tracking and a monthly budget cap.
+
+import {
+  expandRequest, generationPrompt, planRequest, estimateTakeCredits, newId,
+  type Asset, type AssetRequestInput, type CreditRates, type RequestSpec, type RequestPlan,
+} from "@moodforge/domain";
+import type { Db, JobRecord, Lane, RequestRecord, RequestStatus } from "./db";
+import { GenerationError, type AudioGenerator } from "./elevenlabs";
+import type { LibraryService } from "./library";
+
+export interface GenerationOptions {
+  rates: CreditRates;
+  budgetCreditsMonth: number;
+  musicConcurrency: number;
+  sfxConcurrency: number;
+  maxAttempts?: number;
+  /** Backoff in ms before retry n (1-based). */
+  backoffMs?: (attempt: number, status?: number) => number;
+  log?: (msg: string) => void;
+}
+
+export class BudgetError extends Error {
+  constructor(readonly needed: number, readonly left: number) {
+    super(`Monthly credit budget exceeded: this request needs about ${needed} credits, ${Math.max(0, left)} left`);
+  }
+}
+
+export interface RequestView extends RequestRecord {
+  jobs: Pick<JobRecord, "id" | "take" | "status" | "attempts" | "error" | "credits" | "credits_source" | "asset_id" | "started_at" | "finished_at">[];
+  assets: Asset[];
+}
+
+export interface Preview {
+  specs: { spec: RequestSpec; plan: RequestPlan }[];
+  estimated_credits: number;
+  budget: { cap: number; spent: number; reserved: number };
+}
+
+const laneOf = (s: RequestSpec): Lane => (s.kind === "music" || s.kind === "stinger" ? "music" : "sfx");
+const month = (d = new Date()) => d.toISOString().slice(0, 7);
+
+export class GenerationService {
+  private running: Record<Lane, number> = { music: 0, sfx: 0 };
+  private timer?: NodeJS.Timeout;
+  private stopped = true;
+  private readonly abort = new AbortController();
+  private idleWaiters: (() => void)[] = [];
+
+  constructor(
+    private readonly db: Db,
+    private readonly lib: LibraryService,
+    private readonly gen: AudioGenerator,
+    private readonly o: GenerationOptions,
+  ) {}
+
+  start() {
+    const n = this.db.requeueRunning();
+    if (n) this.o.log?.(`requeued ${n} interrupted job(s)`);
+    this.stopped = false;
+    this.timer = setInterval(() => this.pump(), 1000);
+    this.timer.unref();
+    this.pump();
+  }
+
+  /** Aborts running calls; their jobs go back to the queue for the next start. */
+  async stop() {
+    this.stopped = true;
+    clearInterval(this.timer);
+    this.abort.abort();
+    for (let i = 0; i < 50 && this.running.music + this.running.sfx > 0; i++) await new Promise((r) => setTimeout(r, 20));
+  }
+
+  /** Match and estimate without storing anything. */
+  preview(input: AssetRequestInput): Preview {
+    const library = this.db.assets({ status: "active" });
+    const specs = expandRequest(input).map((spec) => ({ spec, plan: planRequest(spec, library, this.o.rates) }));
+    const u = this.db.usage(month());
+    return {
+      specs,
+      estimated_credits: specs.reduce((s, x) => s + x.plan.estimated_credits, 0),
+      budget: { cap: this.o.budgetCreditsMonth, spent: u.spent, reserved: u.reserved },
+    };
+  }
+
+  /** Create requests, reuse library matches and queue generation for the rest. */
+  submit(input: AssetRequestInput): { group_id: string; requests: RequestView[]; estimated_credits: number } {
+    const p = this.preview(input);
+    const cap = this.o.budgetCreditsMonth;
+    if (cap > 0 && p.estimated_credits > 0) {
+      const left = cap - p.budget.spent - p.budget.reserved;
+      if (p.estimated_credits > left) throw new BudgetError(p.estimated_credits, left);
+    }
+    const now = new Date().toISOString();
+    const group_id = newId();
+    const family_id = newId();
+    const out: RequestView[] = [];
+    for (const { spec, plan } of p.specs) {
+      const r: RequestRecord = {
+        id: newId(),
+        group_id,
+        family_id,
+        status: plan.generate > 0 ? "queued" : plan.reuse.length ? "matched" : "proposed",
+        input,
+        spec,
+        matches: plan.matches.map((m) => ({ id: m.asset.id, score: m.score })),
+        reused: plan.reuse,
+        asset_ids: [...plan.reuse],
+        estimated_credits: plan.estimated_credits,
+        created_at: now,
+        updated_at: now,
+      };
+      this.db.putRequest(r);
+      for (let i = 0; i < plan.generate; i++) this.db.putJob(this.makeJob(r, i, now));
+      out.push(this.view(r.id)!);
+    }
+    this.pump();
+    return { group_id, requests: out, estimated_credits: p.estimated_credits };
+  }
+
+  /** Generate one more take for an existing request (e.g. after a thumbs down). */
+  addTake(requestId: string): RequestView | undefined {
+    const r = this.db.request(requestId);
+    if (!r) return undefined;
+    const cost = estimateTakeCredits(r.spec, this.o.rates);
+    const cap = this.o.budgetCreditsMonth;
+    if (cap > 0) {
+      const u = this.db.usage(month());
+      if (cost > cap - u.spent - u.reserved) throw new BudgetError(cost, cap - u.spent - u.reserved);
+    }
+    const take = this.db.jobsFor(r.id).length;
+    this.db.putJob(this.makeJob(r, take, new Date().toISOString()));
+    r.estimated_credits += cost;
+    this.db.putRequest(this.withStatus(r));
+    this.pump();
+    return this.view(r.id);
+  }
+
+  private makeJob(r: RequestRecord, take: number, now: string): JobRecord {
+    const spec = r.spec;
+    const prompt = generationPrompt(spec, take);
+    const lane = laneOf(spec);
+    const params =
+      lane === "music"
+        ? { prompt, length_ms: Math.round((spec.duration_s ?? 60) * 1000), force_instrumental: spec.vocals === "none" }
+        : { text: prompt, duration_s: spec.duration_s, loop: spec.loop };
+    return {
+      id: newId(),
+      request_id: r.id,
+      lane,
+      take,
+      status: "queued",
+      attempts: 0,
+      not_before: 0,
+      provider: this.gen.provider,
+      model: lane === "music" ? this.gen.musicModel : this.gen.sfxModel,
+      params,
+      estimated_credits: estimateTakeCredits(spec, this.o.rates),
+      created_at: now,
+    };
+  }
+
+  view(id: string): RequestView | undefined {
+    const r = this.db.request(id);
+    if (!r) return undefined;
+    const jobs = this.db.jobsFor(id).map(({ id, take, status, attempts, error, credits, credits_source, asset_id, started_at, finished_at }) => ({
+      id, take, status, attempts, error, credits, credits_source, asset_id, started_at, finished_at,
+    }));
+    const assets = r.asset_ids.map((a) => this.db.asset(a)).filter((a): a is Asset => !!a);
+    return { ...r, jobs, assets };
+  }
+
+  group(groupId: string): RequestView[] {
+    return this.db.requestsInGroup(groupId).map((r) => this.view(r.id)!);
+  }
+
+  /** Resolves when no job is queued or running (tests, shutdown). */
+  whenIdle(): Promise<void> {
+    if (this.idle()) return Promise.resolve();
+    return new Promise((res) => this.idleWaiters.push(res));
+  }
+
+  private idle() {
+    return this.running.music + this.running.sfx === 0 && this.db.jobs("queued").length === 0;
+  }
+
+  pump() {
+    if (this.stopped) return;
+    const now = Date.now();
+    for (const lane of ["music", "sfx"] as Lane[]) {
+      const limit = lane === "music" ? this.o.musicConcurrency : this.o.sfxConcurrency;
+      while (this.running[lane] < limit) {
+        const job = this.db.nextJob(lane, now);
+        if (!job) break;
+        // Marked running synchronously, so the next loop pass cannot pick it again.
+        const started = { ...job, status: "running" as const, attempts: job.attempts + 1, started_at: new Date().toISOString() };
+        this.db.putJob(started);
+        this.touchRequest(job.request_id);
+        this.running[lane]++;
+        void this.run(started).finally(() => {
+          this.running[lane]--;
+          if (this.stopped) return;
+          this.pump();
+          if (this.idle()) for (const w of this.idleWaiters.splice(0)) w();
+        });
+      }
+    }
+  }
+
+  private async run(job: JobRecord) {
+    const r = this.db.request(job.request_id);
+    if (!r) return;
+    const t0 = Date.now();
+    try {
+      const res =
+        job.lane === "music"
+          ? await this.gen.music(job.params as never, this.abort.signal)
+          : await this.gen.sfx(job.params as never, this.abort.signal);
+      const credits = res.credits ?? job.estimated_credits;
+      const spec = r.spec;
+      const { asset } = await this.lib.ingest(res.audio, res.format, {
+        kind: spec.kind,
+        source: "generated",
+        title: titleFor(spec, job.take),
+        description: spec.description,
+        tags: spec.tags,
+        vocals: spec.kind === "music" || spec.kind === "stinger" ? spec.vocals : undefined,
+        loop: spec.loop || undefined,
+        role: spec.role,
+        family_id: r.family_id,
+        provenance: {
+          provider: job.provider, model: job.model, params: job.params, job_id: job.id, request_id: r.id,
+          credits, credits_source: res.credits !== undefined ? "provider" : "estimate", trace_id: res.trace_id,
+          generation_ms: Date.now() - t0, rights: "elevenlabs",
+        },
+      });
+      this.db.putJob({
+        ...job, status: "done", asset_id: asset.id, credits, credits_source: res.credits !== undefined ? "provider" : "estimate",
+        finished_at: new Date().toISOString(), error: undefined,
+      });
+      const cur = this.db.request(r.id)!;
+      if (!cur.asset_ids.includes(asset.id)) cur.asset_ids.push(asset.id);
+      this.db.putRequest(this.withStatus(cur));
+      this.o.log?.(`job ${job.id} ${spec.kind} take ${job.take} done in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${credits} credits`);
+    } catch (e) {
+      if (this.stopped) {
+        this.db.putJob({ ...job, status: "queued", attempts: job.attempts - 1, started_at: undefined });
+        return;
+      }
+      const err = e instanceof GenerationError ? e : new GenerationError((e as Error).message, false);
+      const max = this.o.maxAttempts ?? 3;
+      if (err.retry && job.attempts < max) {
+        const wait = (this.o.backoffMs ?? defaultBackoff)(job.attempts, err.status);
+        this.db.putJob({ ...job, status: "queued", not_before: Date.now() + wait, error: err.message });
+        this.o.log?.(`job ${job.id} retry in ${Math.round(wait / 1000)} s: ${err.message}`);
+      } else {
+        this.db.putJob({ ...job, status: "failed", error: err.message, finished_at: new Date().toISOString() });
+        this.o.log?.(`job ${job.id} failed: ${err.message}`);
+      }
+      this.touchRequest(r.id);
+    }
+  }
+
+  private touchRequest(id: string) {
+    const r = this.db.request(id);
+    if (r) this.db.putRequest(this.withStatus(r));
+  }
+
+  private withStatus(r: RequestRecord): RequestRecord {
+    const jobs = this.db.jobsFor(r.id);
+    let status: RequestStatus;
+    let error: string | undefined;
+    const failed = jobs.filter((j) => j.status === "failed");
+    if (!jobs.length) status = r.asset_ids.length ? "matched" : "proposed";
+    else if (jobs.some((j) => j.status === "running")) status = "generating";
+    else if (jobs.some((j) => j.status === "queued")) status = jobs.some((j) => j.status === "done") ? "generating" : "queued";
+    else if (failed.length === jobs.length && !r.reused.length) status = "failed";
+    else status = "ready";
+    if (failed.length) error = `${failed.length} of ${jobs.length} take(s) failed: ${failed[failed.length - 1].error}`;
+    return { ...r, status, error, updated_at: new Date().toISOString() };
+  }
+}
+
+function defaultBackoff(attempt: number, status?: number): number {
+  // Concurrency limit: the other jobs finish within seconds. Other errors: back off harder.
+  if (status === 429) return 3000 * attempt;
+  return [5000, 20000, 60000][Math.min(attempt - 1, 2)];
+}
+
+function titleFor(spec: RequestSpec, take: number): string {
+  const base = spec.description.length > 48 ? `${spec.description.slice(0, 47).trimEnd()}…` : spec.description;
+  const role = spec.role === "opener" ? " (fight opener)" : spec.role === "bed" ? " (fight)" : spec.kind === "stinger" ? " (stinger)" : "";
+  return `${base}${role}${take > 0 ? ` #${take + 1}` : ""}`;
+}

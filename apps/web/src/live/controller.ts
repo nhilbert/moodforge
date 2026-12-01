@@ -65,6 +65,9 @@ export class LiveController {
   private slotExcluded = new Map<string, Set<string>>();
   private errorStreak = 0;
   private playStart = 0;
+  /** Fight opener waiting to play as the first track of the fight. */
+  private pendingOpener: string | null = null;
+  private playingOpener = false;
 
   constructor(readonly lib: Library) {
     let saved: Partial<LiveState> = {};
@@ -177,6 +180,13 @@ export class LiveController {
   }
 
   private choose(): Asset | undefined {
+    const op = this.pendingOpener;
+    this.pendingOpener = null;
+    this.playingOpener = false;
+    if (op && this.s.state === "fight" && this.lib.get(op)?.status === "active") {
+      this.playingOpener = true;
+      return this.lib.get(op);
+    }
     const c = this.candidates();
     const h: History = { ...this.history, excluded: this.slotExcluded.get(this.slotKey(c.state)) ?? new Set() };
     const cur = this.t.nowPlaying ?? undefined;
@@ -219,6 +229,11 @@ export class LiveController {
   private async onTrackEnding(assetId: string, ended = false) {
     if (assetId !== this.t.nowPlaying || this.t.silenced === 2) return;
     this.errorStreak = 0;
+    // The fight opener ends on a hit: let it finish, then the steady fight music follows.
+    if (this.playingOpener) {
+      if (!ended) return;
+      return this.playNext({ fadeOut: 0.1, fadeIn: 1 });
+    }
     // A success stinger plays to its end, then music returns to normal.
     if (this.s.state === "success") {
       if (!ended) return;
@@ -287,6 +302,12 @@ export class LiveController {
     this.t.returnAt = st === "success" ? Date.now() + T.successReturn * 1000 : null;
     this.log({ type: "state", state: st });
     if (from === "success" && st === "normal") { await this.playNext({ fadeOut: T.stateCrossfade, fadeIn: T.stateCrossfade }); return; }
+    const opener = st === "fight" ? this.current?.slots.find((x) => x.state === "fight")?.opener : null;
+    if (opener && this.lib.get(opener)?.status === "active") {
+      this.pendingOpener = opener;
+      await this.playNext({ fadeOut: T.stateCrossfade, fadeIn: 0.3 }, "Fight: opener, then fight music");
+      return;
+    }
     await this.playNext({ fadeOut: T.stateCrossfade, fadeIn: T.stateCrossfade }, `${st[0].toUpperCase() + st.slice(1)}: music crossfading`);
   }
 

@@ -264,6 +264,10 @@ in the repo. Keys come from environment variables on the VPS.
 5. LLM planner.
 6. Endless extension, nearby proposals, feedback loop.
 
+Status 2026-12-01: steps 1 and 2 merged; steps 3 and 4 built together as `apps/server` (runs locally first; local
+file storage behind the ObjectStore interface, S3 adapter ready for deployment). Fight music follows the listening
+test: a short crescendo opener, then steady fight takes.
+
 Steps 1 and 2 need no API keys and no cost, and can be tested at the table with Norman's own music.
 
 ## Open questions

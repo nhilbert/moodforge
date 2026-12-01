@@ -184,3 +184,9 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 .el.ping .nm{color:var(--c-atmo)}
 @media (max-width:1100px){.left{grid-template-rows:auto 60px 20px auto}}
 .setup .padico{color:var(--c-fx);display:inline-grid;place-items:center}
+
+/* ---- library server: generate panel ---- */
+.setup .gen{flex-basis:100%;display:grid;gap:6px;border:1px solid var(--b-line);border-radius:8px;padding:8px;background:var(--b-card, transparent)}
+.setup .gen textarea{border:1px solid var(--b-line);background:var(--b-bg);color:var(--b-fg);border-radius:8px;padding:5px 8px;font:inherit;font-size:.88rem;resize:vertical;width:100%;box-sizing:border-box}
+.setup .gen .err{color:#c2412d;font-size:.82rem}
+.setup .padgrid{align-items:start}
