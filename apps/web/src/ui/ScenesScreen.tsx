@@ -12,6 +12,7 @@ import {
   type AmbienceElement, type Asset, type AssetKind, type FxPad, type GameState, type Scene, type Soundscape,
 } from "@moodforge/domain";
 import { ACCEPT, InvalidFile, type Library } from "../store/library";
+import * as db from "../store/db";
 import type { Setup } from "../store/db";
 import { syncPlays, type Health } from "../store/server";
 import type { NavSlot } from "../main";
@@ -145,6 +146,24 @@ function rankLibrary(lib: Library, kinds: AssetKind[], q: string, context: strin
     .map((x) => x.a);
 }
 
+/** Pending setup edits; each waits for the one before, so two never read the same old setup. */
+let editQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Applies an edit to the setup as stored when the edit runs, not as it was when it started. A
+ * generation that ends after the game master left the screen or changed other scenes adds its
+ * music without undoing what happened in between.
+ */
+function mutateStored(fallback: Setup, save: (s: Setup) => Promise<void>, f: (s: Setup) => void): Promise<void> {
+  const run = editQueue.then(async () => {
+    const next: Setup = structuredClone((await db.setup.get()) ?? fallback);
+    f(next);
+    await save(next);
+  });
+  editQueue = run.catch(() => undefined);
+  return run;
+}
+
 // ---------- screen ----------
 
 export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
@@ -165,11 +184,7 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
   const sc = setup.scenes.find((s) => s.id === sceneId) ?? setup.scenes[0] ?? null;
   const idx = sc ? setup.scenes.indexOf(sc) : -1;
 
-  const mutate = async (f: (s: Setup) => void) => {
-    const next: Setup = structuredClone(setup);
-    f(next);
-    await save(next);
-  };
+  const mutate = (f: (s: Setup) => void) => mutateStored(setup, save, f);
   const edit = (f: (s: Scene, all: Setup) => void) => mutate((all) => { const s = all.scenes.find((x) => x.id === sc?.id); if (s) f(s, all); });
   const add = async (s: Scene) => {
     await mutate((all) => { all.scenes.push(s); });
