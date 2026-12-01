@@ -135,7 +135,8 @@
 .tile.on{border-color:var(--c-fx);box-shadow:inset 0 0 0 1px var(--c-fx)}
 .tile .tk{display:flex;justify-content:space-between;align-items:center;color:var(--c-fx)}
 .sdetail{padding:14px 16px}
-.dt{display:grid;gap:8px;align-content:start;--lc:var(--b-dim)}
+.sdetail{min-width:0}
+.dt{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-content:start;--lc:var(--b-dim)}
 .dt h4{margin:0 0 2px;font-size:1.15rem;font-weight:800;letter-spacing:-.01em}
 .dt .kv{font-size:.84rem}
 .dt .kv input[type=text],.dt .kv select{width:100%}
@@ -143,13 +144,24 @@
 .hits2{display:grid;gap:4px;max-height:320px;overflow:auto}
 .hit{display:flex;gap:8px;align-items:center;border:1px solid var(--b-line);border-radius:10px;padding:5px 8px;background:var(--b-bg)}
 .hit .nm{flex:1;min-width:0;display:grid}
-.hit .nm b{font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hit .nm b{font-size:.86rem;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
+.hit.in{opacity:.7}
+.muted.small{font-size:.76rem}
 .hit .nm small{font-size:.72rem;color:var(--b-dim)}
 .hit .play{border:0;background:var(--b-card);width:28px;height:28px;border-radius:50%;flex:none;font-size:.7rem}
 .hit .st{min-width:0}
 .hit .btn{padding:3px 11px}
+.hit .btn,.hit .st{flex:none}
 .genbox{border-top:1px solid var(--b-line);padding-top:10px;display:grid;gap:6px;justify-items:start}
 .genbox .gen{justify-self:stretch}
+.newsrc{border-top:1px solid var(--b-line);padding-top:10px;margin-top:4px;display:grid;gap:8px;justify-items:start;min-width:0}
+.newsrc .gen{justify-self:stretch;min-width:0}
+.gen .glab{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:.82rem;font-weight:600}
+.gen .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:6px}
+.gen .opts label{display:grid;gap:2px;font-size:.74rem;color:var(--b-dim);min-width:0}
+.gen .opts select,.gen .opts input{width:100%;min-width:0;box-sizing:border-box}
+.gen .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.gen textarea:disabled{opacity:.6}
 .sv .padico{color:var(--c-fx);display:inline-grid;place-items:center}
 .sempty .phead h2{font-size:1.5rem}
 .sv>.banner{margin:0 16px 10px}

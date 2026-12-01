@@ -36,7 +36,7 @@ async function fakeApi(answers: ((body: any, headers: Record<string, unknown>) =
       const body = JSON.parse(b);
       seen.push({ body, headers: req.headers });
       const a = answers[Math.min(seen.length - 1, answers.length - 1)](body, req.headers);
-      res.writeHead(a.status, { "content-type": a.status === 200 ? "text/event-stream" : "application/json" });
+      res.writeHead(a.status, { "content-type": a.status === 200 && !a.body.startsWith("{") ? "text/event-stream" : "application/json" });
       res.end(a.body);
     });
   });
@@ -98,5 +98,23 @@ describe("AnthropicPlanner", () => {
     const api = await fakeApi([() => ({ status: 401, body: JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }) })]);
     const p = new AnthropicPlanner({ apiKey: "bad", model: "claude-opus-5-5", effort: "medium", baseURL: api.url });
     await expect(p.plan(input)).rejects.toThrow(/ANTHROPIC_API_KEY/);
+  });
+});
+
+describe("AnthropicPlanner.musicPrompt", () => {
+  it("sends the scene at low effort and returns the cleaned prompt", async () => {
+    const answer = { id: "msg_2", type: "message", role: "assistant", model: "claude-opus-5-5", stop_reason: "end_turn",
+      content: [{ type: "text", text: '"Sparse cold strings over a low drone, 60 BPM, uneasy."\n\nThis fits the gate.' }],
+      usage: { input_tokens: 300, output_tokens: 40 } };
+    const api = await fakeApi([() => ({ status: 200, body: JSON.stringify(answer) })]);
+    const p = new AnthropicPlanner({ apiKey: "test-key", model: "claude-opus-5-5", effort: "medium", baseURL: api.url });
+    const out = await p.musicPrompt({ scene: "Mine, north", summary: "Ice-bound dwarf gate, black well", state: "normal", kind: "music", mood: "Mystery" });
+    expect(out).toBe("Sparse cold strings over a low drone, 60 BPM, uneasy.");
+    const { body } = api.seen[0];
+    expect(body.output_config).toEqual({ effort: "low" });
+    expect(body.stream).toBeFalsy();
+    expect(body.messages[0].content).toContain("Ice-bound dwarf gate");
+    expect(body.messages[0].content).toContain("Mood: Mystery");
+    expect(body.system).toMatch(/Describe sound, not the place/);
   });
 });

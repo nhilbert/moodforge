@@ -3,7 +3,8 @@
 
 import { readFileSync } from "node:fs";
 import { checkRawPlan, type RawPlan } from "@moodforge/domain";
-import { PlannerError, type LlmPlanner, type PlannerInput, type PlannerProgress, type PlannerResult } from "./types";
+import { fallbackMusicPrompt } from "./music-prompt";
+import { PlannerError, type LlmPlanner, type MusicPromptInput, type PlannerInput, type PlannerProgress, type PlannerResult } from "./types";
 
 export class RecordedPlanner implements LlmPlanner {
   readonly provider = "recorded";
@@ -26,5 +27,9 @@ export class RecordedPlanner implements LlmPlanner {
       onProgress?.({ chars: i * 1000, places: Math.round((raw.places.length * i) / steps) });
     }
     return { raw, usage: { input_tokens: 0, output_tokens: 0, usd: 0 } };
+  }
+
+  async musicPrompt(input: MusicPromptInput): Promise<string> {
+    return fallbackMusicPrompt(input);
   }
 }

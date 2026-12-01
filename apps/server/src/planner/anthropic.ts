@@ -7,7 +7,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { checkRawPlan, type RawPlan } from "@moodforge/domain";
 import { SYSTEM_PROMPT, userMessage } from "./prompt";
-import { PlannerError, type LlmPlanner, type PlannerInput, type PlannerProgress, type PlannerResult } from "./types";
+import { cleanMusicPrompt, musicPromptMessage, MUSIC_PROMPT_SYSTEM } from "./music-prompt";
+import { PlannerError, type LlmPlanner, type MusicPromptInput, type PlannerInput, type PlannerProgress, type PlannerResult } from "./types";
 
 export interface AnthropicPlannerOptions {
   apiKey: string;
@@ -60,6 +61,29 @@ export class AnthropicPlanner implements LlmPlanner {
     throw new PlannerError(`The planner's answer could not be used (${last}). Try again.`);
   }
 
+  /** One short request, low effort: a prompt of a few sentences needs no long thinking. */
+  async musicPrompt(input: MusicPromptInput, signal?: AbortSignal): Promise<string> {
+    let msg;
+    try {
+      msg = await this.client.beta.messages.create(
+        {
+          model: this.model,
+          max_tokens: 2000,
+          system: MUSIC_PROMPT_SYSTEM,
+          messages: [{ role: "user", content: musicPromptMessage(input) }],
+          output_config: { effort: "low" },
+        },
+        { signal },
+      );
+    } catch (e) {
+      throw apiError(e);
+    }
+    if (msg.stop_reason === "refusal") throw new PlannerError("The model declined to write a prompt for this scene.");
+    const text = cleanMusicPrompt(msg.content.map((b) => (b.type === "text" ? b.text : "")).join(""));
+    if (!text) throw new PlannerError("The model wrote no prompt. Try again.");
+    return text;
+  }
+
   /** Set after the API refused the refusal-fallback parameter once; later calls go without it. */
   private noFallback = false;
 
@@ -101,11 +125,7 @@ export class AnthropicPlanner implements LlmPlanner {
     try {
       msg = await stream.finalMessage();
     } catch (e) {
-      if (e instanceof Anthropic.AuthenticationError) throw new PlannerError("Anthropic rejected the API key (ANTHROPIC_API_KEY).");
-      if (e instanceof Anthropic.RateLimitError) throw new PlannerError("Anthropic rate limit reached. Wait a minute and try again.");
-      if (e instanceof Anthropic.BadRequestError) throw new PlannerError(`Anthropic refused the request: ${e.message}`);
-      if (e instanceof Anthropic.APIError) throw new PlannerError(`Anthropic error ${e.status ?? ""}: ${e.message}`);
-      throw e;
+      throw apiError(e);
     }
     if (msg.stop_reason === "refusal") throw new PlannerError("The model declined to plan this text.");
     if (msg.stop_reason === "max_tokens") throw new PlannerError("The plan was longer than the output limit. Split the adventure or raise PLANNER_MAX_TOKENS.");
@@ -122,6 +142,15 @@ export class AnthropicPlanner implements LlmPlanner {
       },
     };
   }
+}
+
+/** An SDK error as a PlannerError the game master can act on; anything else unchanged. */
+function apiError(e: unknown): unknown {
+  if (e instanceof Anthropic.AuthenticationError) return new PlannerError("Anthropic rejected the API key (ANTHROPIC_API_KEY).");
+  if (e instanceof Anthropic.RateLimitError) return new PlannerError("Anthropic rate limit reached. Wait a minute and try again.");
+  if (e instanceof Anthropic.BadRequestError) return new PlannerError(`Anthropic refused the request: ${e.message}`);
+  if (e instanceof Anthropic.APIError) return new PlannerError(`Anthropic error ${e.status ?? ""}: ${e.message}`);
+  return e;
 }
 
 /** The JSON object in an answer: tolerates a ```json fence or a stray sentence around it. */

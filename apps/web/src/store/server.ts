@@ -2,7 +2,7 @@
 // and download of finished assets into the browser's local library (OPFS), so live play
 // never depends on the network.
 
-import type { AdventurePlan, AdventureSetting, Asset, AssetKind, AssetRequestInput, PlanStatus, RequestChoices, RequestPlan, RequestSpec } from "@moodforge/domain";
+import type { AdventurePlan, AdventureSetting, Asset, AssetKind, AssetRequestInput, GameState, PlanStatus, RequestChoices, RequestPlan, RequestSpec } from "@moodforge/domain";
 import type { Library } from "./library";
 import * as db from "./db";
 
@@ -101,6 +101,11 @@ export async function health(): Promise<Health | null> {
 
 export const preview = (input: AssetRequestInput, choices?: RequestChoices) =>
   call<Preview>("/api/match", { method: "POST", body: JSON.stringify({ ...input, choices }) });
+
+/** The server's planner model writes a text-to-music prompt for a scene (name and summary describe a place). */
+export const musicPrompt = async (input: {
+  scene: string; summary: string; state: GameState; kind?: "music" | "stinger"; mood?: string; intensity?: string; draft?: string;
+}) => (await call<{ prompt: string }>("/api/music-prompt", { method: "POST", body: JSON.stringify(input) })).prompt;
 
 /** Time-limited URL of a library file on the server (for listening before choosing). */
 export const fileUrl = async (assetId: string) => at((await call<{ url: string }>(`/api/assets/${assetId}/url`)).url);

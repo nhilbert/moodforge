@@ -9,7 +9,7 @@ import {
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import { Problem } from "./Problem";
-import { fileUrl, preview, requestAndFetch, type Fetched, type Health, type Preview } from "../store/server";
+import { fileUrl, musicPrompt, preview, requestAndFetch, type Fetched, type Health, type Preview } from "../store/server";
 
 interface Props {
   lib: Library;
@@ -20,6 +20,8 @@ interface Props {
   hint: string;
   /** Music: starting mood (the scene's default mood). */
   mood?: string;
+  /** Music for a scene: with a planner on the server, Claude writes the prompt from this. */
+  scene?: { name: string; summary: string };
   label?: string;
   onDone: (r: Fetched[], description: string) => Promise<void> | void;
 }
@@ -35,7 +37,7 @@ const SPEC_LABEL = (k: string) =>
 
 const isMusicKind = (k: AssetKind) => k === "music" || k === "stinger";
 
-export function GenerateButton({ lib, srv, kind, state, hint, mood, label = "✦ Generate", onDone }: Props) {
+export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label = "✦ Generate", onDone }: Props) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [takes, setTakes] = useState<number | "">("");
@@ -49,13 +51,17 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, label = "✦
   const [err, setErr] = useState<unknown>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
+  const [writing, setWriting] = useState(false);
+  /** The last prompt Claude wrote; when the text still equals it, "Rewrite" asks for a fresh one. */
+  const [aiText, setAiText] = useState("");
 
   useEffect(() => () => audio.current?.pause(), []);
   if (!srv) return null;
 
   const music = isMusicKind(kind);
-  const input = (): AssetRequestInput => ({
-    kind, state, description: text.trim(),
+  const canWrite = music && !!scene && !!state && !!srv.planner;
+  const input = (desc = text): AssetRequestInput => ({
+    kind, state, description: desc.trim(),
     ...(takes ? { takes: Number(takes) } : {}),
     ...(music ? { mood: mo || undefined, intensity: intensity || undefined } : { category: category || undefined }),
   });
@@ -63,13 +69,29 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, label = "✦
     p ? Object.fromEntries(Object.entries(p).map(([k, use]) => [k, { use }])) : undefined;
   const reset = () => { setPre(null); setPicked(null); };
 
-  const find = async (p: Record<string, string[]> | null = picked) => {
+  const find = async (p: Record<string, string[]> | null = picked, desc = text) => {
     setErr(null);
     try {
-      const r = await preview(input(), choices(p));
+      const r = await preview(input(desc), choices(p));
       setPre(r);
       setPicked(Object.fromEntries(r.specs.map((x) => [specKey(x.spec), p?.[specKey(x.spec)] ?? x.plan.reuse])));
     } catch (e) { setErr(e); }
+  };
+  /** Claude turns the scene (a place) into a music prompt; the library check follows at once. */
+  const write = async () => {
+    setErr(null);
+    setWriting(true);
+    reset();
+    try {
+      const draft = text.trim() && text !== aiText ? text : "";
+      const p = await musicPrompt({
+        scene: scene!.name, summary: scene!.summary, state: state!, kind: kind as "music" | "stinger",
+        mood: mo || undefined, intensity: intensity || undefined, draft,
+      });
+      setText(p);
+      setAiText(p);
+      await find(null, p);
+    } catch (e) { setErr(e); } finally { setWriting(false); }
   };
   const toggle = (key: string, id: string) => {
     const cur = picked?.[key] ?? [];
@@ -106,7 +128,12 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, label = "✦
   };
 
   if (!open)
-    return <button class="b" onClick={() => { setText((t) => t || hint); setOpen(true); }} title="Find in the library or generate">{label}</button>;
+    return (
+      <button class="b" title="Find in the library or generate" onClick={() => {
+        setOpen(true);
+        if (canWrite) { if (!text) void write(); } else setText((t) => t || hint);
+      }}>{label}</button>
+    );
 
   const defaults = expandRequest({ kind, state, description: "x" });
   const guessed = text.trim() ? guessCategory(splitNegation(text).positive, kind) : "";
@@ -118,29 +145,47 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, label = "✦
 
   return (
     <div class="gen">
-      <textarea rows={2} value={text} placeholder="What should it sound like? English works best." aria-label="Description"
+      <div class="glab">
+        <label for="gen-text">{music ? "Music prompt" : "Description"}</label>
+        {canWrite && (
+          <button class="lnk" disabled={writing || !!busy} onClick={() => void write()}
+            title={text.trim() && text !== aiText ? "Claude improves your text into a music prompt" : "Claude writes a new prompt from the scene"}>
+            {writing ? "Writing…" : text.trim() && text !== aiText ? "✦ Improve with AI" : text.trim() ? "✦ Rewrite with AI" : "✦ Write with AI"}
+          </button>
+        )}
+      </div>
+      <textarea id="gen-text" rows={music ? 4 : 2} value={text} disabled={writing} aria-busy={writing}
+        placeholder={writing ? "Claude is turning the scene into a music prompt…" : music ? "Style, instruments, tempo, feeling. English works best." : "What should it sound like? English works best."}
         onInput={(e) => { setText((e.target as HTMLTextAreaElement).value); reset(); }} />
-      <div class="row">
+      {music && !canWrite && srv && !srv.planner && <div class="muted">With ANTHROPIC_API_KEY on the server, Claude writes this prompt from the scene.</div>}
+      <div class="opts">
         {music ? (
           <>
-            <select value={mo} aria-label="Mood" onChange={(e) => { setMo((e.target as HTMLSelectElement).value); reset(); }}>
-              <option value="">any mood</option>
-              {MUSIC_MOODS.map((m) => <option key={m}>{m}</option>)}
-            </select>
-            <select value={intensity} aria-label="Intensity" onChange={(e) => { setIntensity((e.target as HTMLSelectElement).value as Intensity | ""); reset(); }}>
-              <option value="">any intensity</option>
-              {INTENSITIES.map((m) => <option key={m} value={m}>{m} intensity</option>)}
-            </select>
+            <label><span>Mood</span>
+              <select value={mo} onChange={(e) => { setMo((e.target as HTMLSelectElement).value); reset(); }}>
+                <option value="">any</option>
+                {MUSIC_MOODS.map((m) => <option key={m}>{m}</option>)}
+              </select>
+            </label>
+            <label><span>Intensity</span>
+              <select value={intensity} onChange={(e) => { setIntensity((e.target as HTMLSelectElement).value as Intensity | ""); reset(); }}>
+                <option value="">any</option>
+                {INTENSITIES.map((m) => <option key={m} value={m}>{m}</option>)}
+              </select>
+            </label>
           </>
         ) : (
-          <select value={category} aria-label="Category" class="cat" onChange={(e) => { setCategory((e.target as HTMLSelectElement).value); reset(); }}>
-            <option value="">{guessed ? `auto: ${SOUND_CATEGORIES.find((c) => c.id === guessed)?.label}` : "category: auto"}</option>
-            {SOUND_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-          </select>
+          <label><span>Category</span>
+            <select value={category} class="cat" onChange={(e) => { setCategory((e.target as HTMLSelectElement).value); reset(); }}>
+              <option value="">{guessed ? `auto: ${SOUND_CATEGORIES.find((c) => c.id === guessed)?.label}` : "auto"}</option>
+              {SOUND_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
+          </label>
         )}
-        <label class="muted">takes <input type="number" min="1" max="6" value={takes} placeholder={String(defaults[defaults.length - 1].takes)}
-          onInput={(e) => { const v = (e.target as HTMLInputElement).value; setTakes(v ? Number(v) : ""); reset(); }} /></label>
-        <button class="b" disabled={!text.trim() || !!busy} onClick={() => find(null)}>Find in library</button>
+        <label><span>Takes</span>
+          <input type="number" min="1" max="6" value={takes} placeholder={String(defaults[defaults.length - 1].takes)}
+            onInput={(e) => { const v = (e.target as HTMLInputElement).value; setTakes(v ? Number(v) : ""); reset(); }} />
+        </label>
       </div>
       {note && <div class="muted">{note}</div>}
       {pre && pre.specs.map((x) => {
@@ -152,7 +197,7 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, label = "✦
               <label key={m.asset.id} class="match">
                 <input type="checkbox" checked={picked?.[key]?.includes(m.asset.id) ?? false} disabled={!!busy} onChange={() => toggle(key, m.asset.id)} />
                 <button class="b play" type="button" aria-label={`Listen to ${m.asset.title}`} onClick={(e) => { e.preventDefault(); void listen(m.asset.id); }}>{playing === m.asset.id ? "■" : "▶"}</button>
-                <span class="nm">{m.asset.title}</span>
+                <span class="nm" title={m.asset.title}>{m.asset.title}</span>
                 <span class="muted">{Math.round(m.score * 100)}%{x.plan.worn.includes(m.asset.id) ? " · heard often" : ""}</span>
               </label>
             ))}
@@ -164,9 +209,9 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, label = "✦
       {pre && <div class="muted">{total ? `About ${pre.estimated_credits} credits` : "No credits needed"}{pre.budget.cap ? `; ${Math.max(0, pre.budget.cap - pre.budget.spent - pre.budget.reserved)} left this month` : ""}.</div>}
       {!srv.generator && <div class="muted">Generation is off on the server (no ElevenLabs key): library matches only.</div>}
       <div class="row">
-        <button class="b pri" disabled={!pre || !!busy || (!srv.generator && total > 0)} onClick={go}>
-          {!pre ? "Find first" : total ? `Get it (${total} new)` : "Use selected"}
-        </button>
+        {pre
+          ? <button class="b pri" disabled={!!busy || writing || (!srv.generator && total > 0)} onClick={go}>{total ? `Get it (${total} new)` : "Use selected"}</button>
+          : <button class="b pri" disabled={!text.trim() || !!busy || writing} onClick={() => find(null)}>Check library and cost</button>}
         <button class="b" disabled={!!busy} onClick={() => { audio.current?.pause(); setOpen(false); reset(); setErr(null); }}>Cancel</button>
         {busy && <b>{busy}</b>}
       </div>

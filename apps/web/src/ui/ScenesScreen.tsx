@@ -413,7 +413,20 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
   );
 }
 
-const dur = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.round((ms % 60000) / 1000)).padStart(2, "0")}`;
+// Round to whole seconds first, so 3:59.6 reads 4:00 and never 3:60.
+const dur = (ms: number) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
+/** "take 2", "take 3" for assets that share a title (takes of one request), oldest first; "" when unique. */
+function takeLabels(list: Asset[]): Map<string, string> {
+  const byTitle = new Map<string, Asset[]>();
+  for (const a of list) byTitle.set(a.title, [...(byTitle.get(a.title) ?? []), a]);
+  const out = new Map<string, string>();
+  for (const same of byTitle.values()) {
+    if (same.length < 2) continue;
+    [...same].sort((x, y) => x.created_at.localeCompare(y.created_at)).forEach((a, i) => out.set(a.id, `take ${i + 1}`));
+  }
+  return out;
+}
 
 function Line({ name, tags, chip, sel, onSel }: { name: string; tags: string[]; chip: "Ready" | "Empty" | "Missing"; sel: boolean; onSel: () => void }) {
   return (
@@ -491,30 +504,44 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
   const [q, setQ] = useState("");
   const context = `${c.sc.name} ${c.sc.summary} ${title}`;
   const hits = useMemo(() => rankLibrary(c.lib, kinds, q, context), [c.lib.size, q, kinds.join(), context]);
+  const takes = useMemo(() => takeLabels(c.lib.byKind(...kinds)), [c.lib.size, kinds.join()]);
   return (
     <div class={`dt ${nested ? "nested" : ""}`}>
       <span class="hd5" style={{ color: "var(--lc)" }}>{eyebrow}</span>
       {!nested && <h4>{title}</h4>}
       {before}
-      <input type="search" placeholder="Search your sounds in this browser" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
-      <span class="hd5">In this browser{hits.length ? " · closest to the scene first" : ""}</span>
+      <span class="hd5">Your sounds</span>
+      <input type="search" placeholder={`Search ${kinds.includes("music") ? "your music" : "your sounds"} in this browser`} aria-label="Search your sounds" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
+      {hits.length > 0 && <span class="muted small">{q ? `${hits.length} found` : "Closest to the scene first"}{hits.length > 30 ? " · showing 30, search to narrow" : ""}</span>}
       <div class="hits2">
-        {hits.slice(0, 30).map((a) => (
-          <div key={a.id} class="hit">
-            <button class="play" aria-label={`Listen to ${a.title}`} onClick={() => void c.listen(a.id)}>{c.playing === a.id ? "■" : "▶"}</button>
-            <span class="nm"><b>{a.title}</b><small>{[a.kind.replace("_", " "), a.duration_ms ? dur(a.duration_ms) : "", a.source === "generated" ? "generated" : a.source === "test_tone" ? "test tone" : "own file"].filter(Boolean).join(" · ")}</small></span>
-            {inScene.includes(a.id) ? <span class="st dem">In scene</span> : <button class="btn" onClick={() => void onAdd([a])}>Add</button>}
-          </div>
-        ))}
-        {!hits.length && <p class="muted">{q ? "Nothing matches." : "No sounds of this kind in this browser yet."}</p>}
+        {hits.slice(0, 30).map((a) => {
+          const meta = [
+            kinds.length > 1 ? a.kind.replace("_", " ") : "", takes.get(a.id) ?? "", a.duration_ms ? dur(a.duration_ms) : "", a.moods?.[0] ?? "",
+            a.source === "generated" ? "generated" : a.source === "test_tone" ? "test tone" : "own file",
+          ].filter(Boolean).join(" · ");
+          const there = inScene.includes(a.id);
+          return (
+            <div key={a.id} class={`hit ${there ? "in" : ""}`}>
+              <button class="play" aria-label={`${c.playing === a.id ? "Stop" : "Listen to"} ${a.title}`} onClick={() => void c.listen(a.id)}>{c.playing === a.id ? "■" : "▶"}</button>
+              <span class="nm" title={a.description || a.title}><b>{a.title}</b><small>{meta}</small></span>
+              {there ? <span class="st dem">In scene</span> : <button class="btn" aria-label={`Add ${a.title}`} onClick={() => void onAdd([a])}>Add</button>}
+            </div>
+          );
+        })}
+        {!hits.length && <p class="muted">{q ? "Nothing matches. Try fewer words, or make something new below." : "Nothing of this kind in this browser yet. Add your own files or make something new below."}</p>}
       </div>
-      <div class="inl">
-        <FilePick label="＋ Own files" onFiles={async (f) => { const a = await c.files(f, fileKind); if (a.length) await onAdd(a); }} />
-        {multiNote && <span class="muted">{multiNote}</span>}
+      <div class="newsrc">
+        <span class="hd5">Or bring in something new</span>
+        <div class="inl">
+          <FilePick label="＋ Own files" onFiles={async (f) => { const a = await c.files(f, fileKind); if (a.length) await onAdd(a); }} />
+          {multiNote && <span class="muted">{multiNote}</span>}
+        </div>
+        {c.srv
+          ? <GenerateButton lib={c.lib} srv={c.srv} kind={genKind} state={state} hint={state ? [c.sc.name, c.sc.summary].filter(Boolean).join(": ") : title}
+              scene={state ? { name: c.sc.name, summary: c.sc.summary } : undefined}
+              mood={c.sc.default_mood} label={state && c.srv.planner ? "✦ Find or generate with AI" : "✦ Describe what you need"} onDone={onGenerated} />
+          : <p class="muted">With the library server running, ✦ finds sounds in the shared library or generates new ones.</p>}
       </div>
-      {c.srv
-        ? <div class="genbox"><span class="hd5">Server library or new</span><GenerateButton lib={c.lib} srv={c.srv} kind={genKind} state={state} hint={state ? [c.sc.name, c.sc.summary].filter(Boolean).join(": ") : title} mood={c.sc.default_mood} label="✦ Describe what you need" onDone={onGenerated} /></div>
-        : <p class="muted">With the library server running, ✦ finds sounds in the shared library or generates new ones.</p>}
     </div>
   );
 }

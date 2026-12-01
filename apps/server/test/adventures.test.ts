@@ -177,6 +177,27 @@ describe("adventures", () => {
   });
 });
 
+describe("music prompt", () => {
+  it("writes a prompt for a scene and checks the input", async () => {
+    const r = await api("/api/music-prompt", { json: { scene: "Mine, north", summary: "Ice-bound dwarf gate", state: "fight", mood: "Danger" } });
+    expect(r.status).toBe(200);
+    expect(r.body.prompt).toMatch(/percussion/i);
+    expect(r.body.prompt).toContain("Danger");
+    expect((await api("/api/music-prompt", { json: { scene: "x", state: "battle" } })).status).toBe(400);
+    expect((await api("/api/music-prompt", { json: { scene: "x", state: "normal", mood: "Sleepy" } })).status).toBe(400);
+  });
+
+  it("says when no planner is configured", async () => {
+    await app.close();
+    app = await createApp(readConfig({ DATA_DIR: dir }), { generator: fake, planner: null });
+    await new Promise<void>((r) => app.server.listen(0, "127.0.0.1", r));
+    base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    const r = await api("/api/music-prompt", { json: { scene: "x", state: "normal" } });
+    expect(r.status).toBe(409);
+    expect(r.body.error).toMatch(/ANTHROPIC_API_KEY/);
+  });
+});
+
 describe("pdf text", () => {
   it("drops running headers and footers", async () => {
     const { stripRunningLines } = await import("../src/adventures");

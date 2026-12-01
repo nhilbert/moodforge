@@ -220,6 +220,27 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   if (m === "GET" && path === "/api/vocabulary") {
     return json(res, 200, { categories: SOUND_CATEGORIES.map(({ id, label, ucs }) => ({ id, label, ucs })), moods: MUSIC_MOODS, intensities: INTENSITIES });
   }
+  if (m === "POST" && path === "/api/music-prompt") {
+    // The planner's model turns a scene (a place) into a text-to-music prompt.
+    const o = ((await readJson(req)) ?? {}) as Record<string, unknown>;
+    const text = (v: unknown, k: string, max: number) => {
+      if (v === undefined || v === null) return "";
+      if (typeof v !== "string") throw new HttpError(400, `${k} must be text`);
+      if (v.length > max) throw new HttpError(400, `${k} too long`);
+      return v;
+    };
+    if (!STATES.includes(o.state as GameState)) throw new HttpError(400, `state must be one of ${STATES.join(", ")}`);
+    if (o.kind !== undefined && o.kind !== "music" && o.kind !== "stinger") throw new HttpError(400, "kind must be music or stinger");
+    if (o.mood !== undefined && !isMusicMood(o.mood)) throw new HttpError(400, `mood must be one of ${MUSIC_MOODS.join(", ")}`);
+    if (o.intensity !== undefined && !isIntensity(o.intensity)) throw new HttpError(400, `intensity must be one of ${INTENSITIES.join(", ")}`);
+    if (o.vocals !== undefined && !VOCALS.includes(o.vocals as Vocals)) throw new HttpError(400, `vocals must be one of ${VOCALS.join(", ")}`);
+    const prompt = await d.adventures.musicPrompt({
+      scene: text(o.scene, "scene", 200), summary: text(o.summary, "summary", 2000), draft: text(o.draft, "draft", 1000),
+      state: o.state as GameState, kind: (o.kind as "music" | "stinger" | undefined) ?? "music",
+      mood: o.mood as string | undefined, intensity: o.intensity as string | undefined, vocals: o.vocals as Vocals | undefined,
+    });
+    return json(res, 200, { prompt });
+  }
   if (m === "POST" && path === "/api/match") {
     const b = await readJson(req);
     return json(res, 200, d.gen.preview(parseInput(b), parseChoices(b)));

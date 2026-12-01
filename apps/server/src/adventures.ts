@@ -7,7 +7,7 @@ import {
 } from "@moodforge/domain";
 import type { AdventureRecord, Db } from "./db";
 import { BudgetError, type GenerationService } from "./generation";
-import { PlannerError, type LlmPlanner } from "./planner/types";
+import { PlannerError, type LlmPlanner, type MusicPromptInput } from "./planner/types";
 
 export interface ItemProgress {
   state: "queued" | "generating" | "ready" | "failed";
@@ -115,6 +115,17 @@ export class AdventureService {
       r.planning = { status: "failed", error: "Planning was interrupted by a server restart. Plan again." };
       this.save(r);
       this.log(`planning of ${r.name} was interrupted by a restart`);
+    }
+  }
+
+  /** A music prompt for a hand-built scene (Scenes tab), written by the planner's model. */
+  async musicPrompt(input: MusicPromptInput): Promise<string> {
+    if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
+    try {
+      return await this.planner.musicPrompt(input, AbortSignal.timeout(60_000));
+    } catch (e) {
+      if (e instanceof PlannerError) throw new Conflict(e.message);
+      throw e;
     }
   }
 
