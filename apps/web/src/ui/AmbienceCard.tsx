@@ -103,6 +103,7 @@ export function AmbienceCard({ c, adventureId, searchId }: { c: LiveController; 
         {!scape?.elements.length && <p class="foot">No parts in this background. Add one below.</p>}
       </div>
 
+      <div class="amb-foot">
       <div class="amb-add">
         <span class="lbl">Add</span>
         {proposals.map((p) => (
@@ -127,6 +128,7 @@ export function AmbienceCard({ c, adventureId, searchId }: { c: LiveController; 
         </div>
       </div>
       {err && <p class="foot amb-err">{err}</p>}
+      </div>
     </div>
   );
 }

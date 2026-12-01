@@ -224,6 +224,8 @@ dialog.ask::backdrop{background:color-mix(in oklab,var(--b-bg) 55%,transparent);
 .prop small{display:block;color:var(--b-dim);font-size:.7rem}
 .prop.local{border-style:solid}
 .prop:hover:not(:disabled){background:color-mix(in oklab,var(--c-atmo) 12%,transparent)}
+/* Add a part sits at the bottom of the card, like "Find a sound" in the Sounds panel */
+.amb-foot{margin-top:auto;position:sticky;bottom:-12px;background:var(--b-card);padding:10px 0 12px;margin-bottom:-12px;display:grid;gap:8px}
 .amb-srch{position:static;margin:0;padding:0}
 .amb-err{color:#d9534a}
 
