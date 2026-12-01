@@ -8,7 +8,7 @@
 .nav .tabs button{border:0;background:transparent;border-radius:999px;padding:5px 14px;font-weight:700;font-size:.86rem;color:var(--b-dim)}
 .nav .tabs button.on{background:var(--b-fg);color:var(--b-bg)}
 .nav .topright{justify-content:flex-end;flex-wrap:wrap}
-.pill.ok .dot{background:#3aa66b}.pill.bad .dot{background:#c2412d}.pill.bad{color:#c2412d;border-color:color-mix(in oklab,#c2412d 50%,var(--b-line))}
+.pill.s-ok .dot{background:#3aa66b}.pill.s-bad .dot{background:#c2412d}.pill.s-bad{color:#c2412d;border-color:color-mix(in oklab,#c2412d 50%,var(--b-line))}
 .pill.play{background:var(--b-fg);color:var(--b-bg);border-color:var(--b-fg);font-weight:800}
 
 /* buttons: one shape everywhere outside the live screen */
@@ -32,11 +32,11 @@
 .page .card h2{font-size:.76rem;letter-spacing:.08em;text-transform:uppercase;color:var(--b-dim);font-weight:800;margin:0 0 6px}
 .page .card.empty{text-align:center;padding:32px 16px}
 .page .card.empty .inl{justify-content:center}
-.page input[type=text],.page input[type=url],.page input[type=password],.page input[type=number],.page select,.page textarea{
+.form input,.form select,.form textarea,.phead2 input{
   border:1px solid var(--b-line);background:var(--b-bg);color:var(--b-fg);border-radius:8px;padding:6px 9px;font:inherit;font-size:.88rem}
-.page textarea{width:100%;resize:vertical}
+.form textarea{width:100%;resize:vertical}
 .form input[type=number]{width:110px}
-.page input:focus-visible,.page textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.form input:focus-visible,.form textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
 .form{display:grid;grid-template-columns:minmax(140px,190px) minmax(0,1fr);gap:12px 18px;margin:0;align-items:baseline;font-size:.9rem}
 .form dt{color:var(--b-dim);font-weight:600;font-size:.84rem}
@@ -61,3 +61,29 @@
 @media (max-width:800px){.nav{grid-template-columns:1fr}.nav .topright{justify-content:flex-start}.form{grid-template-columns:1fr;gap:4px 0}.form dt{margin-top:8px}}
 .page .card.empty .hint{margin:0 auto 14px}
 .form dd>select{justify-self:start}.form textarea{max-width:640px}
+
+/* ---- consistency sweep: one button shape, one section label, one card ---- */
+.btn.big{padding:9px 18px;font-size:.9rem}
+.btn.ok{background:#3b7f6a;border-color:#3b7f6a;color:#fff}
+.btn:disabled{opacity:.5}
+/* the older .b buttons (Scenes editor, generate panel, prep rows) take the same shape */
+.setup .b,.pv .b{border:1px solid var(--b-line);background:var(--b-card);color:var(--b-fg);border-radius:999px;padding:5px 13px;font-size:.84rem;font-weight:600}
+.setup .b:hover:not(:disabled),.pv .b:hover:not(:disabled){border-color:var(--b-dim)}
+.setup .b.pri{background:var(--b-fg);color:var(--b-bg);border-color:var(--b-fg);font-weight:800}
+.setup .b.del{color:#c2412d}
+.setup .gen .b.play{padding:2px 9px}
+/* section labels: the live screen's uppercase eyebrow */
+.hd5,.setup h3,.page .card h2{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--b-dim);font-weight:800}
+.setup section{border-radius:16px}
+.pv .lnk,.page .lnk{font-size:.84rem}
+
+/* prep step 1 */
+.srcline{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;border:1px solid var(--b-line);border-radius:12px;padding:10px 12px;background:var(--b-bg)}
+.plan-act{border-top:1px solid var(--b-line);padding-top:12px;margin-top:4px;display:grid;gap:8px}
+.plan-act .reading{grid-column:auto}
+.icard .kv input[type=text],.icard .kv textarea{width:100%}
+.icard .kv{align-items:start}.icard .kv dt{padding-top:5px}
+.icard p.muted{margin:0}
+/* status chips in the plan are states, not buttons: none is filled black any more */
+.st.gen{background:var(--b-card);color:var(--b-fg);border-color:var(--b-fg)}
+.pill.s-warn .dot{background:#d99a2b}

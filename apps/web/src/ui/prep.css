@@ -11,7 +11,6 @@
 .pv .lnk{font-size:.84rem;padding:0 2px}
 .pv .lnk.on{font-weight:800}
 .pv select,.pv input[type=text],.pv input[type=password]{border:1px solid var(--b-line);background:var(--b-bg);color:var(--b-fg);border-radius:8px;padding:5px 8px;font:inherit;font-size:.86rem}
-.pv .b{border:1px solid var(--b-line);background:var(--b-card);border-radius:999px;padding:6px 14px;font-size:.84rem;font-weight:600}
 
 .steps{display:flex;gap:10px;align-items:center;padding:10px 16px;flex-wrap:wrap}
 .steps .ttl{font-size:.78rem;color:var(--b-dim);line-height:1.25;margin-right:6px;max-width:28ch}
@@ -24,9 +23,6 @@
 .steps .links{display:grid;gap:0;justify-items:end;line-height:1.3}.steps .links .lnk{font-size:.76rem}
 .sum{font-size:.8rem;color:var(--b-dim);display:flex;gap:12px;flex-wrap:wrap}
 .sum b{color:var(--b-fg);font-variant-numeric:tabular-nums}
-.go{border:0;border-radius:999px;padding:9px 18px;font-weight:800;background:var(--b-fg);color:var(--b-bg);font-size:.9rem}
-.go[disabled]{opacity:.5;cursor:default}
-.go.ok{background:#3b7f6a;color:#fff}
 .bar{margin:0 16px 10px;padding:8px 12px;border-radius:10px;background:var(--b-card);border:1px solid var(--b-line);font-size:.86rem;display:flex;gap:10px;align-items:center}
 .bar.err{border-color:#c2412d;color:#c2412d}
 
@@ -73,7 +69,7 @@ select.mchip{appearance:none;cursor:pointer;padding-right:11px}
 .it.sel .p{display:none}
 .st{grid-row:1/3;grid-column:2;border-radius:999px;padding:3px 11px;font-size:.74rem;font-weight:800;border:1px solid var(--b-line);background:var(--b-card);white-space:nowrap;min-width:96px;text-align:center}
 .st.lib{color:#2f8a57;border-color:#2f8a57}
-.st.gen{background:var(--b-fg);color:var(--b-bg);border-color:var(--b-fg)}
+
 .st.dem{border-style:dashed;color:var(--b-dim)}
 .st.run{color:#b77a12;border-color:#b77a12}
 .st.rdy{background:#3aa66b;border-color:#3aa66b;color:#fff}

@@ -4,14 +4,14 @@
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
-  activeItems, buildScenes, DEFAULT_MOODS, locateQuote, MUSIC_MOODS, neededItems, paragraphs, soundCategory, SOUND_CATEGORIES,
-  type AdventurePlan, type Asset, type GameState, type PlanItem, type PlanPlace, type PlanSection,
+  activeItems, buildScenes, DEFAULT_MOODS, DEFAULT_SETTING, locateQuote, MUSIC_MOODS, neededItems, paragraphs, soundCategory, SOUND_CATEGORIES,
+  type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanItem, type PlanPlace, type PlanSection,
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
 import type { NavSlot } from "../main";
 import { Problem } from "./Problem";
-import { adventures as api, assetUrl, download, health, poll, type AdventureSummary, type AdventureView, type Health } from "../store/server";
+import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health } from "../store/server";
 
 interface Props {
   lib: Library;
@@ -33,7 +33,7 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 const DEFAULTS = "defaults";
 
 type Pill = "lib" | "gen" | "dem" | "run" | "rdy" | "fail";
-const PILL: Record<Pill, string> = { lib: "Library", gen: "Generate", dem: "On demand", run: "Generating…", rdy: "Ready", fail: "Failed" };
+const PILL: Record<Pill, string> = { lib: "From library", gen: "To generate", dem: "On demand", run: "Generating…", rdy: "Ready", fail: "Failed" };
 
 export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
   const [srv, setSrv] = useState<Health | null | undefined>(undefined);
@@ -261,8 +261,9 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
       )}
       {step === 2 && plan && (
         t.missing || t.toStore || t.running
-          ? <button class="go" disabled={!!busy} onClick={() => void prepare(null)}>{t.missing ? `Generate ${t.missing} missing` : t.running ? "Wait and store" : `Store ${t.toStore} locally`}</button>
-          : <button class="go ok" onClick={() => void openLive()}>Open live screen ▸</button>
+          ? <button class="btn pri big" disabled={!!busy || (!srv.generator && t.missing > 0)} title={!srv.generator && t.missing ? "Sound generation is off on the server (no ELEVENLABS_API_KEY)" : undefined}
+              onClick={() => void prepare(null)}>{t.missing ? `Generate ${t.missing} missing` : t.running ? "Wait and store" : `Store ${t.toStore} locally`}</button>
+          : <button class="btn pri big ok" onClick={() => void openLive()}>Open live screen ▸</button>
       )}
     </>
   );
@@ -272,7 +273,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
       {nav()}
       <Steps
         step={step} done={!!plan && t.total > 0 && t.local === t.total}
-        title={adv?.name ?? "New adventure"} sub={[adv?.setting.name, adv ? `${adv.source.pages.length} pages` : ""].filter(Boolean).join(" · ")}
+        title={adv?.name ?? "New adventure"} sub={[adv?.setting.name, adv ? `${adv.source.pages.length} ${adv.source.pages.length === 1 ? "page" : "pages"}` : ""].filter(Boolean).join(" · ")}
         canPlan={!!plan} onStep={(s) => { setStep(s); setSection(null); }}
         right={<>{right}{plan && (t.missing || t.toStore) && anyLocal
           ? <button class="btn" onClick={() => void openLive()} title="Open the live screen with the places that are stored locally">Play what is ready ▸</button> : null}</>}
@@ -287,7 +288,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
           onNew={() => { setAdv(null); setStep(1); }}
           onCreate={(body, name, setting) => act("Reading the file…", async () => {
             let a = await api.create(body, name);
-            if (setting.name || setting.sound || setting.vocals_default !== "none" || setting.literal_only || !setting.reuse_library) a = await api.update(a.id, { setting });
+            a = await api.update(a.id, { setting });
             show(a, true);
             setList(await api.list());
           })}
@@ -364,8 +365,12 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
   onPlan: () => void; onShowPlan: () => void;
 }) {
   const [paste, setPaste] = useState("");
-  // Before an adventure exists the setting is kept here and sent with the upload.
-  const [draft, setDraft] = useState<AdventureView["setting"]>({ name: "", sound: "", vocals_default: "none", literal_only: false, reuse_library: true });
+  // Before an adventure exists the setting is kept here and sent with the upload. It starts
+  // from the defaults on the settings page; fields the GM already changed stay.
+  const [draft, setDraft] = useState<AdventureView["setting"]>({ ...DEFAULT_SETTING });
+  useEffect(() => {
+    void serverSettings.get().then((c) => setDraft((d) => ({ ...c.defaults, ...changedFields(d) }))).catch(() => undefined);
+  }, []);
   const [drag, setDrag] = useState(false);
   const plan = adv?.plan;
   const places = plan?.places.filter((p) => !p.removed) ?? [];
@@ -385,7 +390,7 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
         <div class="hrow2">
           <span class="hd5">1 · The adventure</span>
           {list.length > 0 && (
-            <select aria-label="Adventure" value={adv?.id ?? ""} onChange={(e) => { const v = (e.target as HTMLSelectElement).value; v ? onPick(v) : onNew(); }}>
+            <select aria-label="Open an adventure" value={adv?.id ?? ""} onChange={(e) => { const v = (e.target as HTMLSelectElement).value; v ? onPick(v) : onNew(); }}>
               {!adv && <option value="">New adventure</option>}
               {list.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               {adv && <option value="">＋ New adventure</option>}
@@ -399,18 +404,26 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
               onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
               onDrop={(e) => { e.preventDefault(); setDrag(false); file(e.dataTransfer?.files[0]); }}>
               <b>Drop the adventure here, or click to choose</b>
-              <span>PDF, Markdown or text. The text stays on your server and is sent to the planner only when you press “Read and plan”.</span>
+              <span>PDF, Markdown or plain text. The text stays on your server and goes to the planner only when you press “Read and plan”.</span>
               <input type="file" accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown" onChange={(e) => file((e.target as HTMLInputElement).files?.[0])} />
             </label>
             <textarea rows={4} placeholder="…or paste the text" value={paste} onInput={(e) => setPaste((e.target as HTMLTextAreaElement).value)} />
-            <div><button class="b" disabled={paste.trim().length < 200} onClick={() => onCreate(paste, "pasted.txt", draft)}>Use pasted text</button></div>
+            <div class="inl">
+              <button class="btn" disabled={paste.trim().length < 200} onClick={() => onCreate(paste, "pasted.txt", draft)}>Use pasted text</button>
+              {paste.trim() && paste.trim().length < 200 && <span class="muted">At least 200 characters.</span>}
+            </div>
           </>
         ) : (
           <>
-            <div class="drop static"><b>{adv.source.filename}</b><span>{adv.source.pages.length} pages · {fmt(adv.source.chars)} characters{plan?.language ? ` · ${plan.language}` : ""} · <button class="lnk" onClick={onNew}>use another text</button></span></div>
+            <div class="srcline">
+              <b>{adv.source.filename}</b>
+              <span class="muted">{adv.source.pages.length} {adv.source.pages.length === 1 ? "page" : "pages"} · {fmt(adv.source.chars)} characters{plan?.language ? ` · ${plan.language}` : ""}</span>
+              <span class="sp" />
+              <button class="lnk" onClick={onNew}>Use another text</button>
+            </div>
             {plan ? (
               <dl class="kv">
-                <dt>Found</dt><dd>{places.length} places{routes ? " with routes between them" : ""}, {other.length} sections without a place</dd>
+                <dt>Found</dt><dd>{places.length} places{routes ? " with routes between them" : ""}{other.length ? `, ${other.length} sections without a place` : ""}</dd>
                 {plan.structure && <><dt>Structure</dt><dd>{plan.structure}</dd></>}
                 <dt>Time</dt><dd>{minutes ? `${minutes} minutes from the guide's own numbers` : "no times in the text"}</dd>
                 <dt>Fights</dt><dd>{fights.length ? `${fights.length} ${fights.length === 1 ? "place" : "places"} (${fights.map((p) => p.name).join(", ")})` : "none planned"}</dd>
@@ -420,21 +433,42 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
             ) : <p class="muted">Not planned yet.</p>}
           </>
         )}
+        <div class="plan-act">
+          {!srv.planner ? (
+            <div class="muted">The planner is off: set <code>ANTHROPIC_API_KEY</code> in the server's <code>.env</code> and restart it. Scenes can still be built by hand in the Scenes tab.</div>
+          ) : pl?.status === "running" ? (
+            <div class="reading">
+              <div>{pl.places ? `Writing the plan · ${pl.places} ${pl.places === 1 ? "place" : "places"} so far` : `Reading ${adv!.source.pages.length} pages and thinking`} · {elapsed} s</div>
+              <div class="pbar"><i class="indet" /></div>
+            </div>
+          ) : (
+            <div class="inl">
+              {plan
+                ? <><button class="btn pri" onClick={onShowPlan}>Show plan ▸</button><button class="btn" onClick={onPlan}>Plan again</button></>
+                : <button class="btn pri" disabled={!adv} onClick={onPlan}>Read and plan</button>}
+              <span class="muted">
+                {adv ? `One request to ${srv.planner.model}, about ${fmt(Math.round(adv.source.chars / 3.2 / 1000))}k tokens of text.` : "Give the adventure first."}
+                {plan && " Planning again keeps your edits."}
+              </span>
+            </div>
+          )}
+          {pl?.status === "failed" && <div class="err" role="alert">Planning failed: {pl.error}</div>}
+        </div>
       </div>
 
       <div class="icard">
         <span class="hd5">2 · The setting</span>
-        <input class="h3in" type="text" aria-label="Campaign or world" placeholder="Campaign or world" value={s.name} 
-          onChange={(e) => setS({ name: (e.target as HTMLInputElement).value })} />
-        <label for="sound" class="hd5">How it should sound</label>
-        <textarea id="sound" rows={4} placeholder="E.g. northern, sparse, old. Acoustic instruments only. Music stays in the background under speech."
-          value={s.sound} onChange={(e) => setS({ sound: (e.target as HTMLTextAreaElement).value })} />
         <dl class="kv">
-          <dt>Vocals</dt>
+          <dt><label for="world">Campaign or world</label></dt>
+          <dd><input id="world" type="text" placeholder="e.g. Eriador" value={s.name} onChange={(e) => setS({ name: (e.target as HTMLInputElement).value })} /></dd>
+          <dt><label for="sound">How it should sound</label></dt>
+          <dd><textarea id="sound" rows={4} placeholder="e.g. northern, sparse, old. Acoustic instruments only. Music stays in the background under speech."
+            value={s.sound} onChange={(e) => setS({ sound: (e.target as HTMLTextAreaElement).value })} /></dd>
+          <dt><label for="vocals">Vocals</label></dt>
           <dd>
-            <select value={s.vocals_default} onChange={(e) => setS({ vocals_default: (e.target as HTMLSelectElement).value as "none" })}>
-              <option value="none">Instrumental by default</option>
-              <option value="wordless">Wordless choir by default</option>
+            <select id="vocals" value={s.vocals_default} onChange={(e) => setS({ vocals_default: (e.target as HTMLSelectElement).value as "none" })}>
+              <option value="none">Instrumental</option>
+              <option value="wordless">Wordless choir allowed</option>
               <option value="lyrics">Sung lyrics allowed</option>
             </select>
           </dd>
@@ -443,32 +477,16 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
           <dt>Ambience</dt>
           <dd><label class="chk"><input type="checkbox" checked={s.literal_only} onChange={(e) => setS({ literal_only: (e.target as HTMLInputElement).checked })} /> Only what the text describes (no guesses)</label></dd>
         </dl>
-      </div>
-
-      <div class="reading">
-        {!srv.planner ? (
-          <div class="muted">The planner is off: set <code>ANTHROPIC_API_KEY</code> in the server's <code>.env</code> and restart <code>npm run server</code>.</div>
-        ) : pl?.status === "running" ? (
-          <>
-            <div>{pl.places ? `Writing the plan · ${pl.places} ${pl.places === 1 ? "place" : "places"} so far` : `Reading ${adv!.source.pages.length} pages and thinking`} · {elapsed} s</div>
-            <div class="pbar"><i class="indet" /></div>
-          </>
-        ) : (
-          <div class="row">
-            <button class="go" disabled={!adv} onClick={onPlan}>{plan ? "Plan again" : "Read and plan"}</button>
-            {plan && <button class="b" onClick={onShowPlan}>Show plan ▸</button>}
-            <span class="muted">
-              {adv ? `One request to ${srv.planner.model}, about ${fmt(Math.round(adv.source.chars / 3.2 / 1000))}k tokens of text.` : "Give the adventure first."}
-              {plan && " Planning again keeps your edits and the ids of everything that stays."}
-            </span>
-          </div>
-        )}
-        {pl?.status === "failed" && <div class="err">{pl.error}</div>}
-        {!srv.generator && <div class="muted">Generation is off on the server (no ELEVENLABS_API_KEY): only library matches can be used.</div>}
+        <p class="muted">{adv ? "Applies to this adventure. Defaults for new adventures are in Settings." : "Starts from the defaults in Settings."}</p>
+        {!srv.generator && <p class="muted">Sound generation is off on the server (no <code>ELEVENLABS_API_KEY</code>): only sounds already in the library can be used.</p>}
       </div>
     </div>
   );
 }
+
+/** Fields of a draft setting the GM already changed from the built-in default. */
+const changedFields = (d: AdventureSetting) =>
+  Object.fromEntries(Object.entries(d).filter(([k, v]) => DEFAULT_SETTING[k as keyof AdventureSetting] !== v));
 
 // ---------- places column ----------
 
