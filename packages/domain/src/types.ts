@@ -27,6 +27,16 @@ export interface Asset {
   kind: AssetKind;
   title: string;
   source: "generated" | "imported" | "test_tone";
+  /** Canonical "what does this sound like" text; used for library matching. */
+  description?: string;
+  /** Faceted tags as "facet:value" (place:tavern, element:fire, state:fight) or free words. */
+  tags?: string[];
+  /** Loopable as a whole (ElevenLabs sound effects generated with loop=true). */
+  loop?: boolean;
+  /** Variants of one request or theme share a family; selection avoids playing two back to back. */
+  family_id?: string;
+  /** Fight music: "opener" is the short crescendo start, "bed" the steady part after it. */
+  role?: "opener" | "bed";
   vocals?: Vocals;
   moods?: string[];
   duration_ms?: number;
@@ -38,6 +48,11 @@ export interface Asset {
   bytes: number;
   status: "active" | "rejected" | "archived";
   created_at: string;
+  /** Library server only: content hash and object storage key (audio/<sha256>.<ext>). */
+  sha256?: string;
+  object_key?: string;
+  /** Library server only: how the file came about (provider, model, prompt, params, job id). */
+  provenance?: Record<string, unknown>;
 }
 
 export interface AmbienceElement {
@@ -74,6 +89,8 @@ export interface MusicSlot {
   /** Pinned assets, always eligible. Query and recipe come with the library step. */
   pins: string[];
   mode: "sequence" | "shuffle";
+  /** Fight only: short crescendo played once when the fight starts, then the pins take over. */
+  opener?: string | null;
 }
 
 export interface Scene {

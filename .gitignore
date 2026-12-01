@@ -15,3 +15,5 @@ dist/
 *.tsbuildinfo
 test-results/
 apps/web/e2e/out/
+apps/server/data/
+!.env.example

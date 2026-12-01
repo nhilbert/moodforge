@@ -87,6 +87,24 @@ try {
   const st = await page.evaluate(() => window.moodforge.ctrl.s.state);
   check("success returns to normal", st === "normal", `${st} · ${await title()}`);
 
+  // Fight opener (build step: generation server): the 8 s success stinger stands in for an
+  // opener. It plays first when the fight starts, then the fight music follows.
+  const opener = await page.evaluate(() => {
+    const c = window.moodforge.ctrl;
+    const sc = c.current;
+    const id = sc.slots.find((x) => x.state === "success").pins[0];
+    sc.slots.find((x) => x.state === "fight").opener = id;
+    return window.moodforge.lib.get(id).title;
+  });
+  await page.keyboard.press("f");
+  await sleep(1500);
+  check("fight starts with its opener", (await title()) === opener, await title());
+  await sleep(9000);
+  check("fight music follows the opener", /fight/.test(await title()), await title());
+  await page.keyboard.press("n");
+  await page.evaluate(() => { window.moodforge.ctrl.current.slots.find((x) => x.state === "fight").opener = null; });
+  await sleep(2500);
+
   // Ambience parts: switch every part off.
   await page.getByRole("button", { name: "Ambience", exact: true }).click();
   while (await page.locator(".el .sw.on").count()) await page.locator(".el .sw.on").first().click();
