@@ -1,0 +1,187 @@
+/* Starlight: the app's skin, a light (morning) and a dark (starlit night) theme. Loaded last, it
+   sets the colour tokens the other stylesheets read and restyles their shapes: rounder cards with a
+   fine gold inner line, serif italic headings with a vine flourish, pill buttons, glowing (dark) or
+   pearl (light) knobs, and the icon menu with labels on hover (ui/Nav.tsx). */
+@import "@fontsource/cormorant-garamond/500.css";
+@import "@fontsource/cormorant-garamond/600.css";
+@import "@fontsource/cormorant-garamond/500-italic.css";
+@import "@fontsource/cormorant-garamond/600-italic.css";
+@import "@fontsource/nunito-sans/400.css";
+@import "@fontsource/nunito-sans/600.css";
+@import "@fontsource/nunito-sans/700.css";
+
+:root{
+  --f:"Nunito Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --serif:"Cormorant Garamond","Cormorant",Garamond,Georgia,serif;
+  --flourish:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 14' fill='none' stroke='black' stroke-width='1.2' stroke-linecap='round'%3E%3Cpath d='M1 7h11'/%3E%3Cpath d='M12 7c3-6 10-6 14-2-4 3-9 3.5-14 2z'/%3E%3Cpath d='M12 7c4 1 8 4 9 6'/%3E%3C/svg%3E");
+  /* light: morning in the valley */
+  --b-bg:#f4efe2; --b-fg:#2c322c; --b-dim:#5d665c; --b-card:#fffdf6; --b-line:#ddd3bc; --b-sunk:#f0e9d8;
+  --c-music:#476b9e; --c-atmo:#4c7a5c; --c-fx:#9a6f22; --accent:#3f5d4b;
+  --gold:#82662c; --hair:rgba(184,153,79,.2); --on-bg:#2f4a3c; --on-fg:#fbf8ef;
+  --glow:0 4px 14px rgba(47,74,60,.2); --shadow:0 10px 30px rgba(90,74,40,.1);
+  --track:rgba(63,93,75,.18);
+  --knob:radial-gradient(circle,#fffdf6 0 42%,#b8994f 46% 56%,rgba(184,153,79,.25) 60% 68%,rgba(184,153,79,0) 71%);
+  --tip-bg:#2f4a3c; --tip-fg:#fbf8ef; --warn:#a4382c;
+  --sky:radial-gradient(ellipse at 82% -12%,rgba(232,206,140,.5),transparent 55%),radial-gradient(ellipse at -5% 112%,rgba(140,170,150,.34),transparent 55%),radial-gradient(circle at 22% 14%,rgba(184,153,79,.4) 0 1px,transparent 2px),radial-gradient(circle at 58% 7%,rgba(184,153,79,.35) 0 1px,transparent 2px),radial-gradient(circle at 90% 30%,rgba(184,153,79,.35) 0 1px,transparent 2px),linear-gradient(180deg,#f8f4ea,#efe9da);
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){
+  --b-bg:#0b151b; --b-fg:#dde8ed; --b-dim:#9bb4c0; --b-card:#112029; --b-line:#243741; --b-sunk:#0d1a21;
+  --c-music:#9fbde0; --c-atmo:#8fc4a6; --c-fx:#d9c68f; --accent:#cfe3ee;
+  --gold:#d9c68f; --hair:rgba(217,198,143,.13); --on-bg:rgba(207,227,238,.16); --on-fg:#fff;
+  --glow:0 0 16px rgba(170,214,240,.38); --shadow:0 12px 40px rgba(0,0,0,.4);
+  --track:rgba(200,222,234,.18);
+  --knob:radial-gradient(circle,#fff 0 30%,#bfe2f5 56%,rgba(191,226,245,0) 71%);
+  --tip-bg:#e9f2f6; --tip-fg:#0d1a21; --warn:#f0b3ad;
+  --sky:radial-gradient(circle at 14% 10%,rgba(255,255,255,.75) 0 1px,transparent 2px),radial-gradient(circle at 61% 5%,rgba(255,255,255,.6) 0 1px,transparent 2px),radial-gradient(circle at 86% 16%,rgba(255,255,255,.55) 0 1px,transparent 2px),radial-gradient(circle at 37% 3%,rgba(255,255,255,.5) 0 1px,transparent 2px),radial-gradient(circle at 74% 9%,rgba(255,255,255,.45) 0 1px,transparent 2px),radial-gradient(circle at 6% 30%,rgba(255,255,255,.4) 0 1px,transparent 2px),radial-gradient(circle at 95% 4%,rgba(255,255,255,.5) 0 1px,transparent 2px),radial-gradient(ellipse at 72% -12%,rgba(120,170,200,.3),transparent 55%),linear-gradient(180deg,#0e1d27 0%,#0b151b 55%,#0a1a16 100%);
+  color-scheme:dark }}
+:root[data-theme="dark"]{
+  --b-bg:#0b151b; --b-fg:#dde8ed; --b-dim:#9bb4c0; --b-card:#112029; --b-line:#243741; --b-sunk:#0d1a21;
+  --c-music:#9fbde0; --c-atmo:#8fc4a6; --c-fx:#d9c68f; --accent:#cfe3ee;
+  --gold:#d9c68f; --hair:rgba(217,198,143,.13); --on-bg:rgba(207,227,238,.16); --on-fg:#fff;
+  --glow:0 0 16px rgba(170,214,240,.38); --shadow:0 12px 40px rgba(0,0,0,.4);
+  --track:rgba(200,222,234,.18);
+  --knob:radial-gradient(circle,#fff 0 30%,#bfe2f5 56%,rgba(191,226,245,0) 71%);
+  --tip-bg:#e9f2f6; --tip-fg:#0d1a21; --warn:#f0b3ad;
+  --sky:radial-gradient(circle at 14% 10%,rgba(255,255,255,.75) 0 1px,transparent 2px),radial-gradient(circle at 61% 5%,rgba(255,255,255,.6) 0 1px,transparent 2px),radial-gradient(circle at 86% 16%,rgba(255,255,255,.55) 0 1px,transparent 2px),radial-gradient(circle at 37% 3%,rgba(255,255,255,.5) 0 1px,transparent 2px),radial-gradient(circle at 74% 9%,rgba(255,255,255,.45) 0 1px,transparent 2px),radial-gradient(circle at 6% 30%,rgba(255,255,255,.4) 0 1px,transparent 2px),radial-gradient(circle at 95% 4%,rgba(255,255,255,.5) 0 1px,transparent 2px),radial-gradient(ellipse at 72% -12%,rgba(120,170,200,.3),transparent 55%),linear-gradient(180deg,#0e1d27 0%,#0b151b 55%,#0a1a16 100%);
+  color-scheme:dark }
+
+/* ---- ground ---- */
+body{background-color:var(--b-bg);background-image:var(--sky);background-attachment:fixed;background-repeat:no-repeat;font-family:var(--f)}
+.nav,.pv,.placebar{background:transparent}
+.placebar{border-top:1px solid var(--b-line);background:color-mix(in oklab,var(--b-bg) 55%,transparent);backdrop-filter:blur(4px)}
+::selection{background:color-mix(in oklab,var(--gold) 35%,transparent)}
+
+/* ---- cards: round, a fine gold line inside ---- */
+.card,.pv .col,.icard,.setup section,.gate .box,dialog.ask,.hero{border-radius:22px;box-shadow:inset 0 0 0 4px transparent,inset 0 0 0 5px var(--hair),var(--shadow)}
+.card,.pv .col,.icard,.setup section{background:color-mix(in oklab,var(--b-card) 82%,transparent);backdrop-filter:blur(6px)}
+.hero{border-radius:28px;background:color-mix(in oklab,var(--mood) 9%,color-mix(in oklab,var(--b-card) 85%,transparent))}
+
+/* ---- type: serif italic headings with a vine flourish ---- */
+.side-h,.vB .sub > span:first-child,.amb-tag,.page .card h2{
+  font-family:var(--serif);font-style:italic;font-weight:600;font-size:1.45rem;letter-spacing:0;text-transform:none;color:var(--b-fg);
+  display:inline-flex;align-items:center;gap:10px;border:0;padding:0;line-height:1.1}
+.side-h::before,.vB .sub > span:first-child::before,.amb-tag::before,.page .card h2::before{
+  content:"";flex:none;width:28px;height:14px;background:var(--gold);-webkit-mask:var(--flourish) no-repeat center/contain;mask:var(--flourish) no-repeat center/contain}
+.vB .sub{text-transform:none;letter-spacing:0;font-weight:600;color:var(--b-fg)}
+.side-h{display:flex;padding:16px 18px 0}
+.page .card h2{font-size:1.3rem;margin-bottom:10px}
+.hd5,.setup h3,.sect>h3,.sbody h5,.amb-menu h6,.pb-sheet h6,.eye{font-family:var(--serif);font-style:italic;font-weight:600;font-size:1.05rem;letter-spacing:.01em;text-transform:none}
+.eye{color:var(--gold)}
+.hero h2,.page h1,.phead h2,.icard h3,.gate h3,.dt h4,.sempty .phead h2,.pv-empty h2,.ask-box h2{font-family:var(--serif);font-style:italic;font-weight:600;letter-spacing:0}
+.hero h2{font-size:clamp(2rem,3vw,2.8rem);line-height:1}
+.page h1,.phead h2{font-size:2.3rem}
+.nav .ttl b,.steps .ttl b{font-family:var(--serif);font-style:italic;font-weight:600;font-size:1.35rem;line-height:1.05}
+.nav .ttl{color:var(--b-dim)}
+.layer .tag,.chan .cn{font-family:var(--serif);font-style:italic;font-weight:600;font-size:.95rem;letter-spacing:.02em;text-transform:none}
+.layer .tag{border-left:0;padding-left:0}
+.layer .t{font-family:var(--serif);font-weight:600;font-size:1.3rem}
+.tri text{font-family:var(--serif);font-style:italic;font-size:17px;font-weight:600;letter-spacing:0}
+
+/* ---- buttons: pills; the chosen one deep green (light) or lit silver (dark) ---- */
+.btn.pri,.setup .b.pri,.ask-b.pri,.big,.pill.play,.mchip.act,.mode button.on,.pagetabs button.on,.step.on i{background:var(--on-bg);color:var(--on-fg);border-color:var(--on-bg);box-shadow:var(--glow)}
+.big{border-radius:999px;font-family:var(--serif);font-style:italic;font-weight:600;font-size:1.35rem;padding:10px 30px;border:1px solid var(--accent)}
+.btn,.setup .b,.pv .b,.ask-b,.pb-step,.pb-all,.openamb,.ret button,.moodmenu button,.moods button{border-radius:999px}
+.btn:hover:not(:disabled),.pad:hover:not(:disabled),.pl:hover,.prop:hover:not(:disabled){border-color:var(--accent)}
+.moodbtn{font-family:var(--serif);font-style:italic;font-size:1rem;padding:4px 14px;box-shadow:0 0 12px color-mix(in oklab,var(--mood) 45%,transparent)}
+.ask-b.danger,.btn.ok{border-radius:999px}
+
+/* music states */
+.seg{border-radius:999px;background:color-mix(in oklab,var(--b-card) 82%,transparent);box-shadow:inset 0 0 0 4px transparent,inset 0 0 0 5px var(--hair)}
+.seg button{border-radius:999px;font-family:var(--serif);font-style:italic;font-weight:600;font-size:1.35rem}
+.seg .on.normal{background:#3f6b55}.seg .on.fight{background:#a4382c}.seg .on.success{background:#a8822f}
+.seg button.on{box-shadow:0 0 16px color-mix(in oklab,currentColor 20%,transparent)}
+
+/* ---- sound pads ---- */
+.pad{border-radius:18px;background:color-mix(in oklab,var(--b-card) 70%,transparent)}
+.pad .pi{border-radius:50%;background:transparent;border:1px solid color-mix(in oklab,var(--gold) 45%,transparent);color:var(--gold)}
+.pad kbd{font-family:var(--serif);font-style:italic;font-size:.95rem;border:0;background:transparent;color:var(--gold)}
+.pad.hit{background:var(--on-bg);color:var(--on-fg);border-color:var(--accent);box-shadow:var(--glow)}
+.pad.hit .pi{color:var(--on-fg);border-color:currentColor;background:transparent}
+.pad.empty .pi{border:1px dashed var(--b-line)}
+
+/* ---- sliders: hair-thin track, glowing (dark) or pearl (light) knob ---- */
+input[type=range]{-webkit-appearance:none;appearance:none;background:transparent;height:24px;cursor:pointer;accent-color:auto}
+input[type=range]::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:var(--track)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-10.5px;border:0;border-radius:50%;background:var(--knob)}
+input[type=range]::-moz-range-track{height:3px;border-radius:2px;background:var(--track)}
+input[type=range]::-moz-range-progress{height:3px;border-radius:2px;background:var(--accent)}
+input[type=range]::-moz-range-thumb{width:24px;height:24px;border:0;border-radius:50%;background:var(--knob)}
+input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:12px}
+.el.off input[type=range]{opacity:.4}
+/* the vertical faders */
+.chan{background:transparent;border:0;border-radius:18px}
+.chan .vf{height:100%}
+.chan .vf::-webkit-slider-runnable-track{width:3px;height:100%;margin:0 auto}
+.chan .vf::-webkit-slider-thumb{margin-top:0;margin-left:-10.5px}
+.chan .vf::-moz-range-track{width:3px;height:100%}
+.chan .vf::-moz-range-progress{width:3px}
+.chan .meter{width:3px;left:6px;background:var(--track)}
+.chan .meter i{background:linear-gradient(to top,var(--lc) 0 70%,var(--gold) 86%,var(--warn));box-shadow:0 0 6px var(--lc)}
+.chan .v{font-family:var(--serif);font-weight:600;font-size:1.1rem}
+.prog,.read .bar,.pbar,.mbar{background:var(--track)}
+.prog i{box-shadow:0 0 6px var(--lc)}
+
+/* ambience switches */
+.sw{background:var(--track)}
+.sw::after{background:var(--knob),#fff;box-shadow:0 1px 3px rgb(0 0 0 / .25)}
+.sw.on{background:color-mix(in oklab,var(--c-atmo) 70%,transparent);box-shadow:0 0 10px color-mix(in oklab,var(--c-atmo) 40%,transparent)}
+.amb-cur{border-radius:999px;font-family:var(--serif);font-weight:600;font-size:1.1rem;background:transparent}
+.el .nm{font-weight:600}
+.achip{border-radius:999px}
+
+/* triangle */
+.tri .area{fill:color-mix(in oklab,var(--b-sunk) 60%,transparent);stroke:color-mix(in oklab,var(--gold) 45%,var(--b-line))}
+.tri .puck{stroke:var(--b-card);filter:drop-shadow(0 0 6px var(--mood))}
+
+/* ---- place bar ---- */
+.pb-strip .pl,.pl,.tile,.tcard,.hit,.srcline,.drop{border-radius:16px}
+.pb-strip .pl b,.pl b{font-family:var(--serif);font-weight:600;font-size:1.1rem}
+.pb-strip .pl span,.pl span{text-transform:none;letter-spacing:0;font-style:italic}
+.pb-strip .pl.on{box-shadow:inset 0 0 0 1px var(--mood),0 0 14px color-mix(in oklab,var(--mood) 35%,transparent)}
+
+/* ---- inputs ---- */
+.srch input,.form input,.form select,.form textarea,.sv input[type=text],.sv input[type=search],.sv select,.pv select,.pv input[type=text],.setup input[type=text],.setup select,.gen textarea,.ed textarea,.icard textarea{border-radius:12px;background:color-mix(in oklab,var(--b-bg) 60%,transparent)}
+.srch input{border-radius:999px;padding:9px 16px}
+
+/* ---- app bar: icons, the label shows on hover or focus ---- */
+.nav{border-bottom:0;padding:12px 20px;grid-template-columns:auto minmax(0,1fr) auto auto}
+.nav::after{content:"";position:absolute;left:20px;right:20px;bottom:0;height:1px;background:linear-gradient(90deg,transparent,color-mix(in oklab,var(--gold) 55%,transparent),transparent)}
+.nav .tabs{border:0;background:transparent;padding:0;gap:6px}
+.ic{position:relative;width:44px;height:44px;flex:none;border-radius:50%;display:grid;place-items:center;padding:0;border:1px solid var(--b-line);background:color-mix(in oklab,var(--b-card) 70%,transparent);color:var(--b-fg);cursor:pointer}
+.nav .tabs .ic{padding:0;color:var(--b-fg);border:1px solid var(--b-line);background:color-mix(in oklab,var(--b-card) 70%,transparent);border-radius:50%}
+.ic:hover,.ic:focus-visible{border-color:var(--accent);box-shadow:var(--glow)}
+.nav .tabs .ic.on{background:var(--on-bg);color:var(--on-fg);border-color:var(--accent);box-shadow:var(--glow)}
+.ic .tip{position:absolute;top:calc(100% + 10px);left:50%;transform:translateX(-50%);white-space:nowrap;padding:5px 12px;border-radius:999px;background:var(--tip-bg);color:var(--tip-fg);font-family:var(--f);font-style:normal;font-size:.78rem;font-weight:700;letter-spacing:0;opacity:0;pointer-events:none;transition:opacity .15s .1s;z-index:60;box-shadow:0 6px 18px rgb(0 0 0 / .25)}
+.ic:hover .tip,.ic:focus-visible .tip{opacity:1}
+.topright .ic:last-child .tip{left:auto;right:0;transform:none}
+.ic.silence{color:var(--warn);border-color:color-mix(in oklab,var(--warn) 60%,var(--b-line))}
+.ic.srv .dot{width:10px;height:10px;border-radius:50%;background:#3aa66b;box-shadow:0 0 8px currentColor}
+.ic.srv.s-ok{color:#3aa66b}.ic.srv.s-warn{color:#d99a2b}.ic.srv.s-warn .dot{background:#d99a2b}.ic.srv.s-bad{color:#c2412d}.ic.srv.s-bad .dot{background:#c2412d}
+.pill{border-radius:999px;background:color-mix(in oklab,var(--b-card) 70%,transparent)}
+.pill.silence.on{background:var(--warn);border-color:var(--warn);color:var(--b-bg);box-shadow:0 0 14px color-mix(in oklab,var(--warn) 50%,transparent)}
+.nav .menu-btn{border-radius:50%;width:44px;height:44px}
+/* phone menu: icons with their labels */
+.nav-menu{border-radius:22px;background:var(--b-card)}
+.nav-menu .tabs .ic{width:100%;height:auto;border-radius:14px;display:flex;justify-content:flex-start;gap:12px;padding:11px 14px;border:0;background:transparent}
+.nav-menu .tabs .ic.on{background:var(--on-bg)}
+.nav-menu .ic .tip{position:static;opacity:1;transform:none;background:transparent;color:inherit;box-shadow:none;padding:0;font-size:1rem}
+
+/* ---- dialogs, toasts, the start overlay ---- */
+.gate{background:color-mix(in oklab,var(--b-bg) 70%,transparent)}
+.gate .box{background:var(--b-card);border-radius:28px;padding:34px 38px}
+.gate h3{font-size:2.1rem}
+.toast{border-radius:999px;background:var(--tip-bg);color:var(--tip-fg)}
+dialog.ask{background:var(--b-card)}
+kbd{border-radius:6px}
+
+/* ---- fixes for older shared rules ---- */
+/* prep.css's place-card (.pl) and banner (.bar) classes also match the pad label and the triangle readout */
+.pad .pl{border:0;background:transparent;padding:0;display:block;border-radius:0;font-family:var(--f);font-weight:600;font-size:.92rem}
+.pad kbd{font-family:var(--f);font-style:normal;font-size:.72rem;opacity:.85}
+.read .bar{display:block;margin:4px 0 0;padding:0;border:0;height:3px;border-radius:2px}
+.read .bar i{box-shadow:0 0 6px var(--lc)}
+.read div{font-family:var(--serif);font-style:italic;font-size:.95rem;letter-spacing:0}
+/* sliders inside forms are not text fields */
+.form input[type=range],.setup input[type=range],.sv input[type=range]{border:0;background:transparent;padding:0}
+/* cards are solid so the sticky finder at their foot matches them */
+.card{background:var(--b-card);backdrop-filter:none}

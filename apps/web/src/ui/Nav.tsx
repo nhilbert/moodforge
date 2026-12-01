@@ -4,11 +4,13 @@
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
+import { Map as MapIcon, Play, ScrollText, Settings } from "lucide-preact";
 import type { Health } from "../store/server";
 
 export type Screen = "live" | "prep" | "setup" | "settings";
 
-const TABS: [Screen, string][] = [["live", "Play"], ["prep", "Adventure"], ["setup", "Scenes"], ["settings", "Settings"]];
+// Icons only; the label shows on hover or focus (and beside the icon in the phone menu).
+const TABS: [Screen, string, typeof Play][] = [["live", "Play", Play], ["prep", "Adventure", ScrollText], ["setup", "Scenes", MapIcon], ["settings", "Settings", Settings]];
 
 export function Nav({ screen, title, sub, srv, onNav, children }: {
   screen: Screen;
@@ -37,9 +39,9 @@ export function Nav({ screen, title, sub, srv, onNav, children }: {
   const go = (s: Screen) => { setMenu(false); onNav(s); };
   const tabs = (
     <div class="tabs" role="tablist">
-      {TABS.map(([s, label]) => (
-        <button key={s} role="tab" aria-selected={screen === s} class={`${screen === s ? "on" : ""} ${s === "live" ? "play" : ""}`} onClick={() => go(s)}>
-          {s === "live" ? "▸ " : ""}{label}
+      {TABS.map(([s, label, Ico]) => (
+        <button key={s} role="tab" aria-selected={screen === s} aria-label={label} class={`ic ${screen === s ? "on" : ""}`} onClick={() => go(s)}>
+          <Ico size={19} strokeWidth={1.6} aria-hidden /><span class="tip" aria-hidden="true">{label}</span>
         </button>
       ))}
     </div>
@@ -51,7 +53,7 @@ export function Nav({ screen, title, sub, srv, onNav, children }: {
       <div class="nav-tabs">{tabs}</div>
       <div class="topright">
         {children}
-        <button class={`pill btn srv ${state[0]}`} title={`${state[1]}: server settings`} onClick={() => go("settings")}><span class="dot" /><span class="lbl">{state[1]}</span></button>
+        <button class={`ic srv ${state[0]}`} aria-label={`${state[1]}: server settings`} onClick={() => go("settings")}><span class="dot" /><span class="tip" aria-hidden="true">{state[1]}</span></button>
       </div>
       {menu && (
         <div class="nav-menu" role="menu">

@@ -11,6 +11,7 @@ import { SettingsScreen } from "./ui/SettingsScreen";
 import { Nav, type Screen } from "./ui/Nav";
 import "./ui/prep.css";
 import "./ui/app.css";
+import "./ui/starlight.css";
 import { encodeWav } from "./audio/testtones";
 import { ConfirmHost } from "./ui/Confirm";
 import { health, type Health } from "./store/server";
