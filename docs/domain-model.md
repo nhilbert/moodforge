@@ -52,7 +52,8 @@ apps report.
 | AssetRequest | A described need for an asset ("barking dog, large, 2-3 barks, outdoors"). May never be generated. |
 | Proposal | An AssetRequest shown to the GM but not yet generated ("nearby" suggestion). |
 | Soundscape | A named, reusable set of ambience elements, e.g. "Tavern, evening". |
-| Ambience element | One concurrent ambience stream in a soundscape (crowd murmur, fire crackle), switchable live. Either a bed or a spot pool. |
+| Ambience element | One concurrent ambience stream in a soundscape (crowd murmur, fire crackle), switchable live. Either `continuous` (a bed) or `occasional` (a spot pool). |
+| UI terms | The live and prep screens call a soundscape an **ambience bed** and its elements **parts**. A scene can have several (one per sub-place). |
 | Bed | A loopable ambience asset that runs continuously while its element is on. |
 | Spot sound | A short ambience asset played at random intervals on top of the bed (a crow, a creaking beam). |
 | Stinger | A short music cue (5 to 20 s) played over or instead of the music, e.g. on success. |
@@ -67,8 +68,10 @@ erDiagram
     SETTING ||--o{ SCENE : contains
     SETTING ||--o{ SLOT : "default slots"
     SETTING ||--o{ SESSION : "played in"
-    SESSION ||--o{ RUN_SHEET_ENTRY : "ordered scenes"
-    RUN_SHEET_ENTRY }o--|| SCENE : references
+    SESSION }o--o{ SCENE : "includes (unordered)"
+    SCENE ||--o{ SCENE_ROUTE : "leads to"
+    SOURCE_DOCUMENT ||--o{ SOURCE_SECTION : "split into"
+    SOURCE_SECTION }o--o| SCENE : "became"
     SCENE ||--o{ SLOT : "music per state"
     SCENE }o--o{ SOUNDSCAPE : "ambience per state"
     SOUNDSCAPE ||--|{ AMBIENCE_ELEMENT : "concurrent streams"
@@ -155,14 +158,21 @@ hard filter on library matching.
 | --- | --- |
 | `name` | |
 | `background` | Free text: world, era, tone. From the adventure text or written by the GM |
-| `music_direction` | Instructions for music ("sparse folk instruments, no epic orchestra") |
+| `music_direction` | Style instruction text for music ("sparse folk instruments, no epic orchestra") |
+| `vocals_default` | `none` \| `wordless` \| `lyrics`; overrides the Preferences default for this setting |
+| `literal_only` | "Only what the text describes": the planner adds no ambience part or sound without a source passage. When off, it may add plausible items, each marked `guess` |
 | `music_type` | Genre and instrumentation, as tags |
 | `default_mood` | |
 | `avoid` | Setting-specific bans, added to Preferences bans |
 | default slots | One slot per (layer, state) used when a scene leaves that slot empty |
 
 **SourceDocument**: uploaded adventure text (PDF, Markdown, plain text). Stored privately next to the library, never in
-the repo: published adventures are copyrighted. Kept so the planner can be re-run.
+the repo: published adventures are copyrighted. Kept so the planner can be re-run. `language` records the text's
+language (e.g. German); generation prompts are always written in English, so the planner translates.
+
+**SourceSection**: a section of the document as the planner split it: `page_from`, `page_to`, `title`, `kind`
+(`scene` \| `characters` \| `rules` \| `handout` \| `timeline` \| `other`), and the scene it became, if any. Sections
+not turned into scenes are recorded, so the GM can see what the planner skipped.
 
 **Scene**: a place or situation in the adventure.
 
@@ -170,11 +180,14 @@ the repo: published adventures are copyrighted. Kept so the planner can be re-ru
 | --- | --- |
 | `setting_id` | Scenes belong to a setting, not to a session (D6) |
 | `name`, `summary` | Summary written by the planner from the source text, editable |
-| `source_ref` | Page or section in the source document |
+| `source_ref` | SourceRef (below) |
+| `optional` | Scene may not happen at all (side location); prepared at lower priority |
+| `planned_duration_min` | From the guide's time table if it has one; sets how much distinct music the slot needs before repeating (see "Endless playlists") |
+| routes | SceneRoutes to other scenes |
 | `default_mood` | Falls back to setting |
 | `place_tags` | Used for library matching |
 | music slots | Up to one per state: normal, fight, success |
-| soundscapes | Default soundscape for normal; optional override for fight (e.g. same tavern, crowd element louder, extra "brawl" element). References, so one soundscape serves many scenes |
+| soundscapes | One or more, one per sub-place ("gate", "hall", "well"), exactly one marked default. Each may have a fight variant (crowd louder, extra "brawl" part). References, so one soundscape serves many scenes |
 | fx pads | The scene's cart wall |
 | proposals | AssetRequests suggested for this scene but not generated, grouped by kind (music, ambience element, fx) as the live screen shows them |
 
@@ -189,6 +202,12 @@ the repo: published adventures are copyrighted. Kept so the planner can be re-ru
 | `recipe` | GenerationRecipe used to extend the slot when it runs dry, or `null` (then the slot only uses the library) |
 | `mode` | `sequence` (play pins in order, then query) or `shuffle` |
 | `auto_extend` | Whether background generation may add tracks during play (needs budget and network) |
+| `track_count` | Distinct tracks to prepare. Default: `ceil(planned_duration_min / average track length)`, at least 2 |
+| `vocals` | From the brief; falls back to setting `vocals_default` |
+| `alternatives` | On-demand briefs for variants (e.g. a wordless choir version), not generated in prep |
+
+The planner writes a slot (a "music brief") for fight or success only where the text has such a situation. Other
+slots inherit the setting default, and prep and live screens show the slot as inherited.
 
 **GenerationRecipe**: prompt template (or composition plan template for music), model id, length, `vocals` (maps to
 `force_instrumental` when `none`),
@@ -204,11 +223,12 @@ adventure is found by matching in the next one.
 | Field | Notes |
 | --- | --- |
 | `label` | What the GM sees: "Crowd", "Fire crackle", "Rain on windows" |
-| `type` | `bed` (continuous, loopable takes alternated with crossfades) \| `spots` (short sounds at random intervals) |
+| `type` | `continuous` (loopable takes alternated with crossfades) \| `occasional` (short sounds at a random interval within `[min, max]` s) |
 | `assets` | Pool of takes; two or more beds avoid an audible 30 s loop (D5) |
-| `default_on` | Whether it starts with the soundscape |
+| `default_on` | Whether it starts with the soundscape ("initially on") |
+| `condition` | Optional text from the source for when to switch it ("beast asleep: breathing on; awake: sniffing"). Shown to the GM, not evaluated |
 | `gain_db` | Level within the soundscape |
-| `spot_interval_s`, `pan_range` | Spots only: `[min, max]` seconds between sounds; random stereo position |
+| `interval_s`, `pan_range` | Occasional only: `[min, max]` seconds between sounds; random stereo position |
 | `request` | Optional AssetRequest if the element is planned but not yet generated |
 
 **FxPad**: label, icon/colour, launch mode (`trigger` \| `hold` \| `toggle`, from the foundations report section 2),
@@ -222,10 +242,17 @@ or on-demand generation and can replace a pinned position.
 | --- | --- |
 | `kind`, `description`, `tags`, `duration_ms`, `loop` | What is needed |
 | `origin` | `planner` \| `gm` \| `slot_extension` |
+| `plan` | `library` (use an existing asset) \| `generate` (generate in prep) \| `on_demand` (description only; generated in play when tapped) |
+| `prompt` | Generation prompt, English, editable by the GM |
+| `source_ref` | SourceRef, or none |
+| `guess` | True when no source passage supports the item. Not allowed when the setting is `literal_only` |
 | `status` | `proposed` → `approved` → (`matched` \| `queued` → `generating` → `ready` \| `failed`) or `dismissed` |
 | `match_candidates` | Library assets with scores, shown before generating |
 | `asset_id` | Set when matched or ready |
 | `estimated_cost` | Credits and USD, shown before approval |
+
+**SourceRef**: `document_id`, `page`, `quote` (the passage the item comes from, in the source language). Every planned
+item (scene, music brief, ambience part, sound) can carry one, so the GM can check why it is there.
 
 **GenerationJob**: one call to a provider. `request_id`, provider, model, params, `status`, timings, error, cost.
 Music jobs share a concurrency limit of 2 on self-serve ElevenLabs plans (foundations report section 3).
@@ -234,15 +261,16 @@ Music jobs share a concurrency limit of 2 on self-serve ElevenLabs plans (founda
 
 ### Play (per evening)
 
-**Session**: one evening of play. `setting_id`, date, run-sheet, status (`draft` \| `prepared` \| `live` \| `done`),
-notes. A session references scenes; it does not own them, so a tavern prepared for session 1 is the same tavern in
-session 4.
+**Session**: one evening of play. `setting_id`, date, the set of scenes expected this evening (unordered; players
+choose where to go), optional per-scene note ("ambush here"), status (`draft` \| `prepared` \| `live` \| `done`).
+A session references scenes; it does not own them, so a tavern prepared for session 1 is the same tavern in session 4.
 
-**RunSheetEntry**: `session_id`, `scene_id`, `position`, optional per-session note ("ambush here"). The "Next scene"
-button walks this list.
+**SceneRoute**: `from_scene`, `to_scene`, optional label ("through the sewer"). Adventures are maps of places, not
+sequences; the live screen offers the routes from the current scene as the likely next scenes instead of a
+"Next scene" button.
 
 **SessionManifest**: the list of asset ids, object keys and hashes the browser must hold locally for this session,
-computed when the GM presses "Prepare session". Includes all slot pins and query matches of run-sheet scenes, all
+computed when the GM presses "Prepare session". Includes all slot pins and query matches of the session's scenes (optional ones included), all
 elements of their soundscapes, all fx pads, setting default slots, and a reserve per slot (see "Endless playlists").
 
 **LiveState** (runtime, persisted locally so a reload resumes): current scene, state, mood, `balance` (a point in the
@@ -302,7 +330,8 @@ is inspectable.
 
 ### Endless playlists
 
-A music slot keeps a queue of the next 2 tracks. When fewer than `reserve` unplayed-in-window candidates remain
+In prep, a slot gets `track_count` distinct tracks, sized from the scene's planned duration so the scene can run its
+expected length without a repeat. In play, a music slot keeps a queue of the next 2 tracks. When fewer than `reserve` unplayed-in-window candidates remain
 (default 2):
 
 1. Relax the query (drop the least important facet) and look in the library again.
@@ -348,12 +377,14 @@ The asset lands in the library with tags, so the next adventure finds it. Pre-pl
 
 Each with the strongest counterargument, what would refute it, and what is not known.
 
-**1. Scenes belong to a Setting; a Session is an ordered run-sheet that references scenes (D6).**
+**1. Scenes belong to a Setting; a Session is an unordered set of scenes linked by routes (D6).**
 Norman's brief describes session > setting > scenes; this model inverts it to setting > scenes, with sessions pointing
-in.
-- Counterargument: an extra indirection; for a one-shot adventure, session and setting are the same thing.
+in. The sample adventure (a 16-page German GM guide) is a map of places the players choose between, so the session
+holds no order; routes between scenes replace a "next scene" list.
+- Counterargument: an extra indirection; for a one-shot adventure, session and setting are the same thing. And some
+  adventures are linear, where a fixed order would save a tap.
 - Refuted if: scenes are almost never reused across sessions. Then collapse Session and Setting.
-- Unknown: how Norman's campaigns reuse locations across evenings.
+- Unknown: how Norman's campaigns reuse locations across evenings; whether linear adventures need an optional order.
 
 **2. State (normal, fight, success) is a runtime axis of a scene with one slot per state (D1).**
 - Counterargument: a scene × state matrix multiplies prep; inheritance from setting slots softens this but hides what

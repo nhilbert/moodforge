@@ -116,6 +116,10 @@ Rules for the LLM port:
   error. No free-text parsing.
 - The LLM never calls ElevenLabs and never decides cost. It proposes AssetRequests; deterministic code matches the
   library, estimates cost, applies budget and waits for approval.
+- A ScenePlan carries the document's sections (including the ones not turned into scenes), scenes with routes,
+  sub-place soundscapes, music briefs, ambience parts and sounds. Every item has a `plan` value (library, generate,
+  on-demand), an English prompt, and a source reference with page and quoted passage, or `guess: true`. Code checks
+  that quotes occur in the source text and drops `guess` items when the setting is `literal_only`.
 - Prompts include Preferences (bans, style) and liked/disliked prompt examples from Feedback for the setting.
 - Provider and model are a Preferences setting. Keys live only on the VPS.
 
@@ -153,7 +157,7 @@ sequenceDiagram
 
 ### 2. Prepare a session (before the evening)
 
-GM builds the run-sheet from the setting's scenes, presses **Prepare session**. Backend computes the SessionManifest
+GM picks the scenes expected this evening (unordered, optional scenes included), presses **Prepare session**. Backend computes the SessionManifest
 (pins, query matches plus reserve, fx pads, setting defaults). Browser downloads missing files into OPFS and verifies
 hashes. Ready when every file is local.
 
@@ -161,7 +165,7 @@ hashes. Ready when every file is local.
 
 All live controls act on local data only:
 
-- **Scene / Next scene**: resolve slots (domain model, "Slot resolution"), run the scene transition.
+- **Scene** (pick any; routes from the current scene are offered first): resolve slots (domain model, "Slot resolution"), run the scene transition.
 - **State** normal / fight / success: switch music slot with the state transition; success plays the stinger and
   returns.
 - **Mood**: change the mood parameter; the next pick uses it; crossfade now by default.
