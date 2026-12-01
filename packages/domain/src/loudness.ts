@@ -73,3 +73,28 @@ export function normalisationGain(lufs: number | undefined | null, target = TARG
   const db = Math.min(MAX_BOOST_DB, target - lufs);
   return Math.pow(10, db / 20);
 }
+
+/**
+ * Where the sound in a file ends, in seconds: the end of the last 50 ms window that is still
+ * audible, i.e. no more than `belowPeakDb` under the file's loudest window and above `floorDb`.
+ * Generated music often ends in seconds of near-silence; playback hands over at this point
+ * instead of at the end of the file. Returns the file length when nothing trails off.
+ */
+export function audibleEnd(channels: Float32Array[], rate: number, belowPeakDb = 40, floorDb = -60): number {
+  const n = channels[0]?.length ?? 0;
+  if (!n) return 0;
+  const win = Math.max(1, Math.round(rate * 0.05));
+  const windows = Math.ceil(n / win);
+  const rms = new Float64Array(windows);
+  let peak = 0;
+  for (let w = 0; w < windows; w++) {
+    const a = w * win, b = Math.min(n, a + win);
+    let sum = 0;
+    for (const ch of channels) for (let i = a; i < b; i++) sum += ch[i] * ch[i];
+    rms[w] = Math.sqrt(sum / ((b - a) * channels.length));
+    if (rms[w] > peak) peak = rms[w];
+  }
+  const threshold = Math.max(peak * Math.pow(10, -belowPeakDb / 20), Math.pow(10, floorDb / 20));
+  for (let w = windows - 1; w >= 0; w--) if (rms[w] > threshold) return Math.min(n, (w + 1) * win) / rate;
+  return n / rate;
+}

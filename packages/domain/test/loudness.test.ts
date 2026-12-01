@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { integratedLoudness, normalisationGain, TARGET_LUFS, MAX_BOOST_DB } from "../src";
+import { audibleEnd, integratedLoudness, normalisationGain, TARGET_LUFS, MAX_BOOST_DB } from "../src";
 
 const sine = (f: number, amp: number, secs: number, rate = 48000) => {
   const x = new Float32Array(Math.round(secs * rate));
@@ -35,5 +35,28 @@ describe("integrated loudness (BS.1770)", () => {
     expect(normalisationGain(-12)).toBeCloseTo(Math.pow(10, (TARGET_LUFS + 12) / 20));
     expect(normalisationGain(-50)).toBeCloseTo(Math.pow(10, MAX_BOOST_DB / 20));
     expect(normalisationGain(undefined)).toBe(1);
+  });
+});
+
+describe("audibleEnd", () => {
+  const rate = 8000;
+  const tone = (secs: number, amp: number) => Float32Array.from({ length: Math.round(secs * rate) }, (_, i) => amp * Math.sin((2 * Math.PI * 220 * i) / rate));
+  const join = (...parts: Float32Array[]) => { const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
+
+  it("finds the end of the sound before trailing silence", () => {
+    const x = join(tone(3, 0.5), new Float32Array(5 * rate));
+    expect(audibleEnd([x, x], rate)).toBeCloseTo(3, 1);
+  });
+
+  it("treats a faint tail below the threshold as silence, a quieter but audible one as sound", () => {
+    const faint = join(tone(2, 0.5), tone(4, 0.5 * 10 ** (-50 / 20)));
+    expect(audibleEnd([faint], rate)).toBeCloseTo(2, 1);
+    const quiet = join(tone(2, 0.5), tone(4, 0.5 * 10 ** (-20 / 20)));
+    expect(audibleEnd([quiet], rate)).toBeCloseTo(6, 1);
+  });
+
+  it("returns the file length when nothing trails off, 0 for an empty file", () => {
+    expect(audibleEnd([tone(2, 0.3)], rate)).toBeCloseTo(2, 2);
+    expect(audibleEnd([new Float32Array(0)], rate)).toBe(0);
   });
 });

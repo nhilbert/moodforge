@@ -123,7 +123,7 @@ export class LiveController {
   /** Must run from a user gesture (autoplay policy). */
   async start() {
     if (!this.engine) {
-      this.engine = new AudioEngine({ blob: (id) => this.lib.blob(id), trim: (id) => this.lib.trim(id) });
+      this.engine = new AudioEngine({ blob: (id) => this.lib.blob(id), trim: (id) => this.lib.trim(id), end: (id) => this.lib.end(id) });
       this.engine.on((e) => {
         if (e.type === "track-ending") void this.onTrackEnding(e.assetId);
         else if (e.type === "track-ended") void this.onTrackEnding(e.assetId, true);
@@ -209,7 +209,7 @@ export class LiveController {
     const secs = (o.delay ?? 0) + o.fadeIn;
     if (prev && next) this.transition(label ?? `Music crossfading over the ambience from "${prev}"`, secs);
     this.changed();
-    await this.engine.playMusic(next?.id ?? null, o);
+    await this.engine.playMusic(next?.id ?? null, this.playingOpener ? { ...o, leadOut: T.openerHandover } : o);
   }
 
   private logPlayed() {
@@ -229,11 +229,10 @@ export class LiveController {
   private async onTrackEnding(assetId: string, ended = false) {
     if (assetId !== this.t.nowPlaying || this.t.silenced === 2) return;
     this.errorStreak = 0;
-    // The fight opener ends on a hit: let it finish, then the steady fight music follows.
-    if (this.playingOpener) {
-      if (!ended) return;
-      return this.playNext({ fadeOut: 0.1, fadeIn: 1 });
-    }
+    // The fight opener ends on a hit: the fight music crossfades in over its last seconds, counted
+    // from where its sound ends (not the file, which may run on in silence). Without a measured
+    // end the "ending" event comes the same time before the end of the file.
+    if (this.playingOpener) return this.playNext({ fadeOut: T.openerHandover, fadeIn: T.openerHandover });
     // A success stinger plays to its end, then music returns to normal.
     if (this.s.state === "success") {
       if (!ended) return;

@@ -52,6 +52,8 @@ export interface Asset {
   duration_ms?: number;
   /** Integrated loudness (ITU-R BS.1770), measured on import. Playback normalises to a target. */
   loudness_lufs?: number;
+  /** Where the sound ends (ms); a file may run on in silence after it. Music only. */
+  audible_end_ms?: number;
   /** Local file key (OPFS file name). Never a repository path. */
   file: string;
   format: string;

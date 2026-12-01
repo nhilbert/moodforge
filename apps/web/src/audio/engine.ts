@@ -19,6 +19,8 @@ export interface AssetSource {
   blob(assetId: string): Promise<Blob | undefined>;
   /** Loudness normalisation gain for the asset (1 = unchanged). */
   trim(assetId: string): number;
+  /** Where the sound of a music file ends, in seconds, when it ends before the file does. */
+  end?(assetId: string): number | undefined;
 }
 
 type Listener = (e: EngineEvent) => void;
@@ -38,6 +40,10 @@ class MusicVoice {
   private url: string;
   endingSent = false;
   stopped = false;
+  /** Audible end in seconds (trailing silence after it), if measured. */
+  endAt?: number;
+  /** Seconds before the end at which "track-ending" is sent. */
+  leadOut: number = T.trackLeadOut;
 
   constructor(private ctx: AudioContext, out: AudioNode, readonly assetId: string, blob: Blob, private trim = 1) {
     this.url = URL.createObjectURL(blob);
@@ -334,13 +340,15 @@ export class AudioEngine {
    * seconds from now and fades in over `fadeIn`. A crossfade is delay = 0; a gap after
    * the fade-out is delay = fadeOut + gap.
    */
-  async playMusic(assetId: string | null, o: { fadeOut: number; fadeIn: number; delay?: number }) {
+  async playMusic(assetId: string | null, o: { fadeOut: number; fadeIn: number; delay?: number; leadOut?: number }) {
     for (const v of this.music) v.stop(o.fadeOut);
     this.music = this.music.filter((v) => !v.stopped);
     if (!assetId) return;
     const blob = await this.source.blob(assetId);
     if (!blob) { this.emit({ type: "track-error", assetId }); return; }
     const v = new MusicVoice(this.ctx, this.bus.music, assetId, blob, this.source.trim(assetId));
+    v.endAt = this.source.end?.(assetId);
+    if (o.leadOut !== undefined) v.leadOut = o.leadOut;
     v.el.onended = () => { if (!v.stopped) this.emit({ type: "track-ended", assetId }); };
     v.el.onerror = () => { if (!v.stopped) this.emit({ type: "track-error", assetId }); };
     this.music.push(v);
@@ -362,7 +370,9 @@ export class AudioEngine {
   private tick() {
     for (const v of this.music) {
       if (v.stopped || v.endingSent || !v.duration) continue;
-      if (v.duration - v.position <= T.trackLeadOut) {
+      // Count from where the sound ends, not the file: generated music often ends in silence.
+      const end = v.endAt && v.endAt < v.duration ? v.endAt : v.duration;
+      if (end - v.position <= v.leadOut) {
         v.endingSent = true;
         this.emit({ type: "track-ending", assetId: v.assetId });
       }

@@ -21,6 +21,8 @@ export const T = {
   bedCrossfade: 3,
   /** Start the next music track this many seconds before the current one ends. */
   trackLeadOut: 4,
+  /** The fight opener hands over to the fight music this many seconds before its sound ends. */
+  openerHandover: 2,
 } as const;
 
 export const dbToGain = (db: number) => Math.pow(10, db / 20);
