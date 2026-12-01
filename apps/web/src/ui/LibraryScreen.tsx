@@ -10,7 +10,9 @@ import {
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
-import { assetsOfKind, download, fileUrl, labelServerCopy, type Health } from "../store/server";
+import { assetsOfKind, deletedAssets, download, fileUrl, labelServerCopy, type Health } from "../store/server";
+import { ask } from "./Confirm";
+import { Trash2, Undo2 } from "lucide-preact";
 import { mutateStored } from "./ScenesScreen";
 import { Problem } from "./Problem";
 import { EditableTitle } from "./EditableTitle";
@@ -75,7 +77,8 @@ export function LibraryScreen({ lib, setup, save, srv }: {
   const [group, setGroup] = useState<Group>("music");
   const [mood, setMood] = useState("");
   const [state, setState] = useState("");
-  const [where, setWhere] = useState<"" | "browser" | "server">("");
+  const [where, setWhere] = useState<"" | "browser" | "server" | "deleted">("");
+  const [deleted, setDeleted] = useState<Asset[] | null>(null);
   const [use, setUse] = useState<"" | "used" | "unused">("");
   const [limit, setLimit] = useState(PAGE);
   const [sort, setSort] = useState<Sort>("new");
@@ -107,14 +110,25 @@ export function LibraryScreen({ lib, setup, save, srv }: {
   }, [lib.size, lib.all(), server]);
   const used = useMemo(() => usage(setup.scenes), [setup]);
 
+  // Deleted files of the server library, loaded when that view is chosen.
+  useEffect(() => {
+    if (where !== "deleted" || !srv) return;
+    let live = true;
+    setDeleted(null);
+    deletedAssets().then((l) => { if (live) setDeleted(l); }, (x) => { if (live) { setDeleted([]); setErr(x); } });
+    return () => { live = false; };
+  }, [where, !!srv]);
+  const source: Entry[] = where === "deleted" ? (deleted ?? []).map((a) => ({ key: `d:${a.id}`, server: a, a })) : entries;
+
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const list = entries.filter(({ a, local, server: s }) => {
+  const list = source.filter(({ a, local, server: s }) => {
     if (group !== "all" && !GROUPS[group].includes(a.kind)) return false;
     if (mood === "none" ? a.moods?.length : mood && !a.moods?.includes(mood)) return false;
     if (state && stateOf(a) !== state) return false;
     if (where === "browser" && !local) return false;
     if (where === "server" && local) return false;
     const u = local ? used.has(local.id) : false;
+    if (where === "deleted") return [a.title, a.description ?? ""].join(" ").toLowerCase().includes(words.join(" "));
     if (use === "used" && !u) return false;
     if (use === "unused" && u) return false;
     const text = [a.title, a.description ?? "", ...(a.moods ?? []), ...(a.tags ?? []), a.category ?? ""].join(" ").toLowerCase();
@@ -152,6 +166,41 @@ export function LibraryScreen({ lib, setup, save, srv }: {
 
   /** This browser's copy, downloaded from the server when there is none yet. */
   const localCopy = async (e: Entry) => e.local ?? download(lib, e.server!);
+
+  /**
+   * Deletes a file: out of every scene that uses it, out of this browser, and marked deleted in the
+   * server library (hidden from the library and from matches; the audio stays in storage).
+   */
+  const remove = async (e: Entry) => {
+    const scenes = e.local ? used.get(e.local.id) ?? [] : [];
+    const onKey = !!e.local && setup.scenes.some((sc) => sc.pads.some((p) => p.asset_id === e.local!.id));
+    if (!(await ask({
+      title: `Delete “${e.a.title}”?`,
+      body: [
+        scenes.length ? `It is taken out of ${scenes.length === 1 ? "the scene" : `${scenes.length} scenes`}: ${scenes.join(", ")}.${onKey ? " Sound keys it was on stay empty." : ""}` : "No scene uses it.",
+        [e.local ? "It is removed from this browser" : "", e.server ? "hidden in the server library and its matches (it can be restored there under Where: deleted)" : ""].filter(Boolean).join(" and ") + ".",
+      ],
+      ok: "Delete", danger: true,
+    }))) return;
+    try {
+      if (e.local) {
+        const id = e.local.id;
+        if (scenes.length) await mutateStored(setup, save, (s) => { for (const sc of s.scenes) unuse(sc, id); });
+        await lib.remove(id);
+      }
+      const sha = e.server?.sha256 ?? e.local?.sha256;
+      if (sha && srv) {
+        const got = await labelServerCopy(sha, { status: "archived" });
+        if (got) setServer((l) => l?.filter((x) => x.id !== got.id) ?? l);
+      }
+    } catch (x) { setErr(x); }
+  };
+  const restore = async (e: Entry) => {
+    try {
+      const got = e.a.sha256 ? await labelServerCopy(e.a.sha256, { status: "active" }) : null;
+      if (got) { setDeleted((l) => l?.filter((x) => x.id !== got.id) ?? l); setServer((l) => (l ? [...l, got] : l)); }
+    } catch (x) { setErr(x); }
+  };
 
   const label = async (e: Entry, patch: Partial<Pick<Asset, "vocals" | "moods" | "title">>) => {
     try {
@@ -214,6 +263,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
                 <option value="">anywhere</option>
                 <option value="browser">in this browser</option>
                 <option value="server">only in the server library</option>
+                {srv && <option value="deleted">deleted (can be restored)</option>}
               </select>
             </label>
             <label><span class="hd5">In scenes</span>
@@ -229,7 +279,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
 
         <section class="lib-col">
           <div class="lib-top">
-            <p class="muted small">{list.length === entries.length ? `${list.length} files` : `${list.length} of ${entries.length} files`}</p>
+            <p class="muted small">{where === "deleted" ? (deleted === null ? "Loading deleted files…" : `${list.length} deleted file${list.length === 1 ? "" : "s"}`) : list.length === entries.length ? `${list.length} files` : `${list.length} of ${entries.length} files`}</p>
             <label class="sortby"><span>Sort</span>
               <select value={sort} onChange={(e) => { setSort((e.target as HTMLSelectElement).value as Sort); reset(); }}>
                 {SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -261,10 +311,15 @@ export function LibraryScreen({ lib, setup, save, srv }: {
                   </span>
                 </div>
                 <div class="acts">
+                  {where === "deleted" ? (
+                    <button class="btn" onClick={() => void restore(e)}><Undo2 size={15} aria-hidden /> Restore</button>
+                  ) : (<>
                   {groupOf(a.kind) === "music" && (
                     <button class={`lnk ${isOpen === "labels" ? "on" : ""}`} onClick={() => setOpen(isOpen === "labels" ? null : { key: e.key, what: "labels" })}>Labels</button>
                   )}
                   <button class={`btn ${isOpen === "add" ? "on" : ""}`} onClick={() => setOpen(isOpen === "add" ? null : { key: e.key, what: "add" })}>Add to scene</button>
+                  <button class="ib del" aria-label={`Delete ${a.title}`} title="Delete" onClick={() => void remove(e)}><Trash2 size={17} aria-hidden /></button>
+                  </>)}
                 </div>
               </div>
               {isOpen === "labels" && (
@@ -301,6 +356,16 @@ export function LibraryScreen({ lib, setup, save, srv }: {
       </div>
     </div>
   );
+}
+
+/** Takes a file out of a scene: music slots, ambience parts (a part left without files goes) and sound keys. */
+function unuse(sc: Scene, id: string) {
+  for (const sl of sc.slots) { sl.pins = sl.pins.filter((x) => x !== id); if (sl.opener === id) sl.opener = null; }
+  for (const b of sc.soundscapes) {
+    for (const e of b.elements) e.assets = e.assets.filter((x) => x !== id);
+    b.elements = b.elements.filter((e) => e.assets.length);
+  }
+  sc.pads = sc.pads.map((p) => (p.asset_id === id ? { ...p, asset_id: null, label: "" } : p));
 }
 
 /** Where in a scene a file goes: a music state, an ambience background, or the sound list. */

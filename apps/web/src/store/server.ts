@@ -108,7 +108,7 @@ export const musicPrompt = async (input: {
 }) => (await call<{ prompt: string }>("/api/music-prompt", { method: "POST", body: JSON.stringify(input) })).prompt;
 
 /** Corrects the name or labels of the server's copy of a file, found by content; null when the server has no copy. */
-export async function labelServerCopy(sha256: string, patch: Partial<Pick<Asset, "vocals" | "moods" | "title">>): Promise<Asset | null> {
+export async function labelServerCopy(sha256: string, patch: Partial<Pick<Asset, "vocals" | "moods" | "title" | "status">>): Promise<Asset | null> {
   try {
     return (await call<{ asset: Asset }>(`/api/assets/sha256/${sha256}`, { method: "PATCH", body: JSON.stringify(patch) })).asset;
   } catch (e) {
@@ -146,6 +146,9 @@ export async function tagMusicMoods(lib: Library): Promise<{ server: number; loc
 /** The server library's assets of one kind (with their tags), for choosing what to download. */
 export const assetsOfKind = async (kind: AssetKind) =>
   (await call<{ assets: Asset[] }>(`/api/assets?kind=${kind}&status=active`)).assets;
+
+/** Files marked deleted in the server library (kept in storage, so they can be restored). */
+export const deletedAssets = async () => (await call<{ assets: Asset[] }>("/api/assets?status=archived")).assets;
 
 /** Time-limited URL of a library file on the server (for listening before choosing). */
 export const fileUrl = async (assetId: string) => at((await call<{ url: string }>(`/api/assets/${assetId}/url`)).url);

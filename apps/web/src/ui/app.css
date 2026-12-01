@@ -233,6 +233,9 @@
 .library .where.srv{border-style:solid}
 .library .acts{display:flex;gap:10px;align-items:center;flex:none}
 .library .acts .btn.on{border-color:var(--b-fg)}
+.library .acts .ib.del{width:34px;height:34px;padding:0;display:grid;place-items:center;border-radius:50%;color:var(--b-dim)}
+.library .acts .ib.del:hover{color:#d9534a;border-color:#d9534a}
+.library .acts .btn svg{vertical-align:-2px;margin-right:4px}
 .library .lib-edit{display:grid;gap:8px;margin:10px 0 2px 42px;padding-top:10px;border-top:1px solid var(--b-line)}
 .library .lib-add{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:end}
 .library .lib-add label{display:grid;gap:2px;font-size:.74rem;color:var(--b-dim)}
