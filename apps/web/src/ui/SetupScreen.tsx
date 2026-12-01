@@ -12,7 +12,7 @@ import type { Setup } from "../store/db";
 import { buildDemo } from "../store/demo";
 import { ICONS, padIcon } from "./icons";
 import { GenerateButton } from "./Generate";
-import { health, setToken, token, type Health } from "../store/server";
+import { health, setToken, syncPlays, token, type Health } from "../store/server";
 
 interface Props {
   lib: Library;
@@ -70,7 +70,13 @@ export function SetupScreen({ lib, setup, save, persisted, onLive }: Props) {
   const [srv, setSrv] = useState<Health | null>(null);
   const [tok, setTok] = useState(token());
   useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
-  useEffect(() => { void health().then(setSrv); }, []);
+  useEffect(() => {
+    void health().then((h) => {
+      setSrv(h);
+      // Report plays of earlier sessions so the server can count exposure across evenings.
+      if (h) void syncPlays(lib).catch(() => undefined);
+    });
+  }, []);
 
   const mutate = async (f: (s: Setup) => void) => {
     const next: Setup = structuredClone(setup);
@@ -162,7 +168,7 @@ function SceneEditor({ lib, srv, sc, index, count, edit }: {
                   const added = await importMany(lib, f, st === "success" ? "stinger" : "music");
                   await edit((s) => { s.slots.find((x) => x.state === st)!.pins.push(...added.map((a) => a.id)); });
                 }} />
-                <GenerateButton lib={lib} srv={srv} kind="music" state={st} hint={hint} onDone={(res) => edit((s) => {
+                <GenerateButton lib={lib} srv={srv} kind="music" state={st} hint={hint} mood={sc.default_mood} onDone={(res) => edit((s) => {
                   const slot = s.slots.find((x) => x.state === st)!;
                   for (const r of res) {
                     if (r.spec.role === "opener") { if (r.assets[0]) slot.opener = r.assets[0].id; continue; }

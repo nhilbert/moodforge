@@ -59,6 +59,8 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
   const lib = new LibraryService(db, store, new UrlSigner(signingSecret(cfg.dataDir)));
   const backup = new Backup(db, store, cfg.dataDir, log, opts.backupDelayMs);
   lib.onChange = () => backup.schedule();
+  const migrated = lib.migrateCategories();
+  if (migrated) log(`gave ${migrated} library sound(s) a category`);
   const generator = opts.generator ?? new ElevenLabs(cfg.elevenlabs);
   const gen = new GenerationService(db, lib, generator, {
     rates: cfg.rates,

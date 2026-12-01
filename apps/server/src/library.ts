@@ -2,7 +2,7 @@
 // The same file stored twice collapses to one asset (content addressing).
 
 import { createHash } from "node:crypto";
-import { newId, type Asset } from "@moodforge/domain";
+import { guessCategory, newId, type Asset } from "@moodforge/domain";
 import { analyse } from "./audio";
 import type { Db } from "./db";
 import type { UrlSigner } from "./signer";
@@ -39,12 +39,37 @@ export class LibraryService {
       duration_ms: m?.duration_ms ?? meta.duration_ms,
       loudness_lufs: m?.loudness_lufs ?? meta.loudness_lufs,
     };
+    if (asset.kind !== "music" && asset.kind !== "stinger" && !asset.category) asset.category = guessCategory(asset.description ?? asset.title, asset.kind);
     this.db.putAsset(asset);
     this.onChange();
     return { asset, duplicate: false };
   }
 
-  update(id: string, patch: Partial<Pick<Asset, "title" | "description" | "tags" | "status" | "vocals" | "moods" | "family_id" | "role">>): Asset | undefined {
+  /** Remembers a request text the GM accepted this asset for (at most 12, newest last). */
+  addAlias(id: string, text: string) {
+    const a = this.db.asset(id);
+    const t = text.trim();
+    if (!a || !t || t === a.description || a.aliases?.includes(t)) return;
+    this.db.putAsset({ ...a, aliases: [...(a.aliases ?? []), t].slice(-12) });
+    this.onChange();
+  }
+
+  /**
+   * Gives every sound effect and ambience asset a category (guessed from its description)
+   * and records how many were changed. Runs on start; idempotent.
+   */
+  migrateCategories(): number {
+    let n = 0;
+    for (const a of this.db.assets()) {
+      if (a.kind === "music" || a.kind === "stinger" || a.category) continue;
+      this.db.putAsset({ ...a, category: guessCategory(a.description ?? a.title, a.kind) });
+      n++;
+    }
+    if (n) this.onChange();
+    return n;
+  }
+
+  update(id: string, patch: Partial<Pick<Asset, "title" | "description" | "tags" | "status" | "vocals" | "moods" | "family_id" | "role" | "category" | "intensity" | "aliases">>): Asset | undefined {
     const a = this.db.asset(id);
     if (!a) return undefined;
     const next = { ...a, ...patch, id: a.id };
