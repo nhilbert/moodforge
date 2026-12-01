@@ -1,0 +1,23 @@
+# Never bake private data, keys or audio into an image
+.git
+.claude
+**/node_modules
+**/dist
+apps/server/data
+.env
+.env.*
+!.env.example
+*.sqlite
+*.sqlite-*
+*.key
+*.mp3
+*.wav
+*.ogg
+*.flac
+*.m4a
+*.aac
+*.opus
+library/
+sources/
+test-results/
+apps/web/e2e/out/
