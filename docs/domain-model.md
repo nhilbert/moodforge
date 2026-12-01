@@ -139,6 +139,10 @@ playing two takes of the same prompt back to back.
 
 **PlayEvent**: `asset_id`, `session_id`, `scene_id`, `layer`, `started_at`, `played_ms`. Drives anti-repetition.
 
+Feedback and PlayEvent are stored and synced as typed entries of one append-only **SessionEvent** log (`id`,
+`session_id`, `at`, `type`, `payload`). Scene changes, state changes, mood changes and soundscape switches go into the
+same log. New event types can be added later without a new sync path.
+
 ### Preferences
 
 **Preferences** (one per profile): default vocals policy (`none`; `wordless` or `lyrics` allowed per setting, slot or
@@ -170,7 +174,8 @@ hard filter on library matching.
 the repo: published adventures are copyrighted. Kept so the planner can be re-run. `language` records the text's
 language (e.g. German); generation prompts are always written in English, so the planner translates.
 
-**SourceSection**: a section of the document as the planner split it: `page_from`, `page_to`, `title`, `kind`
+**SourceSection**: a section of the document as the planner split it: `page_from`, `page_to`, `title`, `text` (the
+full extracted text of the section, kept for every section, not only the quotes used for audio), `kind`
 (`scene` \| `characters` \| `rules` \| `handout` \| `timeline` \| `other`), and the scene it became, if any. Sections
 not turned into scenes are recorded, so the GM can see what the planner skipped.
 
@@ -420,6 +425,24 @@ alone would repeat every 30 s; several elements and takes mask that.
   prep-time detail and the live control is the soundscape list.
 - Unknown: whether ElevenLabs SFX "loop" output is seamless in practice; how many concurrent streams a laptop browser
   plays without glitches (likely many, not measured).
+
+## Extension point: adventure guidance
+
+Norman's direction (2026-12-01): build the audio core first; a later version may show adventure guidance at the table
+(the guide text for the current place, which characters are present, what can happen next, session progress). Nothing
+for guidance is built now. These choices keep that path open:
+
+| Later need | What the core model already provides |
+| --- | --- |
+| Guide text for the current place | Scene is a place or situation in the adventure, not an audio container; SourceSection keeps the full text of every section; SourceRef links items to pages and passages |
+| Characters, rules, handouts | Recorded as SourceSections of kind `characters`, `rules`, `handout` with full text; a later Character entity can reference sections and scenes by id |
+| What can happen next | SceneRoute already links scenes; `condition` texts on ambience parts are kept verbatim |
+| Session progress and state | The SessionEvent log records scene, state and mood changes; flags such as "beast awake" become another event type |
+| Offline at the table | SessionManifest can include scene and section text alongside audio |
+
+Rules that protect this: IDs are stable ULIDs that never change on re-planning (re-running the planner updates
+entities in place and marks removed ones, instead of recreating them); source text stays in the source language
+(only generation prompts are English); the planner port gets new operations rather than a wider ScenePlan.
 
 ## Out of scope for this draft
 

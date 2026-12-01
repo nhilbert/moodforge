@@ -199,6 +199,12 @@ Browser uploads queued feedback and play events. Library ratings update. Session
 | Budget cap reached | Generation buttons disabled with a note; library-only play continues |
 | Backend down | Same as no network |
 
+## Extension: adventure guidance
+
+Not built now. The domain model's section "Extension point: adventure guidance" lists what keeps it possible. In the
+architecture it would add a planner operation (e.g. `extractGuidance(sections) → …`), new tables in the same SQLite
+database, a text panel in the live UI, and text entries in the SessionManifest. No component needs replacing.
+
 ## Repository layout (proposal)
 
 ```
