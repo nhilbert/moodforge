@@ -135,7 +135,7 @@ export class Db {
     const args: string[] = [];
     if (filter.kind) (where.push("kind = ?"), args.push(filter.kind));
     if (filter.status) (where.push("status = ?"), args.push(filter.status));
-    const q = `SELECT data FROM assets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY created_at, id`;
+    const q = `SELECT data FROM assets ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY created_at, rowid`;
     return (this.sql.prepare(q).all(...args) as { data: string }[]).map((r) => JSON.parse(r.data) as Asset);
   }
 
@@ -154,13 +154,13 @@ export class Db {
   }
 
   requestsInGroup(group: string): RequestRecord[] {
-    return (this.sql.prepare(`SELECT data FROM requests WHERE group_id = ? ORDER BY created_at, id`).all(group) as { data: string }[]).map(
+    return (this.sql.prepare(`SELECT data FROM requests WHERE group_id = ? ORDER BY created_at, rowid`).all(group) as { data: string }[]).map(
       (r) => JSON.parse(r.data) as RequestRecord,
     );
   }
 
   recentRequests(limit = 50): RequestRecord[] {
-    return (this.sql.prepare(`SELECT data FROM requests ORDER BY created_at DESC, id DESC LIMIT ?`).all(limit) as { data: string }[]).map(
+    return (this.sql.prepare(`SELECT data FROM requests ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(limit) as { data: string }[]).map(
       (r) => JSON.parse(r.data) as RequestRecord,
     );
   }
@@ -182,22 +182,22 @@ export class Db {
   }
 
   jobsFor(requestId: string): JobRecord[] {
-    return (this.sql.prepare(`SELECT data FROM jobs WHERE request_id = ? ORDER BY created_at, id`).all(requestId) as { data: string }[]).map(
+    return (this.sql.prepare(`SELECT data FROM jobs WHERE request_id = ? ORDER BY created_at, rowid`).all(requestId) as { data: string }[]).map(
       (r) => JSON.parse(r.data) as JobRecord,
     );
   }
 
   jobs(status?: JobStatus): JobRecord[] {
     const rows = status
-      ? this.sql.prepare(`SELECT data FROM jobs WHERE status = ? ORDER BY created_at, id`).all(status)
-      : this.sql.prepare(`SELECT data FROM jobs ORDER BY created_at DESC, id DESC LIMIT 200`).all();
+      ? this.sql.prepare(`SELECT data FROM jobs WHERE status = ? ORDER BY created_at, rowid`).all(status)
+      : this.sql.prepare(`SELECT data FROM jobs ORDER BY created_at DESC, rowid DESC LIMIT 200`).all();
     return (rows as { data: string }[]).map((r) => JSON.parse(r.data) as JobRecord);
   }
 
   /** Next runnable job in a lane, oldest first. */
   nextJob(lane: Lane, now: number): JobRecord | undefined {
     const r = this.sql
-      .prepare(`SELECT data FROM jobs WHERE status = 'queued' AND lane = ? AND not_before <= ? ORDER BY created_at, id LIMIT 1`)
+      .prepare(`SELECT data FROM jobs WHERE status = 'queued' AND lane = ? AND not_before <= ? ORDER BY created_at, rowid LIMIT 1`)
       .get(lane, now) as { data: string } | undefined;
     return r ? (JSON.parse(r.data) as JobRecord) : undefined;
   }
