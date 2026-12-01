@@ -64,7 +64,7 @@ export function LiveScreen({ c, setupName, onSetup }: { c: LiveController; setup
         <div class="gate"><div class="box">
           <h3>No scenes yet</h3>
           <p>Import your own music and sounds in Setup, or build the test-tone demo there.</p>
-          <button class="big" onClick={onSetup}>Open setup</button>
+          <button class="big" onClick={onSetup}>Open prep</button>
         </div></div>
       </div>
     );
@@ -78,18 +78,24 @@ export function LiveScreen({ c, setupName, onSetup }: { c: LiveController; setup
       <div class="topbar">
         <div class="ttl"><b>{setupName}</b>Session · {fmtH(now - sessionStart)}</div>
         <div class="scenes" style={{ "--n": Math.max(1, c.scenes.length) }}>
-          {c.scenes.map((x, i) => (
-            <button key={x.id} class={`sc ${i === idx ? "on" : ""} ${i === idx + 1 ? "next" : ""}`} onClick={() => void c.setScene(x.id)}>
-              <span>{i === idx ? "Now" : i === idx + 1 ? "Next · Space" : `Scene ${i + 1}`}</span><b>{x.name}</b>
-            </button>
-          ))}
+          {c.scenes.map((x, i) => {
+            // Planned adventures are places with routes, not a sequence: mark the ways from here.
+            const routes = c.scenes[idx]?.routes;
+            const way = !!routes?.length && routes.includes(x.id);
+            const next = !routes?.length && i === idx + 1;
+            return (
+              <button key={x.id} class={`sc ${i === idx ? "on" : ""} ${next || way ? "next" : ""}`} onClick={() => void c.setScene(x.id)}>
+                <span>{i === idx ? "Now" : way ? "Way from here" : next ? "Next · Space" : routes?.length ? "Place" : `Scene ${i + 1}`}</span><b>{x.name}</b>
+              </button>
+            );
+          })}
         </div>
         <div class="topright">
           <span class="pill" title="Files stored in this browser"><span class="dot" />{c.lib.size} files local</span>
           {t.silenced
             ? <button class="pill silence on btn" onClick={() => void c.resumeFromSilence()} title="Bring sound back">{t.silenced === 1 ? "Fading · Resume" : "Stopped · Resume"}</button>
             : <button class="pill silence btn" onClick={() => c.silence()} title="Fade everything out (Esc). Press twice to stop.">Silence</button>}
-          <button class="pill btn" onClick={onSetup}>Setup</button>
+          <button class="pill btn" onClick={onSetup}>Prep</button>
         </div>
       </div>
 

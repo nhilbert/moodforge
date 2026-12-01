@@ -1,0 +1,340 @@
+// Adventures: uploaded text, setting, the planner run and the resulting plan with stable ids.
+// The plan's items become library requests (match before generate) when the GM generates.
+
+import {
+  buildPlan, itemRequest, neededItems, newId, DEFAULT_SETTING,
+  type AdventurePlan, type AdventureSetting, type Asset, type PlanItem, type PlanPlace, type PlanStatus, type Vocals,
+} from "@moodforge/domain";
+import type { AdventureRecord, Db } from "./db";
+import { BudgetError, type GenerationService } from "./generation";
+import { PlannerError, type LlmPlanner } from "./planner/types";
+
+export interface ItemProgress {
+  state: "queued" | "generating" | "ready" | "failed";
+  done: number;
+  total: number;
+  error?: string;
+}
+
+export interface ItemExtra {
+  /** Credits still to spend if this item is generated now (0 when filled or fully matched). */
+  credits: number;
+  progress?: ItemProgress;
+  assets: Asset[];
+}
+
+export interface AdventureView extends AdventureRecord {
+  extras: Record<string, ItemExtra>;
+  planner_ready: boolean;
+}
+
+export class NotFound extends Error {}
+export class Conflict extends Error {}
+
+const DONE = new Set(["matched", "ready", "failed", "proposed"]);
+const PAGE_CHARS = 3000;
+
+/** PDF text per page; plain text split at form feeds, else into pages of about 3000 characters. */
+export async function extractPages(body: Buffer, filename: string): Promise<{ kind: "pdf" | "text"; pages: string[]; title?: string }> {
+  const isPdf = body.subarray(0, 5).toString("latin1") === "%PDF-" || /\.pdf$/i.test(filename);
+  if (isPdf) {
+    const { extractText, getDocumentProxy, getMeta } = await import("unpdf");
+    const pdf = await getDocumentProxy(new Uint8Array(body));
+    const { text } = await extractText(pdf, { mergePages: false });
+    const meta = await getMeta(pdf).catch(() => null);
+    const title = (meta?.info as { Title?: string } | undefined)?.Title?.trim();
+    return { kind: "pdf", pages: stripRunningLines(text.map((t) => t.replace(/\u0000/g, "").trim())), title: title || undefined };
+  }
+  const text = body.toString("utf8").replace(/\r\n/g, "\n");
+  if (text.includes("\f")) return { kind: "text", pages: text.split("\f").map((p) => p.trim()).filter(Boolean) };
+  const pages: string[] = [];
+  let cur = "";
+  for (const para of text.split(/\n{2,}/)) {
+    if (cur && cur.length + para.length > PAGE_CHARS) { pages.push(cur.trim()); cur = ""; }
+    cur += para + "\n\n";
+  }
+  if (cur.trim()) pages.push(cur.trim());
+  return { kind: "text", pages };
+}
+
+/** Removes running headers and footers: lines (digits ignored) that repeat on at least half the pages. */
+export function stripRunningLines(pages: string[]): string[] {
+  if (pages.length < 4) return pages;
+  const key = (l: string) => l.replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
+  const count = new Map<string, number>();
+  // Only the first and last two lines of a page can be running lines.
+  const edge = (lines: string[]) => new Set([...lines.slice(0, 2), ...lines.slice(-2)]);
+  for (const p of pages) for (const k of new Set([...edge(p.split("\n"))].map(key).filter((k) => k.length > 3))) count.set(k, (count.get(k) ?? 0) + 1);
+  const limit = Math.ceil(pages.length / 2);
+  return pages.map((p) => {
+    const lines = p.split("\n");
+    const e = edge(lines);
+    return lines.filter((l) => !e.has(l) || (count.get(key(l)) ?? 0) < limit).join("\n").trim();
+  });
+}
+
+export class AdventureService {
+  private readonly running = new Map<string, AbortController>();
+
+  constructor(
+    private readonly db: Db,
+    private readonly gen: GenerationService,
+    private readonly planner: LlmPlanner | null,
+    private readonly log: (m: string) => void = () => {},
+  ) {}
+
+  get plannerInfo() {
+    return this.planner ? { provider: this.planner.provider, model: this.planner.model } : null;
+  }
+
+  list() {
+    return this.db.adventures().map(({ id, name, setting, plan, planning, updated_at, source }) => ({
+      id, name, setting_name: setting.name, places: plan?.places.filter((p) => !p.removed).length ?? 0,
+      planning: planning.status, updated_at, pages: source.pages.length,
+    }));
+  }
+
+  async create(body: Buffer, filename: string, name?: string): Promise<AdventureRecord> {
+    const src = await extractPages(body, filename);
+    const chars = src.pages.reduce((s, p) => s + p.length, 0);
+    if (chars < 200) throw new Conflict("No text found in this file. A scanned PDF needs OCR first; or paste the text instead.");
+    const now = new Date().toISOString();
+    const rec: AdventureRecord = {
+      id: newId(),
+      name: name?.trim() || src.title || filename.replace(/\.[^.]+$/, "") || "Adventure",
+      setting: { ...DEFAULT_SETTING },
+      source: { filename, kind: src.kind, pages: src.pages, chars },
+      planning: { status: "idle" },
+      plan: null,
+      created_at: now,
+      updated_at: now,
+    };
+    this.db.putAdventure(rec);
+    return rec;
+  }
+
+  private get(id: string): AdventureRecord {
+    const r = this.db.adventure(id);
+    if (!r) throw new NotFound("adventure not found");
+    return r;
+  }
+
+  private save(r: AdventureRecord) {
+    r.updated_at = new Date().toISOString();
+    this.db.putAdventure(r);
+  }
+
+  update(id: string, patch: { name?: string; setting?: Partial<AdventureSetting> }): AdventureView {
+    const r = this.get(id);
+    if (patch.name?.trim()) r.name = patch.name.trim().slice(0, 200);
+    if (patch.setting) {
+      const s = patch.setting;
+      r.setting = {
+        name: typeof s.name === "string" ? s.name.slice(0, 200) : r.setting.name,
+        sound: typeof s.sound === "string" ? s.sound.slice(0, 2000) : r.setting.sound,
+        vocals_default: (["none", "wordless", "lyrics"] as Vocals[]).includes(s.vocals_default as Vocals) ? (s.vocals_default as Vocals) : r.setting.vocals_default,
+        literal_only: typeof s.literal_only === "boolean" ? s.literal_only : r.setting.literal_only,
+        reuse_library: typeof s.reuse_library === "boolean" ? s.reuse_library : r.setting.reuse_library,
+      };
+    }
+    this.save(r);
+    return this.view(id);
+  }
+
+  /** Starts the planner in the background; poll the adventure for progress. */
+  startPlanning(id: string): AdventureView {
+    if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
+    const r = this.get(id);
+    if (r.planning.status === "running") return this.view(id);
+    r.planning = { status: "running", started_at: new Date().toISOString(), chars: 0, places: 0 };
+    this.save(r);
+    const ac = new AbortController();
+    this.running.set(id, ac);
+    void this.runPlanner(id, ac.signal).finally(() => this.running.delete(id));
+    return this.view(id);
+  }
+
+  /** Resolves when no planner run is active (tests). */
+  async whenPlanned(id: string) {
+    for (let i = 0; i < 2000 && this.running.has(id); i++) await new Promise((r) => setTimeout(r, 10));
+  }
+
+  private async runPlanner(id: string, signal: AbortSignal) {
+    const r0 = this.get(id);
+    const planner = this.planner!;
+    let lastSave = 0;
+    try {
+      const res = await planner.plan(
+        { title: r0.name, pages: r0.source.pages, setting: r0.setting, previous: r0.plan ?? undefined },
+        (p) => {
+          if (Date.now() - lastSave < 1000) return;
+          lastSave = Date.now();
+          const r = this.get(id);
+          r.planning = { ...r.planning, chars: p.chars, places: p.places };
+          this.save(r);
+        },
+        signal,
+      );
+      const r = this.get(id);
+      r.plan = buildPlan(res.raw, {
+        pages: r.source.pages, setting: r.setting, newId: () => newId(),
+        provider: planner.provider, model: planner.model, usage: res.usage,
+      }, r.plan ?? undefined);
+      if (r.setting.reuse_library) this.matchLibrary(r);
+      r.planning = { status: "idle" };
+      this.save(r);
+      this.log(`planned ${r.name}: ${r.plan.places.length} places${res.usage?.usd != null ? `, about $${res.usage.usd}` : ""}`);
+    } catch (e) {
+      const r = this.get(id);
+      const msg = e instanceof PlannerError ? e.message : "The planner failed unexpectedly. See the server log.";
+      if (!(e instanceof PlannerError)) console.error(e);
+      r.planning = { status: "failed", error: msg };
+      this.save(r);
+    }
+  }
+
+  /** Items whose every part is already in the library become "library". */
+  private matchLibrary(r: AdventureRecord) {
+    for (const { item, place } of this.items(r)) {
+      if (item.removed || item.edited || item.asset_ids.length) continue;
+      const pre = this.gen.preview(itemRequest(item, place, r.setting));
+      if (pre.specs.every((s) => s.plan.generate === 0 && s.plan.reuse.length > 0)) {
+        item.status = "library";
+        item.asset_ids = [...new Set(pre.specs.flatMap((s) => s.plan.reuse))];
+      }
+    }
+  }
+
+  private items(r: AdventureRecord): { item: PlanItem; place: PlanPlace | null }[] {
+    if (!r.plan) return [];
+    return [
+      ...r.plan.places.flatMap((place) => place.items.map((item) => ({ item, place }))),
+      ...r.plan.defaults.map((item) => ({ item, place: null })),
+    ];
+  }
+
+  private find(r: AdventureRecord, itemId: string) {
+    const hit = this.items(r).find((x) => x.item.id === itemId);
+    if (!hit) throw new NotFound("item not found");
+    return hit;
+  }
+
+  patchItem(id: string, itemId: string, patch: { status?: PlanStatus; prompt?: string; removed?: boolean; label?: string }): AdventureView {
+    const r = this.get(id);
+    const { item } = this.find(r, itemId);
+    if (patch.status && ["library", "generate", "on_demand"].includes(patch.status)) {
+      if (patch.status === "library" && !item.asset_ids.length) throw new Conflict("nothing in the library for this item yet");
+      item.status = patch.status;
+      item.edited = true;
+    }
+    if (typeof patch.prompt === "string" && patch.prompt.trim() && patch.prompt.trim() !== item.prompt) {
+      item.prompt = patch.prompt.trim().slice(0, 1000);
+      item.edited = true;
+      // A new description no longer matches what was reused from the library.
+      if (item.status === "library") { item.status = "generate"; item.asset_ids = []; }
+    }
+    if (typeof patch.label === "string" && patch.label.trim()) item.label = patch.label.trim().slice(0, 120);
+    if (typeof patch.removed === "boolean") { item.removed = patch.removed; item.edited = true; }
+    this.save(r);
+    return this.view(id);
+  }
+
+  patchPlace(id: string, placeId: string, patch: { mood?: string; name?: string }): AdventureView {
+    const r = this.get(id);
+    const p = r.plan?.places.find((x) => x.id === placeId);
+    if (!p) throw new NotFound("place not found");
+    if (patch.mood) p.mood = patch.mood;
+    if (patch.name?.trim()) p.name = patch.name.trim();
+    this.save(r);
+    return this.view(id);
+  }
+
+  /**
+   * Generates the given items, or every needed item without assets. Matches in the library
+   * are reused by the request (policy auto). Checks the whole batch against the budget first.
+   */
+  generate(id: string, itemIds?: string[], budgetCap = 0): AdventureView {
+    const r = this.get(id);
+    this.sync(r);
+    const wanted = itemIds?.length
+      ? itemIds.map((i) => this.find(r, i))
+      : this.items(r).filter(({ item }) => neededItems(r.plan!).includes(item));
+    const todo = wanted.filter(({ item }) => !item.removed && !item.asset_ids.length && !this.isRunning(item));
+    const inputs = todo.map(({ item, place }) => itemRequest(item, place, r.setting));
+    if (budgetCap > 0) {
+      const total = inputs.reduce((s, i) => s + this.gen.preview(i).estimated_credits, 0);
+      const b = this.gen.preview({ kind: "fx", description: "budget" }).budget;
+      const left = budgetCap - b.spent - b.reserved;
+      if (total > left) throw new BudgetError(total, left);
+    }
+    todo.forEach(({ item }, k) => {
+      const sub = this.gen.submit(inputs[k]);
+      item.request_group = sub.group_id;
+      if (item.status === "on_demand") item.status = "generate";
+    });
+    this.save(r);
+    return this.view(id);
+  }
+
+  /** One more take for an item that already has assets. */
+  anotherTake(id: string, itemId: string): AdventureView {
+    const r = this.get(id);
+    const { item, place } = this.find(r, itemId);
+    const reqs = item.request_group ? this.gen.group(item.request_group) : [];
+    const target = reqs.filter((q) => q.spec.role !== "opener").at(-1);
+    if (target) this.gen.addTake(target.id);
+    else {
+      const sub = this.gen.submit({ ...itemRequest(item, place, r.setting), takes: 1, policy: "generate" });
+      item.request_group = sub.group_id;
+    }
+    if (item.status === "library") item.status = "generate";
+    this.save(r);
+    return this.view(id);
+  }
+
+  private isRunning(item: PlanItem) {
+    return !!item.request_group && this.gen.group(item.request_group).some((q) => !DONE.has(q.status));
+  }
+
+  /** Copies finished request results into the plan items. */
+  private sync(r: AdventureRecord): boolean {
+    let changed = false;
+    for (const { item } of this.items(r)) {
+      if (!item.request_group) continue;
+      const reqs = this.gen.group(item.request_group);
+      if (!reqs.length) continue;
+      const ids = [...new Set(reqs.flatMap((q) => q.asset_ids))];
+      const merged = [...new Set([...item.asset_ids, ...ids])];
+      if (merged.length !== item.asset_ids.length) { item.asset_ids = merged; changed = true; }
+    }
+    return changed;
+  }
+
+  view(id: string): AdventureView {
+    const r = this.get(id);
+    if (this.sync(r)) this.save(r);
+    const extras: Record<string, ItemExtra> = {};
+    for (const { item, place } of this.items(r)) {
+      if (item.removed) continue;
+      const assets = item.asset_ids.map((a) => this.db.asset(a)).filter((a): a is Asset => !!a);
+      let progress: ItemProgress | undefined;
+      if (item.request_group) {
+        const reqs = this.gen.group(item.request_group);
+        const jobs = reqs.flatMap((q) => q.jobs);
+        const failed = reqs.find((q) => q.status === "failed");
+        const running = reqs.some((q) => !DONE.has(q.status));
+        progress = {
+          state: running ? (jobs.some((j) => j.status === "running") ? "generating" : "queued") : failed && !assets.length ? "failed" : "ready",
+          done: jobs.filter((j) => j.status === "done").length,
+          total: jobs.length,
+          error: failed?.error ?? jobs.find((j) => j.error)?.error,
+        };
+      }
+      const credits = assets.length ? 0 : this.gen.preview(itemRequest(item, place, r.setting)).estimated_credits;
+      extras[item.id] = { credits, progress, assets };
+    }
+    return { ...r, extras, planner_ready: !!this.planner };
+  }
+}
+
+export type { AdventurePlan };

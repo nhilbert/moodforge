@@ -10,6 +10,8 @@ export interface Setup {
   id: "current";
   name: string;
   scenes: Scene[];
+  /** Set when the scenes were built from a planned adventure in the prep view. */
+  adventure_id?: string;
 }
 
 let dbp: Promise<IDBDatabase> | null = null;

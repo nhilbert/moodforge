@@ -1,0 +1,53 @@
+{
+  "language": "German",
+  "structure": "Places, no fixed order",
+  "sections": [
+    {"title": "Die Salzmühle", "page_from": 1, "page_to": 1, "kind": "overview", "place_key": ""},
+    {"title": "Die Mühle am Fluss", "page_from": 2, "page_to": 2, "kind": "place", "place_key": "mill"},
+    {"title": "Der Salzkeller", "page_from": 3, "page_to": 3, "kind": "place", "place_key": "cellar"}
+  ],
+  "places": [
+    {
+      "key": "mill", "name": "Die Mühle am Fluss", "summary": "A working mill by the river, the miller counts coins.",
+      "page_from": 2, "page_to": 2, "mood": "Light-hearted", "planned_minutes": 40, "optional": false,
+      "fight_planned": false, "fight_reason": "Kein Kampf in der Mühle",
+      "routes": [{"to": "cellar", "label": "Kellertreppe"}],
+      "soundscapes": [{"key": "mill-room", "name": "Mill room"}],
+      "music": [
+        {"key": "mill-normal", "state": "normal", "label": "Dusty mill", "prompt": "Light folk tune, fiddle and lute, unhurried.", "vocals": "none", "takes": 2, "status": "generate", "quote": "Der Müller sitzt am Tisch und zählt Münzen.", "page": 2, "guess": false}
+      ],
+      "ambience": [
+        {"key": "wheel", "soundscape_key": "mill-room", "label": "Mill wheel creaking", "prompt": "Wooden water wheel turning and creaking, water splashing.", "type": "continuous", "interval_min_s": 0, "interval_max_s": 0, "default_on": true, "condition": "", "status": "generate", "quote": "Das Mühlrad knarrt im Wasser.", "page": 2, "guess": false},
+        {"key": "drip", "soundscape_key": "mill-room", "label": "Dripping", "prompt": "Single water drip in a wooden room.", "type": "occasional", "interval_min_s": 20, "interval_max_s": 5, "default_on": true, "condition": "", "status": "generate", "quote": "irgendwo tropft es", "page": 2, "guess": false},
+        {"key": "birds", "soundscape_key": "mill-room", "label": "Birds outside", "prompt": "Distant songbirds.", "type": "continuous", "interval_min_s": 0, "interval_max_s": 0, "default_on": false, "condition": "", "status": "on_demand", "quote": "", "page": 0, "guess": true}
+      ],
+      "sounds": [
+        {"key": "coins", "label": "Coins on a table", "prompt": "A handful of coins dropped on a wooden table.", "duration_s": 2, "status": "generate", "quote": "zählt Münzen", "page": 2, "guess": false}
+      ]
+    },
+    {
+      "key": "cellar", "name": "Der Salzkeller", "summary": "Cold, narrow cellar with salt barrels and a sleeping worm.",
+      "page_from": 3, "page_to": 3, "mood": "Horror", "planned_minutes": 30, "optional": false,
+      "fight_planned": true, "fight_reason": "Der Salzwurm",
+      "routes": [{"to": "mill", "label": "zurück zur Mühle"}],
+      "soundscapes": [{"key": "cellar", "name": "Cellar"}],
+      "music": [
+        {"key": "cellar-normal", "state": "normal", "label": "Something sleeps", "prompt": "Low drone, almost silent, no melody.", "vocals": "none", "takes": 2, "status": "generate", "quote": "Es ist kalt und eng.", "page": 3, "guess": false},
+        {"key": "cellar-fight", "state": "fight", "label": "The worm wakes", "prompt": "Heavy slow drums and low brass.", "vocals": "none", "takes": 2, "status": "generate", "quote": "Der Salzwurm greift an", "page": 3, "guess": false}
+      ],
+      "ambience": [
+        {"key": "snore", "soundscape_key": "cellar", "label": "Worm snoring", "prompt": "Slow deep snoring of a large creature.", "type": "continuous", "interval_min_s": 0, "interval_max_s": 0, "default_on": true, "condition": "Schläft der Wurm", "status": "generate", "quote": "Schläft der Wurm, hört man ein langsames Schnarchen.", "page": 3, "guess": false},
+        {"key": "hiss", "soundscape_key": "cellar", "label": "Wet hissing", "prompt": "Wet hissing of a large creature.", "type": "continuous", "interval_min_s": 0, "interval_max_s": 0, "default_on": false, "condition": "Ist er wach", "status": "on_demand", "quote": "Ist er wach, ein nasses Zischen.", "page": 2, "guess": false},
+        {"key": "rats", "soundscape_key": "cellar", "label": "Rats", "prompt": "Rats scurrying over wood.", "type": "occasional", "interval_min_s": 8, "interval_max_s": 25, "default_on": true, "condition": "", "status": "generate", "quote": "Ratten huschen über die Fässer.", "page": 3, "guess": false}
+      ],
+      "sounds": [
+        {"key": "barrel", "label": "Barrel lid", "prompt": "Heavy wooden barrel lid pried open.", "duration_s": 0, "status": "generate", "quote": "sobald jemand das Fass öffnet", "page": 3, "guess": false},
+        {"key": "roar", "label": "Worm screech", "prompt": "Screech of a giant worm.", "duration_s": 3, "status": "on_demand", "quote": "Der Wurm brüllt.", "page": 3, "guess": false}
+      ]
+    }
+  ],
+  "defaults": {
+    "fight": {"label": "Skirmish", "prompt": "Driving folk percussion, tense strings."},
+    "success": {"label": "Small victory", "prompt": "Short warm resolution, plucked strings."}
+  }
+}

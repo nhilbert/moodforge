@@ -68,6 +68,8 @@ export interface AmbienceElement {
   interval_s?: [number, number];
   /** Occasional only: random stereo position, 0..1 of full width. */
   pan_range?: number;
+  /** Text from the adventure for when to switch the part ("beast awake: on"). Shown, not evaluated. */
+  condition?: string;
 }
 
 export interface Soundscape {
@@ -101,6 +103,8 @@ export interface Scene {
   slots: MusicSlot[];
   soundscapes: Soundscape[]; // first = default
   pads: FxPad[];
+  /** Scenes reachable from here (places, not a sequence); the live screen offers them first. */
+  routes?: string[];
 }
 
 export interface Session {

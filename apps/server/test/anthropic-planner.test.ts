@@ -1,0 +1,91 @@
+// The Anthropic adapter against a local stand-in for the Messages API (server-sent events).
+// Checks the request it sends and how it reads the streamed answer; no network, no key.
+import { afterEach, describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { readFileSync } from "node:fs";
+import { DEFAULT_SETTING } from "@moodforge/domain";
+import { AnthropicPlanner } from "../src/planner/anthropic";
+
+const raw = readFileSync(new URL("../../../packages/domain/test/fixtures/mill-raw.json", import.meta.url), "utf8");
+const pages: string[] = JSON.parse(readFileSync(new URL("../../../packages/domain/test/fixtures/mill-pages.json", import.meta.url), "utf8"));
+
+let srv: Server | undefined;
+afterEach(() => new Promise<void>((r) => (srv ? srv.close(() => r()) : r())));
+
+function sse(text: string, stop = "end_turn") {
+  const ev = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+  const half = Math.floor(text.length / 2);
+  return [
+    ev("message_start", { message: { id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5-5", content: [], stop_reason: null, usage: { input_tokens: 1200, output_tokens: 1 } } }),
+    ev("content_block_start", { index: 0, content_block: { type: "text", text: "" } }),
+    ev("content_block_delta", { index: 0, delta: { type: "text_delta", text: text.slice(0, half) } }),
+    ev("content_block_delta", { index: 0, delta: { type: "text_delta", text: text.slice(half) } }),
+    ev("content_block_stop", { index: 0 }),
+    ev("message_delta", { delta: { stop_reason: stop }, usage: { output_tokens: 3000 } }),
+    ev("message_stop", {}),
+  ].join("");
+}
+
+async function fakeApi(answers: ((body: any, headers: Record<string, unknown>) => { status: number; body: string })[]) {
+  const seen: { body: any; headers: Record<string, unknown> }[] = [];
+  srv = createServer((req, res) => {
+    let b = "";
+    req.on("data", (c) => (b += c));
+    req.on("end", () => {
+      const body = JSON.parse(b);
+      seen.push({ body, headers: req.headers });
+      const a = answers[Math.min(seen.length - 1, answers.length - 1)](body, req.headers);
+      res.writeHead(a.status, { "content-type": a.status === 200 ? "text/event-stream" : "application/json" });
+      res.end(a.body);
+    });
+  });
+  await new Promise<void>((r) => srv!.listen(0, "127.0.0.1", r));
+  return { url: `http://127.0.0.1:${(srv!.address() as AddressInfo).port}`, seen };
+}
+
+const input = { title: "Mill", pages, setting: { ...DEFAULT_SETTING, sound: "Folk" } };
+
+describe("AnthropicPlanner", () => {
+  it("sends one structured-output request and reads the streamed plan", async () => {
+    const api = await fakeApi([() => ({ status: 200, body: sse(raw) })]);
+    const p = new AnthropicPlanner({ apiKey: "test-key", model: "claude-opus-5-5", effort: "medium", baseURL: api.url });
+    const progress: number[] = [];
+    const res = await p.plan(input, (x) => progress.push(x.places));
+    expect(res.raw.places).toHaveLength(2);
+    expect(res.usage).toMatchObject({ input_tokens: 1200, output_tokens: 3000 });
+    expect(res.usage!.usd).toBe(0.065); // (1200 × $4 + 3000 × $20) per million, rounded
+    const { body, headers } = api.seen[0];
+    // Current SDKs send the API key as a bearer token.
+    expect(headers["x-api-key"] ?? headers.authorization).toMatch(/^(Bearer )?test-key$/);
+    expect(String(headers["anthropic-beta"])).toContain("server-side-fallback-2026-07-01");
+    expect(body).toMatchObject({ model: "claude-opus-5-5", stream: true, thinking: { type: "adaptive" }, fallbacks: "default" });
+    expect(body.output_config).toMatchObject({ effort: "medium", format: { type: "json_schema" } });
+    expect(body.messages[0].content).toContain('<page number="3">');
+    expect(progress.at(-1)).toBe(2);
+  });
+
+  it("retries once on output that is not a plan, then reports", async () => {
+    const api = await fakeApi([() => ({ status: 200, body: sse("{}") })]);
+    const p = new AnthropicPlanner({ apiKey: "k", model: "claude-opus-5-5", effort: "low", baseURL: api.url });
+    await expect(p.plan(input)).rejects.toThrow(/could not be used/);
+    expect(api.seen).toHaveLength(2);
+  });
+
+  it("plans without the fallback parameter when the API refuses it", async () => {
+    const api = await fakeApi([
+      () => ({ status: 400, body: JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "fallbacks: not available" } }) }),
+      () => ({ status: 200, body: sse(raw) }),
+    ]);
+    const p = new AnthropicPlanner({ apiKey: "k", model: "claude-opus-5-5", effort: "medium", baseURL: api.url });
+    const res = await p.plan(input);
+    expect(res.raw.places).toHaveLength(2);
+    expect(api.seen[1].body.fallbacks).toBeUndefined();
+  });
+
+  it("turns a rejected key into a clear message", async () => {
+    const api = await fakeApi([() => ({ status: 401, body: JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }) })]);
+    const p = new AnthropicPlanner({ apiKey: "bad", model: "claude-opus-5-5", effort: "medium", baseURL: api.url });
+    await expect(p.plan(input)).rejects.toThrow(/ANTHROPIC_API_KEY/);
+  });
+});

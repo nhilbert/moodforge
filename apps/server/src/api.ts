@@ -9,6 +9,7 @@ import type { AssetKind, AssetRequestInput, GameState, RequestPolicy, Vocals } f
 import type { Db } from "./db";
 import { BudgetError, type GenerationService } from "./generation";
 import type { LibraryService } from "./library";
+import { Conflict, NotFound, type AdventureService } from "./adventures";
 import { LocalStore } from "./store/local";
 import { contentTypeOf } from "./store/types";
 
@@ -16,6 +17,7 @@ export interface ApiDeps {
   db: Db;
   lib: LibraryService;
   gen: GenerationService;
+  adventures: AdventureService;
   token: string;
   budgetCreditsMonth: number;
   generatorReady: boolean;
@@ -38,7 +40,7 @@ const MAX_UPLOAD = 200 * 1024 * 1024;
 export function createApi(d: ApiDeps): Server {
   return createServer((req, res) => {
     handle(d, req, res).catch((e: unknown) => {
-      const status = e instanceof HttpError ? e.status : e instanceof BudgetError ? 402 : 500;
+      const status = e instanceof HttpError ? e.status : e instanceof BudgetError ? 402 : e instanceof NotFound ? 404 : e instanceof Conflict ? 409 : 500;
       if (status === 500) console.error(e);
       if (!res.headersSent) json(res, status, { error: status === 500 ? "internal error" : (e as Error).message });
       else res.end();
@@ -53,7 +55,7 @@ async function handle(d: ApiDeps, req: IncomingMessage, res: ServerResponse) {
 
   if (path.startsWith("/files/")) return serveFile(d, url, res);
   if (path === "/api/health") {
-    return json(res, 200, { ok: true, storage: d.storageName, generator: d.generatorReady, auth: !!d.token });
+    return json(res, 200, { ok: true, storage: d.storageName, generator: d.generatorReady, auth: !!d.token, planner: d.adventures.plannerInfo });
   }
   if (path.startsWith("/api/")) {
     if (d.token && !authorised(req, d.token)) throw new HttpError(401, "missing or wrong token");
@@ -107,6 +109,55 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     const a = need(d.db.asset(p[1]));
     const expires_in = 3600;
     return json(res, 200, { url: await d.lib.url(a, expires_in), expires_in, sha256: a.sha256, format: a.format });
+  }
+
+  // ---- adventures (prep view) ----
+  if (path === "/api/adventures") {
+    if (m === "GET") return json(res, 200, { adventures: d.adventures.list() });
+    if (m === "POST") {
+      const body = await readBody(req, 50 * 1024 * 1024);
+      if (!body.length) throw new HttpError(400, "empty body");
+      const filename = url.searchParams.get("filename") || "adventure.txt";
+      const rec = await d.adventures.create(body, filename, url.searchParams.get("name") ?? undefined);
+      return json(res, 201, { adventure: d.adventures.view(rec.id) });
+    }
+  }
+  if ((p = path.match(/^\/api\/adventures\/([\w-]+)$/))) {
+    if (m === "GET") return json(res, 200, { adventure: d.adventures.view(p[1]) });
+    if (m === "PATCH") {
+      const b = (await readJson(req)) as { name?: string; setting?: Record<string, unknown> };
+      return json(res, 200, { adventure: d.adventures.update(p[1], { name: b?.name, setting: b?.setting }) });
+    }
+  }
+  if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/plan$/))) {
+    return json(res, 202, { adventure: d.adventures.startPlanning(p[1]) });
+  }
+  if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/generate$/))) {
+    const b = (await readJson(req)) as { items?: unknown } | null;
+    const items = Array.isArray(b?.items) ? b!.items.filter((x): x is string => typeof x === "string") : undefined;
+    const view = d.adventures.view(p[1]);
+    const needs = (items?.length ? items : Object.keys(view.extras)).some((i) => (view.extras[i]?.credits ?? 0) > 0);
+    if (!d.generatorReady && needs) throw new HttpError(503, "generation is not configured: set ELEVENLABS_API_KEY");
+    return json(res, 202, { adventure: d.adventures.generate(p[1], items, d.budgetCreditsMonth) });
+  }
+  if ((p = path.match(/^\/api\/adventures\/([\w-]+)\/items\/([\w-]+)$/)) && m === "PATCH") {
+    const b = (await readJson(req)) as Record<string, unknown>;
+    return json(res, 200, {
+      adventure: d.adventures.patchItem(p[1], p[2], {
+        status: typeof b?.status === "string" ? (b.status as "library") : undefined,
+        prompt: typeof b?.prompt === "string" ? b.prompt : undefined,
+        label: typeof b?.label === "string" ? b.label : undefined,
+        removed: typeof b?.removed === "boolean" ? b.removed : undefined,
+      }),
+    });
+  }
+  if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/items\/([\w-]+)\/takes$/))) {
+    if (!d.generatorReady) throw new HttpError(503, "generation is not configured: set ELEVENLABS_API_KEY");
+    return json(res, 202, { adventure: d.adventures.anotherTake(p[1], p[2]) });
+  }
+  if ((p = path.match(/^\/api\/adventures\/([\w-]+)\/places\/([\w-]+)$/)) && m === "PATCH") {
+    const b = (await readJson(req)) as Record<string, unknown>;
+    return json(res, 200, { adventure: d.adventures.patchPlace(p[1], p[2], { mood: typeof b?.mood === "string" ? b.mood : undefined, name: typeof b?.name === "string" ? b.name : undefined }) });
   }
 
   if (m === "POST" && path === "/api/match") {

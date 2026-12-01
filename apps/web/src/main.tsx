@@ -6,6 +6,8 @@ import * as db from "./store/db";
 import { LiveController } from "./live/controller";
 import { LiveScreen } from "./ui/LiveScreen";
 import { SetupScreen } from "./ui/SetupScreen";
+import { PrepScreen } from "./ui/PrepScreen";
+import "./ui/prep.css";
 import { encodeWav } from "./audio/testtones";
 
 const lib = new Library();
@@ -15,7 +17,7 @@ const ctrl = new LiveController(lib);
 
 function App() {
   const [setup, setSetup] = useState<db.Setup | null>(null);
-  const [screen, setScreen] = useState<"live" | "setup">("live");
+  const [screen, setScreen] = useState<"live" | "setup" | "prep">("live");
   const [persisted, setPersisted] = useState<boolean | null>(null);
 
   useEffect(() => {
@@ -24,7 +26,7 @@ function App() {
       const s = (await db.setup.get()) ?? { id: "current", name: "My adventure", scenes: [] };
       ctrl.setScenes(s.scenes);
       setSetup(s);
-      if (!s.scenes.length) setScreen("setup");
+      if (!s.scenes.length) setScreen("prep");
       setPersisted(await db.requestPersistence());
       void lib.measureMissing();
     })();
@@ -37,9 +39,13 @@ function App() {
   };
 
   if (!setup) return null;
+  const toLive = () => { setScreen("live"); void ctrl.reloadAmbience(); };
+  if (screen === "prep")
+    return <PrepScreen lib={lib} setup={setup} save={save} onManual={() => setScreen("setup")}
+      onLive={(sceneId?: string) => { if (sceneId) void ctrl.setScene(sceneId); toLive(); }} />;
   return screen === "setup"
-    ? <SetupScreen lib={lib} setup={setup} save={save} persisted={persisted} onLive={() => { setScreen("live"); void ctrl.reloadAmbience(); }} />
-    : <LiveScreen c={ctrl} setupName={setup.name} onSetup={() => setScreen("setup")} />;
+    ? <SetupScreen lib={lib} setup={setup} save={save} persisted={persisted} onLive={toLive} onPrep={() => setScreen("prep")} />
+    : <LiveScreen c={ctrl} setupName={setup.name} onSetup={() => setScreen("prep")} />;
 }
 
 render(<App />, document.getElementById("app")!);

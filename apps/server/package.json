@@ -9,13 +9,16 @@
   "scripts": {
     "dev": "node --disable-warning=ExperimentalWarning --import tsx --watch src/main.ts",
     "start": "node --disable-warning=ExperimentalWarning --import tsx src/main.ts",
-    "live-check": "node --disable-warning=ExperimentalWarning --import tsx scripts/live-check.ts"
+    "live-check": "node --disable-warning=ExperimentalWarning --import tsx scripts/live-check.ts",
+    "dry-run": "node --disable-warning=ExperimentalWarning --import tsx scripts/dry-run.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.15.0",
     "@aws-sdk/client-s3": "^3.1182.0",
     "@aws-sdk/s3-request-presigner": "^3.1182.0",
     "@moodforge/domain": "0.1.0",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.15",
+    "unpdf": "^2.2.3"
   },
   "devDependencies": {
     "@types/node": "^22.20.7"

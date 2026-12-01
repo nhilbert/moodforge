@@ -11,6 +11,10 @@ import { Db } from "./db";
 import { ElevenLabs, type AudioGenerator } from "./elevenlabs";
 import { GenerationService, type GenerationOptions } from "./generation";
 import { LibraryService } from "./library";
+import { AdventureService } from "./adventures";
+import { AnthropicPlanner } from "./planner/anthropic";
+import { RecordedPlanner } from "./planner/recorded";
+import type { LlmPlanner } from "./planner/types";
 import { LocalStore } from "./store/local";
 import { S3Store } from "./store/s3";
 import type { ObjectStore } from "./store/types";
@@ -20,6 +24,7 @@ export interface App {
   db: Db;
   lib: LibraryService;
   gen: GenerationService;
+  adventures: AdventureService;
   close(): Promise<void>;
 }
 
@@ -32,7 +37,15 @@ function signingSecret(dataDir: string): string {
   return s;
 }
 
-export function createApp(cfg: Config, opts: { generator?: AudioGenerator; generation?: Partial<GenerationOptions> } = {}): App {
+function makePlanner(cfg: Config): LlmPlanner | null {
+  const p = cfg.planner;
+  if (p.kind === "anthropic")
+    return new AnthropicPlanner({ apiKey: cfg.anthropicApiKey, model: p.model, effort: p.effort, baseURL: p.baseUrl, maxTokens: p.maxTokens });
+  if (p.kind === "recorded" && p.recording) return new RecordedPlanner(p.recording, 3000);
+  return null;
+}
+
+export function createApp(cfg: Config, opts: { generator?: AudioGenerator; generation?: Partial<GenerationOptions>; planner?: LlmPlanner | null } = {}): App {
   mkdirSync(cfg.dataDir, { recursive: true });
   const db = new Db(join(cfg.dataDir, "moodforge.sqlite"));
   const store: ObjectStore =
@@ -49,8 +62,10 @@ export function createApp(cfg: Config, opts: { generator?: AudioGenerator; gener
     log: (m) => console.log(m),
     ...opts.generation,
   });
+  const planner = opts.planner !== undefined ? opts.planner : makePlanner(cfg);
+  const adventures = new AdventureService(db, gen, planner, (m) => console.log(m));
   const server = createApi({
-    db, lib, gen,
+    db, lib, gen, adventures,
     token: cfg.token,
     budgetCreditsMonth: cfg.budgetCreditsMonth,
     generatorReady: !!opts.generator || !!cfg.elevenlabs.apiKey,
@@ -59,7 +74,7 @@ export function createApp(cfg: Config, opts: { generator?: AudioGenerator; gener
   });
   gen.start();
   return {
-    server, db, lib, gen,
+    server, db, lib, gen, adventures,
     async close() {
       await gen.stop();
       await new Promise<void>((res) => server.close(() => res()));

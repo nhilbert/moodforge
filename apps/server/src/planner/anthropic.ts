@@ -1,0 +1,121 @@
+// Anthropic adapter for the planner port. One streamed Messages request with structured
+// output (JSON schema), adaptive thinking and server-side refusal fallback. Invalid output is
+// retried once, then reported (docs/architecture.md, "Rules for the LLM port").
+
+import Anthropic from "@anthropic-ai/sdk";
+import { checkRawPlan, rawPlanSchema, type RawPlan } from "@moodforge/domain";
+import { SYSTEM_PROMPT, userMessage } from "./prompt";
+import { PlannerError, type LlmPlanner, type PlannerInput, type PlannerProgress, type PlannerResult } from "./types";
+
+export interface AnthropicPlannerOptions {
+  apiKey: string;
+  model: string;
+  effort: "low" | "medium" | "high" | "xhigh" | "max";
+  baseURL?: string;
+  maxTokens?: number;
+}
+
+/** USD per million tokens (input, output), list prices of 2026-11. Used only for the cost shown after planning. */
+const PRICES: Record<string, [number, number]> = {
+  "claude-opus-5-5": [4, 20],
+  "claude-opus-5": [5, 25],
+  "claude-sonnet-5-5": [2, 10],
+  "claude-sonnet-5": [2, 10],
+  "claude-haiku-5-5": [0.1, 0.5],
+  "claude-fable-5-2": [8, 40],
+};
+
+/** Models that accept the server-side refusal fallback in its "default" form. */
+const FALLBACK_DEFAULT = /^claude-(opus-5-5|opus-5|sonnet-5-5|fable-5)/;
+
+export class AnthropicPlanner implements LlmPlanner {
+  readonly provider = "anthropic";
+  readonly model: string;
+  private readonly client: Anthropic;
+
+  constructor(private readonly o: AnthropicPlannerOptions) {
+    this.model = o.model;
+    // The key is passed explicitly so a cloud login of another tool is never picked up by accident.
+    // The base URL is explicit too: ANTHROPIC_BASE_URL in the environment may belong to another tool.
+    this.client = new Anthropic({ apiKey: o.apiKey, baseURL: o.baseURL ?? "https://api.anthropic.com", authToken: null });
+  }
+
+  async plan(input: PlannerInput, onProgress?: (p: PlannerProgress) => void, signal?: AbortSignal): Promise<PlannerResult> {
+    let last = "";
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const { text, usage } = await this.call(input, onProgress, signal);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        last = "the answer was not valid JSON";
+        continue;
+      }
+      const problems = checkRawPlan(parsed);
+      if (!problems.length) return { raw: parsed as RawPlan, usage };
+      last = problems.slice(0, 3).join("; ");
+    }
+    throw new PlannerError(`The planner's answer could not be used (${last}). Try again.`);
+  }
+
+  /** Set after the API refused the refusal-fallback parameter once; later calls go without it. */
+  private noFallback = false;
+
+  private async call(input: PlannerInput, onProgress?: (p: PlannerProgress) => void, signal?: AbortSignal): Promise<{ text: string; usage: PlannerResult["usage"] }> {
+    const withFallback = !this.noFallback && FALLBACK_DEFAULT.test(this.model);
+    try {
+      return await this.request(input, withFallback, onProgress, signal);
+    } catch (e) {
+      // The fallback beta is optional: if this account or model rejects it, plan without it.
+      if (withFallback && e instanceof PlannerError && /fallback/i.test(e.message)) {
+        this.noFallback = true;
+        return this.request(input, false, onProgress, signal);
+      }
+      throw e;
+    }
+  }
+
+  private async request(input: PlannerInput, withFallback: boolean, onProgress?: (p: PlannerProgress) => void, signal?: AbortSignal) {
+    const stream = this.client.beta.messages.stream(
+      {
+        model: this.model,
+        max_tokens: this.o.maxTokens ?? 64000,
+        system: SYSTEM_PROMPT,
+        messages: [{ role: "user", content: userMessage(input) }],
+        thinking: { type: "adaptive" },
+        output_config: { effort: this.o.effort, format: { type: "json_schema", schema: rawPlanSchema() } },
+        ...(withFallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
+      },
+      { signal },
+    );
+    let chars = 0;
+    stream.on("text", (_delta, snapshot) => {
+      chars = snapshot.length;
+      onProgress?.({ chars, places: (snapshot.match(/"fight_reason"/g) ?? []).length });
+    });
+    let msg;
+    try {
+      msg = await stream.finalMessage();
+    } catch (e) {
+      if (e instanceof Anthropic.AuthenticationError) throw new PlannerError("Anthropic rejected the API key (ANTHROPIC_API_KEY).");
+      if (e instanceof Anthropic.RateLimitError) throw new PlannerError("Anthropic rate limit reached. Wait a minute and try again.");
+      if (e instanceof Anthropic.BadRequestError) throw new PlannerError(`Anthropic refused the request: ${e.message}`);
+      if (e instanceof Anthropic.APIError) throw new PlannerError(`Anthropic error ${e.status ?? ""}: ${e.message}`);
+      throw e;
+    }
+    if (msg.stop_reason === "refusal") throw new PlannerError("The model declined to plan this text.");
+    if (msg.stop_reason === "max_tokens") throw new PlannerError("The plan was longer than the output limit. Split the adventure or raise PLANNER_MAX_TOKENS.");
+    const text = msg.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+    const price = PRICES[this.model];
+    const u = msg.usage;
+    const inTok = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+    return {
+      text,
+      usage: {
+        input_tokens: inTok,
+        output_tokens: u.output_tokens ?? 0,
+        usd: price ? Math.round(((inTok * price[0] + (u.output_tokens ?? 0) * price[1]) / 1e6) * 1000) / 1000 : null,
+      },
+    };
+  }
+}

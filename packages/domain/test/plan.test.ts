@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import {
+  buildPlan, buildScenes, checkRawPlan, locateQuote, findQuotePage, paragraphs, itemRequest, expandRequest,
+  neededItems, DEFAULT_SETTING, type Asset, type RawPlan,
+} from "../src";
+
+const fx = (f: string) => JSON.parse(readFileSync(new URL(`./fixtures/${f}`, import.meta.url), "utf8"));
+const pages: string[] = fx("mill-pages.json");
+const raw: RawPlan = fx("mill-raw.json");
+let n = 0;
+const ctx = (over = {}) => ({ pages, setting: { ...DEFAULT_SETTING }, newId: () => `id${++n}`, provider: "test", model: "m", ...over });
+
+describe("quotes", () => {
+  it("finds quotes across line breaks, hyphenation and quote marks", () => {
+    expect(locateQuote(pages[2], "Ratten huschen über die Fässer.")).not.toBeNull();
+    expect(locateQuote(pages[2], "ein langsames Schnarchen")).not.toBeNull();
+    expect(locateQuote("Er sagt: „Einen Ring kann man nicht essen.“", "Einen Ring kann man nicht essen")).not.toBeNull();
+    expect(locateQuote(pages[2], "Der Wurm brüllt.")).toBeNull();
+  });
+  it("maps back to the original text", () => {
+    const t = "Mehlstaub hängt in der\nLuft, und irgendwo tropft es.";
+    const [a, b] = locateQuote(t, "in der Luft")!;
+    expect(t.slice(a, b)).toBe("in der\nLuft");
+  });
+  it("finds the page even when the planner's page is off", () => {
+    expect(findQuotePage(pages, "Ist er wach, ein nasses Zischen.", 2)).toBe(3);
+    expect(findQuotePage(pages, "nirgends", 2)).toBe(0);
+  });
+  it("joins hard-wrapped lines into paragraphs", () => {
+    const p = paragraphs(pages[2]);
+    expect(p.some((x) => x.includes("über die Fässer."))).toBe(true);
+    expect(p.some((x) => x.includes("Schnarchen."))).toBe(true);
+  });
+});
+
+describe("buildPlan", () => {
+  it("accepts the recorded plan", () => {
+    expect(checkRawPlan(raw)).toEqual([]);
+    expect(checkRawPlan({ places: [{}] }).length).toBeGreaterThan(0);
+  });
+
+  it("verifies quotes, links routes and fills sections", () => {
+    const p = buildPlan(raw, ctx());
+    const [mill, cellar] = p.places;
+    expect(mill.routes[0].to).toBe(cellar.id);
+    const rats = cellar.items.find((i) => i.key === "rats")!;
+    expect(rats.source).toEqual({ page: 3, quote: "Ratten huschen über die Fässer.", verified: true });
+    const roar = cellar.items.find((i) => i.key === "roar")!;
+    expect(roar.source?.verified).toBe(false);
+    expect(p.warnings.join(" ")).toMatch(/1 quoted passages/);
+    const birds = mill.items.find((i) => i.key === "birds")!;
+    expect(birds.guess).toBe(true);
+    expect(birds.source).toBeNull();
+    expect(mill.items.find((i) => i.key === "drip")!.element!.interval_s).toEqual([5, 20]);
+    expect(cellar.items.find((i) => i.key === "snore")!.element!.condition).toBe("Schläft der Wurm");
+    expect(p.sections[2].text).toContain("Salzkeller");
+    expect(p.sections[1].place_id).toBe(mill.id);
+    expect(p.defaults.map((d) => d.state)).toEqual(["fight", "success"]);
+  });
+
+  it("leaves out guessed ambience and sounds when only the text counts", () => {
+    const p = buildPlan(raw, ctx({ setting: { ...DEFAULT_SETTING, literal_only: true } }));
+    expect(p.places[0].items.some((i) => i.key === "birds")).toBe(false);
+  });
+
+  it("keeps ids, assets and edits on re-planning and marks dropped things removed", () => {
+    const first = buildPlan(raw, ctx());
+    const mill = first.places[0];
+    const wheel = mill.items.find((i) => i.key === "wheel")!;
+    wheel.asset_ids = ["a1"];
+    const music = mill.items.find((i) => i.key === "mill-normal")!;
+    Object.assign(music, { prompt: "My own prompt", status: "on_demand", edited: true });
+
+    const again: RawPlan = structuredClone(raw);
+    again.places[0].ambience[0].key = "water-wheel"; // same label, new key
+    again.places[1].sounds = again.places[1].sounds.filter((s) => s.key !== "barrel");
+    const second = buildPlan(again, ctx(), first);
+
+    expect(second.places.map((p) => p.id)).toEqual(first.places.map((p) => p.id));
+    const wheel2 = second.places[0].items.find((i) => i.label === "Mill wheel creaking")!;
+    expect(wheel2.id).toBe(wheel.id);
+    expect(wheel2.asset_ids).toEqual(["a1"]);
+    const music2 = second.places[0].items.find((i) => i.key === "mill-normal")!;
+    expect(music2).toMatchObject({ id: music.id, prompt: "My own prompt", status: "on_demand", edited: true });
+    const barrel = second.places[1].items.find((i) => i.key === "barrel")!;
+    expect(barrel.removed).toBe(true);
+    expect(second.defaults.map((d) => d.id)).toEqual(first.defaults.map((d) => d.id));
+    expect(second.sections.map((s) => s.id)).toEqual(first.sections.map((s) => s.id));
+  });
+});
+
+describe("plan items as requests and scenes", () => {
+  const plan = buildPlan(raw, ctx());
+  const [mill, cellar] = plan.places;
+
+  it("maps items to library requests", () => {
+    const fight = cellar.items.find((i) => i.key === "cellar-fight")!;
+    const specs = expandRequest(itemRequest(fight, cellar, DEFAULT_SETTING));
+    expect(specs.map((s) => s.role)).toEqual(["opener", "bed"]);
+    const drip = mill.items.find((i) => i.key === "drip")!;
+    expect(itemRequest(drip, mill, DEFAULT_SETTING)).toMatchObject({ kind: "ambience_spot", tags: ["place:mill", "mood:light-hearted"], policy: "auto" });
+    expect(itemRequest(drip, mill, { ...DEFAULT_SETTING, reuse_library: false }).policy).toBe("generate");
+  });
+
+  it("counts on-demand items as not needed", () => {
+    const needed = neededItems(plan);
+    expect(needed.some((i) => i.key === "hiss")).toBe(false);
+    expect(needed.some((i) => i.key === "default-fight")).toBe(true);
+  });
+
+  it("builds live scenes with defaults for missing fight music", () => {
+    const assets = new Map<string, Asset>();
+    let k = 0;
+    const give = (key: string, role?: "opener" | "bed") => {
+      const item = [...plan.places.flatMap((p) => p.items), ...plan.defaults].find((i) => i.key === key)!;
+      const id = `s${++k}`;
+      item.asset_ids.push(id);
+      assets.set(id, { id: `local-${id}`, kind: "music", title: key, source: "generated", file: "", format: "mp3", bytes: 1, status: "active", created_at: "", role });
+    };
+    give("mill-normal"); give("cellar-fight", "opener"); give("cellar-fight", "bed"); give("default-fight", "opener"); give("default-fight", "bed");
+    give("wheel"); give("coins"); give("hiss");
+    const scenes = buildScenes(plan, (id) => assets.get(id));
+    const [s1, s2] = scenes;
+    expect(s1.id).toBe(mill.id);
+    expect(s1.slots.find((s) => s.state === "fight")).toMatchObject({ pins: ["local-s5"], opener: "local-s4" });
+    expect(s2.slots.find((s) => s.state === "fight")).toMatchObject({ pins: ["local-s3"], opener: "local-s2" });
+    expect(s1.soundscapes[0].elements.map((e) => e.label)).toEqual(["Mill wheel creaking"]);
+    expect(s1.pads[0]).toMatchObject({ key: 1, label: "Coins on a table", asset_id: "local-s7" });
+    expect(s2.soundscapes[0].elements).toEqual([]); // hiss is on demand
+    expect(s1.routes).toEqual([cellar.id]);
+  });
+});
