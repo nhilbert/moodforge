@@ -1,0 +1,13 @@
+# Never commit audio: generated output is restricted by ElevenLabs terms, imported music is third-party.
+*.mp3
+*.wav
+*.ogg
+*.flac
+*.m4a
+*.aac
+*.opus
+library/
+sources/
+.env
+.env.*
+node_modules/
