@@ -107,8 +107,8 @@ export const musicPrompt = async (input: {
   scene: string; summary: string; state: GameState; kind?: "music" | "stinger"; mood?: string; intensity?: string; draft?: string;
 }) => (await call<{ prompt: string }>("/api/music-prompt", { method: "POST", body: JSON.stringify(input) })).prompt;
 
-/** Corrects the labels of the server's copy of a file, found by content; null when the server has no copy. */
-export async function labelServerCopy(sha256: string, patch: Pick<Asset, "vocals" | "moods">): Promise<Asset | null> {
+/** Corrects the name or labels of the server's copy of a file, found by content; null when the server has no copy. */
+export async function labelServerCopy(sha256: string, patch: Partial<Pick<Asset, "vocals" | "moods" | "title">>): Promise<Asset | null> {
   try {
     return (await call<{ asset: Asset }>(`/api/assets/sha256/${sha256}`, { method: "PATCH", body: JSON.stringify(patch) })).asset;
   } catch (e) {

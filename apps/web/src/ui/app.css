@@ -194,10 +194,32 @@
 }
 
 /* ---------- library page ---------- */
-.library .lib-filters{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:end;margin:6px 0 12px}
-.library .lib-filters input[type=search]{flex:1 1 260px;min-width:0}
-.library .lib-filters label{display:grid;gap:2px;font-size:.74rem;color:var(--b-dim)}
-.library .mode.seg4{display:grid;grid-template-columns:repeat(4,auto)}
+.library input[type=search],.library select,.library .lib-add select{border:1px solid var(--b-line);background:var(--b-bg);color:var(--b-fg);border-radius:8px;padding:0 10px;height:36px;box-sizing:border-box;font:inherit;font-size:.88rem;min-width:0}
+.library select{padding-right:6px;cursor:pointer}
+.library .lib-layout{display:grid;grid-template-columns:240px minmax(0,1fr);gap:20px;align-items:start}
+.library .lib-side{position:sticky;top:8px;border:1px solid var(--b-line);border-radius:16px;background:var(--b-card);padding:14px}
+.library .lib-side .ftoggle{display:none}
+.library .fbody{display:grid;gap:14px}
+.library .fbody input[type=search],.library .fbody select{width:100%}
+.library .fbody input[type=search]{font-size:.84rem}
+.library .fbody label{display:grid;gap:4px}
+.library .fgroup{display:grid;gap:2px}
+.library .fgroup .hd5{margin-bottom:4px}
+.library .kind{display:flex;justify-content:space-between;align-items:center;border:0;background:transparent;border-radius:10px;padding:7px 10px;font:inherit;font-size:.9rem;color:var(--b-fg);text-align:left}
+.library .kind small{color:var(--b-dim);font-variant-numeric:tabular-nums}
+.library .kind:hover{background:var(--b-sunk)}
+.library .kind.on{background:var(--on-bg,var(--b-fg));color:var(--on-fg,var(--b-bg));font-weight:700}
+.library .kind.on small{color:inherit;opacity:.75}
+.library .lib-top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
+.library .lib-top p{margin:0}
+.library .sortby{display:flex;align-items:center;gap:8px;font-size:.8rem;color:var(--b-dim)}
+@media (max-width:760px){
+  .library .lib-layout{grid-template-columns:minmax(0,1fr);gap:12px}
+  .library .lib-side{position:static;padding:10px}
+  .library .lib-side .ftoggle{display:block;width:100%}
+  .library .lib-side:not(.open) .fbody{display:none}
+  .library .lib-side.open .fbody{margin-top:12px}
+}
 .library .lib-list{display:grid;gap:6px}
 .library .lib-row{border:1px solid var(--b-line);border-radius:12px;background:var(--b-bg);padding:8px 10px}
 .library .lib-row.open{border-color:var(--b-fg)}
@@ -216,3 +238,15 @@
 .library .lib-add label{display:grid;gap:2px;font-size:.74rem;color:var(--b-dim)}
 .library .lib-edit p{margin:0}
 @media (max-width:700px){.library .lib-main{flex-wrap:wrap}.library .acts{width:100%;justify-content:flex-end}.library .lib-edit{margin-left:0}}
+
+/* Rename in place (ui/EditableTitle.tsx) */
+.etitle{display:flex;align-items:baseline;gap:4px;min-width:0}
+.etitle>b,.etitle>h4{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
+.etitle .ren{flex:none;border:0;background:transparent;color:var(--b-dim);padding:2px 4px;border-radius:6px;opacity:.6;line-height:0}
+.etitle:hover .ren,.etitle .ren:focus-visible{opacity:1;color:var(--b-fg)}
+@media (pointer:coarse){.etitle .ren{opacity:1}}
+.retitle{width:100%;min-width:0;box-sizing:border-box;font:inherit;border:1px solid var(--b-fg);border-radius:8px;padding:3px 8px;background:var(--b-bg);color:var(--b-fg)}
+.retitle.h4{font-size:1.1rem;font-weight:700}
+.retitle.b{font-size:.92rem;font-weight:700}
+.dt .etitle.h4{margin:0 0 2px}
+.dt .etitle.h4 h4{white-space:normal}

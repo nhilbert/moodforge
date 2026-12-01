@@ -17,6 +17,7 @@ import type { Setup } from "../store/db";
 import { labelServerCopy, syncPlays, type Health } from "../store/server";
 import type { NavSlot } from "../main";
 import { GenerateButton } from "./Generate";
+import { EditableTitle } from "./EditableTitle";
 import { ICONS, padIcon } from "./icons";
 import { ask } from "./Confirm";
 
@@ -587,21 +588,21 @@ function TrackDetail({ c }: { c: Ctx }) {
   const [note, setNote] = useState("");
   useEffect(() => { setEditing(false); setNote(""); }, [id]);
   /** Labels change in this browser and, when the server has the file, in the shared library too. */
-  const label = async (patch: Pick<Asset, "vocals" | "moods">) => {
+  const label = async (patch: Partial<Pick<Asset, "vocals" | "moods" | "title">>) => {
     if (!a) return;
     await c.lib.update({ ...a, ...patch });
     if (!c.srv || !a.sha256) return;
     try {
-      const r = await labelServerCopy(a.sha256, { vocals: patch.vocals ?? a.vocals, moods: patch.moods ?? a.moods });
+      const r = await labelServerCopy(a.sha256, patch);
       setNote(r ? "" : "Changed in this browser. The server library has no copy of this file.");
     } catch {
-      setNote("Changed in this browser. The server library could not be updated; library matches still use the old labels.");
+      setNote("Changed in this browser. The server library could not be updated; it still has the old name and labels.");
     }
   };
   return (
     <div class="dt">
       <span class="hd5" style={{ color: "var(--c-music)" }}>Music · {sel.k === "opener" ? "fight opener" : STATE_LABEL[sel.state]}</span>
-      <h4>{a?.title ?? "File missing"}</h4>
+      {a ? <EditableTitle as="h4" value={a.title} onSave={(title) => label({ title })} label="Rename this piece" /> : <h4>File missing</h4>}
       {a ? (
         <>
           <dl class="kv">

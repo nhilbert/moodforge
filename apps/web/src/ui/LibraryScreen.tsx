@@ -13,6 +13,7 @@ import type { Setup } from "../store/db";
 import { assetsOfKind, download, fileUrl, labelServerCopy, type Health } from "../store/server";
 import { mutateStored } from "./ScenesScreen";
 import { Problem } from "./Problem";
+import { EditableTitle } from "./EditableTitle";
 
 type Group = "all" | "music" | "ambience" | "fx";
 const GROUPS: Record<Exclude<Group, "all">, AssetKind[]> = {
@@ -22,6 +23,12 @@ const GROUP_LABEL: Record<Group, string> = { all: "Everything", music: "Music", 
 const KIND_LABEL: Record<AssetKind, string> = { music: "music", stinger: "stinger", ambience_bed: "ambience background", ambience_spot: "ambience spot", fx: "sound" };
 const VOCALS: [Vocals, string][] = [["none", "Instrumental"], ["wordless", "Wordless choir"], ["lyrics", "Lyrics"]];
 const PAGE = 60;
+
+type Sort = "new" | "old" | "az" | "za" | "long" | "short" | "used";
+const SORTS: [Sort, string][] = [
+  ["new", "newest first"], ["old", "oldest first"], ["az", "name A–Z"], ["za", "name Z–A"],
+  ["long", "longest first"], ["short", "shortest first"], ["used", "most used in scenes"],
+];
 
 interface Entry {
   key: string;
@@ -34,6 +41,7 @@ interface Entry {
 }
 
 const mmss = (ms?: number) => { if (!ms) return ""; const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const isMusicGroup = (g: Group) => g === "music" || g === "all";
 const groupOf = (k: AssetKind): Exclude<Group, "all"> => (k === "music" || k === "stinger" ? "music" : k === "fx" ? "fx" : "ambience");
 
 /** Which game state a music track was made for: its role, kind or state tag. */
@@ -70,6 +78,8 @@ export function LibraryScreen({ lib, setup, save, srv }: {
   const [where, setWhere] = useState<"" | "browser" | "server">("");
   const [use, setUse] = useState<"" | "used" | "unused">("");
   const [limit, setLimit] = useState(PAGE);
+  const [sort, setSort] = useState<Sort>("new");
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [open, setOpen] = useState<{ key: string; what: "add" | "labels" } | null>(null);
   const [err, setErr] = useState<unknown>(null);
   const [playing, setPlaying] = useState<string | null>(null);
@@ -109,8 +119,21 @@ export function LibraryScreen({ lib, setup, save, srv }: {
     if (use === "unused" && u) return false;
     const text = [a.title, a.description ?? "", ...(a.moods ?? []), ...(a.tags ?? []), a.category ?? ""].join(" ").toLowerCase();
     return words.every((w) => text.includes(w)) && (!!local || !!s);
-  }).sort((x, y) => y.a.created_at.localeCompare(x.a.created_at));
+  });
+  const nUsed = (e: Entry) => (e.local ? used.get(e.local.id)?.length ?? 0 : 0);
+  const byName = (x: Entry, y: Entry) => x.a.title.localeCompare(y.a.title, undefined, { numeric: true, sensitivity: "base" });
+  const byNew = (x: Entry, y: Entry) => y.a.created_at.localeCompare(x.a.created_at);
+  list.sort(
+    sort === "old" ? (x, y) => -byNew(x, y)
+    : sort === "az" ? byName
+    : sort === "za" ? (x, y) => -byName(x, y)
+    : sort === "long" ? (x, y) => (y.a.duration_ms ?? 0) - (x.a.duration_ms ?? 0) || byName(x, y)
+    : sort === "short" ? (x, y) => (x.a.duration_ms ?? Infinity) - (y.a.duration_ms ?? Infinity) || byName(x, y)
+    : sort === "used" ? (x, y) => nUsed(y) - nUsed(x) || byName(x, y)
+    : byNew,
+  );
 
+  const active = [q.trim(), mood, isMusicGroup(group) ? state : "", where, use].filter(Boolean).length;
   const counts = { all: entries.length, browser: entries.filter((e) => e.local).length, serverOnly: entries.filter((e) => !e.local).length };
   const isMusic = group === "music" || group === "all";
 
@@ -130,12 +153,12 @@ export function LibraryScreen({ lib, setup, save, srv }: {
   /** This browser's copy, downloaded from the server when there is none yet. */
   const localCopy = async (e: Entry) => e.local ?? download(lib, e.server!);
 
-  const label = async (e: Entry, patch: Pick<Asset, "vocals" | "moods">) => {
+  const label = async (e: Entry, patch: Partial<Pick<Asset, "vocals" | "moods" | "title">>) => {
     try {
       if (e.local) await lib.update({ ...e.local, ...patch });
       if (e.server?.sha256 || e.local?.sha256) {
         const sha = (e.server?.sha256 ?? e.local?.sha256)!;
-        const got = await labelServerCopy(sha, { vocals: patch.vocals ?? e.a.vocals, moods: patch.moods ?? e.a.moods });
+        const got = await labelServerCopy(sha, patch);
         if (got) setServer((l) => l?.map((x) => (x.id === got.id ? got : x)) ?? l);
       }
     } catch (x) { setErr(x); }
@@ -154,47 +177,65 @@ export function LibraryScreen({ lib, setup, save, srv }: {
       {!offline && server === null && <p class="hint">Loading the server library…</p>}
       <Problem err={err} onDismiss={() => setErr(null)} />
 
-      <div class="lib-filters">
-        <div class="mode seg4" role="group" aria-label="Kind">
-          {(["music", "ambience", "fx", "all"] as Group[]).map((g) => (
-            <button key={g} class={group === g ? "on" : ""} aria-pressed={group === g} onClick={() => { setGroup(g); reset(); }}>{GROUP_LABEL[g]}</button>
-          ))}
-        </div>
-        <input type="search" placeholder="Search titles, prompts and tags" aria-label="Search the library" value={q} onInput={(e) => { setQ((e.target as HTMLInputElement).value); reset(); }} />
-        {isMusic && (
-          <>
-            <label><span>Mood</span>
-              <select value={mood} onChange={(e) => { setMood((e.target as HTMLSelectElement).value); reset(); }}>
-                <option value="">any</option>
-                <option value="none">no mood yet</option>
-                {MUSIC_MOODS.map((m) => <option key={m}>{m}</option>)}
+      <div class="lib-layout">
+        <aside class={`lib-side ${filtersOpen ? "open" : ""}`} aria-label="Filters">
+          <button class="ftoggle btn" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(!filtersOpen)}>
+            Filters{active ? ` · ${active} on` : ""} {filtersOpen ? "▴" : "▾"}
+          </button>
+          <div class="fbody">
+            <input type="search" placeholder="Search names, prompts, tags" aria-label="Search the library" value={q} onInput={(e) => { setQ((e.target as HTMLInputElement).value); reset(); }} />
+            <div class="fgroup" role="group" aria-label="Kind">
+              <span class="hd5">Kind</span>
+              {(["music", "ambience", "fx", "all"] as Group[]).map((g) => (
+                <button key={g} class={`kind ${group === g ? "on" : ""}`} aria-pressed={group === g} onClick={() => { setGroup(g); reset(); }}>
+                  <span>{GROUP_LABEL[g]}</span><small>{g === "all" ? entries.length : entries.filter((e) => GROUPS[g].includes(e.a.kind)).length}</small>
+                </button>
+              ))}
+            </div>
+            {isMusic && (
+              <>
+                <label><span class="hd5">Mood</span>
+                  <select value={mood} onChange={(e) => { setMood((e.target as HTMLSelectElement).value); reset(); }}>
+                    <option value="">any</option>
+                    <option value="none">no mood yet</option>
+                    {MUSIC_MOODS.map((m) => <option key={m}>{m}</option>)}
+                  </select>
+                </label>
+                <label><span class="hd5">Made for</span>
+                  <select value={state} onChange={(e) => { setState((e.target as HTMLSelectElement).value); reset(); }}>
+                    <option value="">any state</option>
+                    {GAME_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+                  </select>
+                </label>
+              </>
+            )}
+            <label><span class="hd5">Where</span>
+              <select value={where} onChange={(e) => { setWhere((e.target as HTMLSelectElement).value as typeof where); reset(); }}>
+                <option value="">anywhere</option>
+                <option value="browser">in this browser</option>
+                <option value="server">only in the server library</option>
               </select>
             </label>
-            <label><span>Made for</span>
-              <select value={state} onChange={(e) => { setState((e.target as HTMLSelectElement).value); reset(); }}>
-                <option value="">any state</option>
-                {GAME_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
+            <label><span class="hd5">In scenes</span>
+              <select value={use} onChange={(e) => { setUse((e.target as HTMLSelectElement).value as typeof use); reset(); }}>
+                <option value="">used or not</option>
+                <option value="used">used in a scene</option>
+                <option value="unused">in no scene</option>
               </select>
             </label>
-          </>
-        )}
-        <label><span>Where</span>
-          <select value={where} onChange={(e) => { setWhere((e.target as HTMLSelectElement).value as typeof where); reset(); }}>
-            <option value="">anywhere</option>
-            <option value="browser">in this browser</option>
-            <option value="server">only in the server library</option>
-          </select>
-        </label>
-        <label><span>In scenes</span>
-          <select value={use} onChange={(e) => { setUse((e.target as HTMLSelectElement).value as typeof use); reset(); }}>
-            <option value="">used or not</option>
-            <option value="used">used in a scene</option>
-            <option value="unused">in no scene</option>
-          </select>
-        </label>
-      </div>
+            {active > 0 && <button class="lnk start" onClick={() => { setQ(""); setMood(""); setState(""); setWhere(""); setUse(""); reset(); }}>Clear filters</button>}
+          </div>
+        </aside>
 
-      <p class="muted small">{list.length === entries.length ? `${list.length} files` : `${list.length} of ${entries.length} files`}, newest first</p>
+        <section class="lib-col">
+          <div class="lib-top">
+            <p class="muted small">{list.length === entries.length ? `${list.length} files` : `${list.length} of ${entries.length} files`}</p>
+            <label class="sortby"><span>Sort</span>
+              <select value={sort} onChange={(e) => { setSort((e.target as HTMLSelectElement).value as Sort); reset(); }}>
+                {SORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </label>
+          </div>
       <div class="lib-list">
         {list.slice(0, limit).map((e) => {
           const a = e.a;
@@ -206,7 +247,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
               <div class="lib-main">
                 <button class="play" aria-label={`${playing === e.key ? "Stop" : "Listen to"} ${a.title}`} onClick={() => void listen(e)}>{playing === e.key ? "■" : "▶"}</button>
                 <div class="nm" title={a.description || a.title}>
-                  <b>{a.title}</b>
+                  <EditableTitle value={a.title} onSave={(title) => label(e, { title })} label="Rename" />
                   <small>
                     {[KIND_LABEL[a.kind], a.role === "opener" ? "fight opener" : st ? `for ${st}` : "", mmss(a.duration_ms),
                       groupOf(a.kind) === "music" ? VOCALS.find(([v]) => v === (a.vocals ?? "none"))![1] : a.category ?? "",
@@ -255,7 +296,9 @@ export function LibraryScreen({ lib, setup, save, srv }: {
         })}
         {!list.length && <p class="muted">{entries.length ? "Nothing matches these filters." : "The library is empty. Generate or import sounds on the Scenes page."}</p>}
       </div>
-      {list.length > limit && <button class="btn" onClick={() => setLimit(limit + PAGE)}>Show {Math.min(PAGE, list.length - limit)} more</button>}
+          {list.length > limit && <button class="btn" onClick={() => setLimit(limit + PAGE)}>Show {Math.min(PAGE, list.length - limit)} more</button>}
+        </section>
+      </div>
     </div>
   );
 }
