@@ -154,7 +154,7 @@ let editQueue: Promise<unknown> = Promise.resolve();
  * generation that ends after the game master left the screen or changed other scenes adds its
  * music without undoing what happened in between.
  */
-function mutateStored(fallback: Setup, save: (s: Setup) => Promise<void>, f: (s: Setup) => void): Promise<void> {
+export function mutateStored(fallback: Setup, save: (s: Setup) => Promise<void>, f: (s: Setup) => void): Promise<void> {
   const run = editQueue.then(async () => {
     const next: Setup = structuredClone((await db.setup.get()) ?? fallback);
     f(next);

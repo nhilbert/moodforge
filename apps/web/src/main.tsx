@@ -8,6 +8,7 @@ import { LiveScreen } from "./ui/LiveScreen";
 import { ScenesScreen } from "./ui/ScenesScreen";
 import { PrepScreen } from "./ui/PrepScreen";
 import { SettingsScreen } from "./ui/SettingsScreen";
+import { LibraryScreen } from "./ui/LibraryScreen";
 import { Nav, type Screen } from "./ui/Nav";
 import "./ui/prep.css";
 import "./ui/app.css";
@@ -70,6 +71,7 @@ function App() {
     return <PrepScreen lib={lib} setup={setup} save={save} nav={nav} onManual={() => setScreen("setup")}
       onLive={(sceneId?: string) => { if (sceneId) void ctrl.setScene(sceneId); toLive(); }} />;
   if (screen === "setup") return <ScenesScreen lib={lib} setup={setup} save={save} nav={nav} srv={srv ?? null} />;
+  if (screen === "library") return <>{nav()}<LibraryScreen lib={lib} setup={setup} save={save} srv={srv ?? null} /></>;
   if (screen === "settings")
     return <>{nav()}<SettingsScreen lib={lib} setup={setup} save={save} persisted={persisted} onServer={setSrv} ctrl={ctrl} /></>;
   return <LiveScreen c={ctrl} nav={nav} adventureId={setup.adventure_id} onSetup={() => setScreen("prep")} />;

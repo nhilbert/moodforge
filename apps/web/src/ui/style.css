@@ -141,7 +141,9 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 .pad.hit{background:var(--c-fx);color:#fff;border-color:var(--c-fx)}
 .pad.empty{border-style:dashed;color:var(--b-dim);font-weight:400}
 .padbar{display:flex;justify-content:space-between;align-items:baseline;gap:8px;min-height:1.4em;font-size:.8rem;margin-bottom:6px}
-.padbar .lnk.on{font-weight:700}
+.side-h{align-items:center}
+.side-h .hico{margin-left:auto;width:32px;height:32px;padding:0;display:grid;place-items:center;border-radius:50%;text-transform:none;letter-spacing:0}
+.side-h .hico.on{background:var(--c-fx);color:#fff;border-color:var(--c-fx)}
 .pads.editing{grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(52px,auto)}
 .pad.edit{cursor:grab;align-items:center;gap:8px;padding:6px 8px}
 .pad.edit .pi{width:30px;height:30px}

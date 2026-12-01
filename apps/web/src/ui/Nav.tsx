@@ -1,16 +1,16 @@
-// The app bar on every screen: what is loaded, the four places to go (Play, Adventure, Scenes,
+// The app bar on every screen: what is loaded, the places to go (Play, Adventure, Scenes, Library,
 // Settings), the server state and the screen's own actions (on the live screen: Silence). On a
 // phone the tabs and the server state fold into a menu (☰); the actions stay visible.
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import { Map as MapIcon, Play, ScrollText, Settings } from "lucide-preact";
+import { Library as LibraryIcon, Map as MapIcon, Play, ScrollText, Settings } from "lucide-preact";
 import type { Health } from "../store/server";
 
-export type Screen = "live" | "prep" | "setup" | "settings";
+export type Screen = "live" | "prep" | "setup" | "library" | "settings";
 
 // Icons only; the label shows on hover or focus (and beside the icon in the phone menu).
-const TABS: [Screen, string, typeof Play][] = [["live", "Play", Play], ["prep", "Adventure", ScrollText], ["setup", "Scenes", MapIcon], ["settings", "Settings", Settings]];
+const TABS: [Screen, string, typeof Play][] = [["live", "Play", Play], ["prep", "Adventure", ScrollText], ["setup", "Scenes", MapIcon], ["library", "Library", LibraryIcon], ["settings", "Settings", Settings]];
 
 export function Nav({ screen, title, sub, srv, onNav, children }: {
   screen: Screen;

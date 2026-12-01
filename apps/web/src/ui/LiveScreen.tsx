@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { Check, Pencil } from "lucide-preact";
 import {
   DEFAULT_MOODS, PRESETS, gainToDisplay, TRIANGLE, everyText, toPoint, toWeights,
   type AmbienceElement, type GameState, type Weights,
@@ -29,6 +30,8 @@ const I = {
 export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController; nav: NavSlot; adventureId?: string; onSetup: () => void }) {
   const [, force] = useState(0);
   const [moodOpen, setMoodOpen] = useState(false);
+  const [fxEdit, setFxEdit] = useState(false);
+  useEffect(() => setFxEdit(false), [c.s.sceneId]);
   const [sessionStart] = useState(Date.now());
   // Phone and tablet: which of the three pages shows (0 ambience, 1 balance, 2 sounds); starts on balance.
   const [page, setPage] = useState(1);
@@ -174,8 +177,16 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
           <section class="lpage p-bal"><Mixer c={c} levels={lv} /></section>
           <section class="lpage p-fx">
             <div class="card fill side">
-              <div class="side-h">Sounds</div>
-              <div class="sbody"><Sounds c={c} adventureId={adventureId} /></div>
+              <div class="side-h">Sounds
+                {sc.pads.some((p) => p.asset_id) || fxEdit ? (
+                  <button class={`ib hico ${fxEdit ? "on" : ""}`} onClick={() => setFxEdit(!fxEdit)}
+                    aria-label={fxEdit ? "Done editing the sound list" : "Edit the sound list"} aria-pressed={fxEdit}
+                    title={fxEdit ? "Done" : "Edit list: reorder, replace, remove"}>
+                    {fxEdit ? <Check size={18} aria-hidden /> : <Pencil size={17} aria-hidden />}
+                  </button>
+                ) : null}
+              </div>
+              <div class="sbody"><Sounds c={c} adventureId={adventureId} editing={fxEdit} /></div>
             </div>
           </section>
         </div>
@@ -279,26 +290,23 @@ function Mixer({ c, levels }: { c: LiveController; levels: Weights }) {
   );
 }
 
-function Sounds({ c, adventureId }: { c: LiveController; adventureId?: string }) {
+function Sounds({ c, adventureId, editing }: { c: LiveController; adventureId?: string; editing: boolean }) {
   const sc = c.current!;
   const flash = c.t.flash && Date.now() - c.t.flash.at < 600 ? c.t.flash.key : 0;
-  const [editing, setEditing] = useState(false);
   const [replacing, setReplacing] = useState<number | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
-  useEffect(() => { setEditing(false); setReplacing(null); }, [sc.id]);
+  useEffect(() => { setReplacing(null); }, [sc.id, editing]);
   // Keys 1 to 8 always show (empty or not); sounds after them follow without a key.
   const pads = [...sc.pads].sort((a, b) => a.key - b.key);
   const n = Math.max(PAD_KEYS, pads.length);
   const at = (pos: number) => pads.find((p) => p.key === pos);
   const target = replacing ? at(replacing) : undefined;
   const drop = (to: number) => { if (drag && drag !== to) void c.movePad(drag, to); setDrag(null); };
-  const hasSounds = pads.some((p) => p.asset_id);
   return (
     <>
-      <div class="padbar">
-        <span class="muted">{editing ? "Drag to reorder, or use the arrows." : pads.length > PAD_KEYS ? `Keys 1–${PAD_KEYS}, the rest by click` : ""}</span>
-        {(hasSounds || editing) && <button class={`lnk ${editing ? "on" : ""}`} onClick={() => { setEditing(!editing); setReplacing(null); }}>{editing ? "Done" : "Edit list"}</button>}
-      </div>
+      {(editing || pads.length > PAD_KEYS) && (
+        <div class="padbar"><span class="muted">{editing ? "Drag to reorder, or use the arrows." : `Keys 1–${PAD_KEYS}, the rest by click`}</span></div>
+      )}
       <div class={`pads ${editing ? "editing" : ""}`}>
         {Array.from({ length: n }, (_, i) => {
           const pos = i + 1;
