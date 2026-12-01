@@ -73,6 +73,16 @@ flowchart LR
 - **Local store**: IndexedDB for metadata, LiveState and offline-queued feedback and play events; OPFS (Origin Private
   File System) for audio files of prepared sessions. `navigator.storage.persist()` on first start, result visible in
   settings.
+- **Scenes in step across devices** (2026-12-01): each browser keeps and edits its own copy of the scenes, so play
+  never waits for the network; the server keeps one scenes document per adventure (`GET`/`PUT /api/scenes/:adventure`,
+  files named by content hash, a save names the version it builds on and is refused with 409 when another device saved
+  in between). A sync (`apps/web/src/store/sceneSync.ts`) merges three-way against what browser and server last agreed
+  on (`packages/domain/src/sync.ts`): what one side changed is taken from it; where both changed the same part, added
+  items stay from both and single values take this device's; with no common base nothing is deleted. Files a browser
+  lacks are listed at once (`Asset.remote`) and fetched in the background or the moment they are needed. It runs after
+  every change, when the app comes to the front, and once a minute. "Open live screen" no longer rebuilds scenes that
+  exist: it syncs, then adds only what is new in the plan (`mergeBuiltScenes`, `Scene.plan_seen`). Scenes that belong to
+  no adventure, and the test-tone demo, stay in their browser.
 - **Prepare session**: downloads the SessionManifest's files via presigned URLs and shows "42/42 files local".
   Precache, not runtime cache, because media byte-range requests bypass runtime caching (foundations report
   section 9).

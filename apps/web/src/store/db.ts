@@ -1,5 +1,6 @@
 // Local store (architecture.md, "Local store"): IndexedDB for metadata and the session
-// event log, OPFS (Origin Private File System) for audio files. Nothing leaves the browser.
+// event log, OPFS (Origin Private File System) for audio files. This copy is what plays; the
+// scenes of an adventure are also kept in step with the server (store/sceneSync.ts).
 
 import type { Asset, LoggedEvent, Scene } from "@moodforge/domain";
 

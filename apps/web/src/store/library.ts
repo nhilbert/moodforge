@@ -34,9 +34,73 @@ export class Library {
   /** Where the sound of a music file ends, in seconds; undefined when not measured. */
   end(id: string) { const ms = this.map.get(id)?.audible_end_ms; return ms ? ms / 1000 : undefined; }
 
+  /** Set by the app: downloads a file of the server library, found by its content hash. */
+  fetcher: ((a: Asset) => Promise<Blob>) | null = null;
+  private fetching = new Map<string, Promise<Blob | undefined>>();
+
+  /** The file of an asset. One this browser only lists (`remote`) is fetched from the server library now. */
   async blob(id: string) {
     const a = this.map.get(id);
-    return a ? db.files.get(a.file) : undefined;
+    if (!a) return undefined;
+    const have = await db.files.get(a.file);
+    if (have || !a.remote) return have;
+    return this.fetchRemote(a);
+  }
+
+  /** Several askers share one download; a failed one (offline, no room) can be tried again later. */
+  private fetchRemote(a: Asset): Promise<Blob | undefined> {
+    const running = this.fetching.get(a.id);
+    if (running) return running;
+    const run = (async () => {
+      if (!this.fetcher) return undefined;
+      try {
+        const blob = await this.fetcher(a);
+        await db.files.put(a.file, blob);
+        const next: Asset = { ...(this.map.get(a.id) ?? a), bytes: blob.size };
+        delete next.remote;
+        if (next.loudness_lufs === undefined || (isMusic(next) && next.audible_end_ms === undefined)) {
+          const m = await probe(blob);
+          next.loudness_lufs ??= m.lufs;
+          if (isMusic(next)) next.audible_end_ms ??= m.end_ms ?? 0;
+        }
+        await this.update(next);
+        return blob;
+      } catch {
+        return undefined;
+      } finally {
+        this.fetching.delete(a.id);
+      }
+    })();
+    this.fetching.set(a.id, run);
+    return run;
+  }
+
+  /**
+   * Lists a file of the server library that this browser does not hold yet, so scenes can refer to
+   * it at once; the file itself comes when it is first needed. Returns the copy already here, if any.
+   */
+  async placeholder(server: Asset): Promise<Asset> {
+    const have = server.sha256 ? this.all().find((x) => x.sha256 === server.sha256) : undefined;
+    if (have) return have;
+    const id = newId();
+    const { provenance: _p, object_key: _o, ...meta } = server;
+    const a: Asset = { ...meta, id, file: `${id}.${server.format}`, status: "active", remote: true };
+    await db.assets.put(a);
+    this.map.set(id, a);
+    this.changed();
+    return a;
+  }
+
+  /** Fetches those of the given files that are still only listed, one after another. Returns how many could not be fetched. */
+  async fetchAll(ids: string[], progress?: (done: number, total: number) => void): Promise<number> {
+    const todo = [...new Set(ids)].map((id) => this.map.get(id)).filter((a): a is Asset => !!a?.remote);
+    let failed = 0;
+    for (const [i, a] of todo.entries()) {
+      progress?.(i, todo.length);
+      if (!(await this.blob(a.id))) failed++;
+    }
+    if (todo.length) progress?.(todo.length, todo.length);
+    return failed;
   }
 
   async add(blob: Blob, kind: AssetKind, title: string, source: Asset["source"], extra: Partial<Asset> = {}): Promise<Asset> {

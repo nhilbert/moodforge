@@ -55,7 +55,12 @@ First start opens the **prep view**:
 **Plan again** keeps the ids of everything that stays, your edited descriptions and statuses, and generated files.
 
 The **Scenes** tab builds and edits scenes by hand: start from a type, a copy or empty, then add music, ambience
-parts and sounds from this browser's library, your own files, or the server (find or generate).
+parts and sounds from your library (this browser and the server library), your own files, or by generating.
+
+Scenes of an adventure are kept in step across your devices: what you change on the laptop (music, ambience parts,
+sound keys, names) shows up on the phone and the other way round, merged so that nothing added on either side is lost.
+Files a device does not have yet are fetched in the background or when they are first needed. **Open live screen**
+adds what is new in the plan to the scenes and leaves your changes alone.
 
 **Settings** holds the server address and token, shows which keys the server has, the monthly budget and the
 defaults for new adventures, and has the test-tone demo (three scenes rendered in the browser, about 20 MB):

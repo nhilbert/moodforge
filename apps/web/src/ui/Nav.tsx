@@ -6,13 +6,16 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { Library as LibraryIcon, Map as MapIcon, Play, ScrollText, Settings } from "lucide-preact";
 import type { Health } from "../store/server";
+import type { SyncStatus } from "../store/sceneSync";
 
 export type Screen = "live" | "prep" | "setup" | "library" | "settings";
 
 // Icons only; the label shows on hover or focus (and beside the icon in the phone menu).
 const TABS: [Screen, string, typeof Play][] = [["live", "Play", Play], ["prep", "Adventure", ScrollText], ["setup", "Scenes", MapIcon], ["library", "Library", LibraryIcon], ["settings", "Settings", Settings]];
 
-export function Nav({ screen, title, sub, srv, onNav, children }: {
+export function Nav({ screen, title, sub, srv, sync, onNav, children }: {
+  /** Scenes kept in step across devices: shown while it works, waits for the server or failed. */
+  sync?: SyncStatus;
   screen: Screen;
   /** What the live screen holds (adventure or setup name). */
   title: string;
@@ -52,6 +55,12 @@ export function Nav({ screen, title, sub, srv, onNav, children }: {
       <div class="ttl"><b>{title}</b>{sub}</div>
       <div class="nav-tabs">{tabs}</div>
       <div class="topright">
+        {sync && sync.state !== "off" && sync.state !== "idle" && (
+          <span class={`syncst ${sync.state}`} role="status" title={sync.text}>
+            {sync.state === "syncing" || sync.state === "fetching" ? <span class="spin" aria-hidden="true" /> : <span aria-hidden="true">⚠</span>}
+            <span class="lbl">{sync.state === "syncing" ? "" : sync.text}</span>
+          </span>
+        )}
         {children}
         <button class={`ic srv ${state[0]}`} aria-label={`${state[1]}: server settings`} onClick={() => go("settings")}><span class="dot" /><span class="tip" aria-hidden="true">{state[1]}</span></button>
       </div>

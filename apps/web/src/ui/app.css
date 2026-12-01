@@ -274,3 +274,10 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .vset{display:grid;gap:4px}
 .hit.sub{margin-left:18px;border-style:dashed}
 .hit .nm small .lnk{font-size:inherit;padding:0}
+
+/* Scenes in step across devices: a small note in the app bar while it works or waits (ui/Nav.tsx) */
+.syncst{display:inline-flex;align-items:center;gap:6px;font-size:.74rem;color:var(--b-dim);max-width:260px;white-space:nowrap;overflow:hidden}
+.syncst .lbl{overflow:hidden;text-overflow:ellipsis}
+.syncst .spin{width:12px;height:12px;--mc:var(--b-dim)}
+.syncst.waiting,.syncst.error{color:#d9b34a}
+@media (max-width:860px){.syncst .lbl{display:none}}

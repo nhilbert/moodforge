@@ -468,7 +468,16 @@ export class LiveController {
    */
   async addPart(el: AmbienceElement) {
     const part: AmbienceElement = { ...el, id: newId(), default_on: true };
-    this.s.extra = [...this.s.extra, part];
+    // It joins the running background in its scene and is saved there, so it stays and reaches the other devices.
+    const owner = this.scene(this.s.scapeSceneId) ?? this.current;
+    const scape = owner?.soundscapes.find((x) => x.id === this.s.soundscapeId) ?? owner?.soundscapes[0];
+    if (owner && scape) {
+      scape.elements = [...scape.elements, part];
+      void this.saveScene(owner.id, (s) => {
+        const sp = s.soundscapes.find((x) => x.id === scape.id) ?? s.soundscapes[0];
+        if (sp && !sp.elements.some((e) => e.id === part.id)) sp.elements.push(part);
+      });
+    } else this.s.extra = [...this.s.extra, part];
     this.s.elOn[part.id] = true;
     this.toast(`${part.label} added, fading in`);
     this.changed();

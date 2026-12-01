@@ -9,3 +9,4 @@ export * from "./generation";
 export * from "./plan";
 export * from "./categories";
 export * from "./text";
+export * from "./sync";

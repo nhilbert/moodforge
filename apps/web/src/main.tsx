@@ -15,11 +15,15 @@ import "./ui/app.css";
 import "./ui/starlight.css";
 import { encodeWav } from "./audio/testtones";
 import { ConfirmHost } from "./ui/Confirm";
-import { health, type Health } from "./store/server";
+import { fetchLibraryFile, health, type Health } from "./store/server";
+import { SceneSync, type SyncStatus } from "./store/sceneSync";
 import type { ComponentChildren } from "preact";
 
 const lib = new Library();
 const ctrl = new LiveController(lib);
+// Files a browser only lists (from scenes synced from another device) are fetched from the server library.
+lib.fetcher = fetchLibraryFile;
+const sync = new SceneSync(lib);
 // Exposed for the browser smoke test and for poking at the engine from devtools.
 (window as unknown as { moodforge: unknown }).moodforge = { lib, ctrl, encodeWav };
 
@@ -32,6 +36,7 @@ function App() {
   const [screen, setScreen] = useState<Screen | "live">("live");
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const [srv, setSrv] = useState<Health | null | undefined>(undefined);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(sync.status);
 
   useEffect(() => {
     void (async () => {
@@ -39,12 +44,24 @@ function App() {
       const s = (await db.setup.get()) ?? { id: "current", name: "My adventure", scenes: [] };
       ctrl.setScenes(s.scenes);
       setSetup(s);
-      // A pad filled on the live screen is saved by the controller; keep this copy in step.
-      ctrl.onSetupSaved = () => void db.setup.get().then((x) => x && setSetup(x));
+      // A pad filled on the live screen is saved by the controller; keep this copy in step, and the other devices.
+      ctrl.onSetupSaved = () => void db.setup.get().then((x) => { if (x) setSetup(x); sync.request(); });
+      // What a sync brings from another device is stored and shown like a change made here, without syncing again.
+      sync.apply = async (next) => { await db.setup.put(next); ctrl.setScenes(next.scenes); setSetup(next); };
+      sync.request(300);
       if (!s.scenes.length) setScreen("prep");
       setPersisted(await db.requestPersistence());
       void lib.measureMissing();
     })();
+  }, []);
+  // Sync when the app comes to the front or the network returns, and once a minute while it is open.
+  useEffect(() => {
+    const off = sync.onChange(() => setSyncStatus(sync.status));
+    const soon = () => { if (document.visibilityState === "visible") sync.request(200); };
+    document.addEventListener("visibilitychange", soon);
+    window.addEventListener("online", soon);
+    const every = setInterval(soon, 60_000);
+    return () => { off(); document.removeEventListener("visibilitychange", soon); window.removeEventListener("online", soon); clearInterval(every); };
   }, []);
   useEffect(() => {
     const go = (e: Event) => setScreen((e as CustomEvent<Screen>).detail);
@@ -58,17 +75,18 @@ function App() {
     await db.setup.put(s);
     ctrl.setScenes(s.scenes);
     setSetup(s);
+    sync.request();
   };
 
   if (!setup) return null;
   const toLive = () => { setScreen("live"); void ctrl.reloadAmbience(); };
   const loaded = setup.scenes.length ? `${setup.scenes.length} scene${setup.scenes.length === 1 ? "" : "s"} loaded` : "No scenes loaded";
   const nav: NavSlot = (actions, sub) => (
-    <Nav screen={screen} title={setup.scenes.length ? setup.name : "moodforge"} sub={sub ?? loaded} srv={srv}
+    <Nav screen={screen} title={setup.scenes.length ? setup.name : "moodforge"} sub={sub ?? loaded} srv={srv} sync={syncStatus}
       onNav={(s) => (s === "live" ? toLive() : setScreen(s))}>{actions}</Nav>
   );
   if (screen === "prep")
-    return <PrepScreen lib={lib} setup={setup} save={save} nav={nav} onManual={() => setScreen("setup")}
+    return <PrepScreen lib={lib} setup={setup} save={save} nav={nav} onManual={() => setScreen("setup")} syncNow={() => sync.now()}
       onLive={(sceneId?: string) => { if (sceneId) void ctrl.setScene(sceneId); toLive(); }} />;
   if (screen === "setup") return <ScenesScreen lib={lib} setup={setup} save={save} nav={nav} srv={srv ?? null} />;
   if (screen === "library") return <>{nav()}<LibraryScreen lib={lib} setup={setup} save={save} srv={srv ?? null} /></>;

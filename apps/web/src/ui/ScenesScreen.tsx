@@ -220,7 +220,7 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
           <div class="adv">
             <label class="hd5" for="advname">Adventure</label>
             <input id="advname" type="text" value={setup.name} onChange={(e) => void mutate((s) => { s.name = (e.target as HTMLInputElement).value; })} />
-            {setup.adventure_id && <span class="muted">Built from a planned adventure. Changes to the music are saved in its plan, so every device gets them. Other changes here stay in this browser for now.</span>}
+            {setup.adventure_id && <span class="muted">Built from a planned adventure. Changes here are kept in step with your other devices.</span>}
           </div>
           <div class="places">
             {setup.scenes.map((s) => (

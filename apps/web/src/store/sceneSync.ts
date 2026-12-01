@@ -1,0 +1,137 @@
+// Scenes in step across devices. Each browser keeps and edits its own copy (play never waits for
+// the network); the server keeps one document per adventure. A sync turns this browser's scenes
+// into that form (files named by content hash, own files uploaded first), merges them three-way
+// with the server's document against what both last agreed on (domain/sync.ts), saves the result
+// on the server and takes over here what came from other devices. Files this browser lacks are
+// listed at once and fetched in the background, or the moment they are needed.
+//
+// Only scenes that belong to an adventure are synced; scenes built from test tones are not.
+
+import { mapSceneAssets, mergeScenes, sceneAssets, type Asset, type Scene } from "@moodforge/domain";
+import * as db from "./db";
+import type { Library } from "./library";
+import { ApiError, scenesDoc, shareWithServer } from "./server";
+
+export interface SyncStatus {
+  /** off: nothing to sync · waiting: the server is not reachable, changes are sent later */
+  state: "off" | "idle" | "syncing" | "fetching" | "waiting" | "error";
+  text: string;
+}
+
+/** What this browser and the server last agreed on, per adventure. */
+interface Base { version: number; scenes: Scene[] }
+const baseKey = (id: string) => `moodforge.sync.${id}`;
+const readBase = (id: string): Base | null => { try { return JSON.parse(localStorage.getItem(baseKey(id)) ?? "null") as Base | null; } catch { return null; } };
+const writeBase = (id: string, b: Base) => { try { localStorage.setItem(baseKey(id), JSON.stringify(b)); } catch { /* no room or private mode: the next sync merges without a base, which only keeps more */ } };
+
+/** The same text for the same content, whatever order the fields were written in. */
+const canon = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) =>
+  x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x as object).filter(([, y]) => y !== undefined).sort(([a], [b]) => a.localeCompare(b))) : x);
+
+class NotSynced extends Error {}
+
+export class SceneSync {
+  status: SyncStatus = { state: "off", text: "" };
+  /** Set by the app: stores scenes that changed through a sync and shows them. */
+  apply: (s: db.Setup) => Promise<void> = async () => undefined;
+  private listeners = new Set<() => void>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private running: Promise<void> | null = null;
+  private again = false;
+
+  constructor(private lib: Library) {}
+
+  onChange(f: () => void) { this.listeners.add(f); return () => this.listeners.delete(f); }
+  private set(state: SyncStatus["state"], text: string) {
+    if (this.status.state === state && this.status.text === text) return;
+    this.status = { state, text };
+    for (const f of this.listeners) f();
+  }
+
+  /** Sync soon: after a change here, when the app comes to the front, and now and then. */
+  request(delayMs = 1500) {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => { this.timer = null; void this.now(); }, delayMs);
+  }
+
+  /** Sync now. Resolves when this browser and the server agree, or when it could not be done (see status). */
+  now(): Promise<void> {
+    if (this.running) { this.again = true; return this.running; }
+    this.running = this.rounds()
+      .catch((e) => this.set(e instanceof ApiError && e.code === "offline" ? "waiting" : "error",
+        e instanceof ApiError && e.code === "offline" ? "Server not reachable: changes here are sent when it is back" : `Sync failed: ${(e as Error).message}`))
+      .finally(() => { this.running = null; if (this.again) { this.again = false; this.request(300); } });
+    return this.running;
+  }
+
+  private async rounds() {
+    // A round starts over when another device saved in between or something changed here meanwhile.
+    for (let round = 0; round < 8; round++) {
+      const setup = await db.setup.get();
+      const id = setup?.adventure_id;
+      if (!setup || !id) { this.set("off", ""); return; }
+      this.set("syncing", "Syncing scenes…");
+      const snapshot = canon(setup.scenes);
+      let mine: Scene[];
+      try { mine = await this.portable(setup.scenes); } catch (e) { if (e instanceof NotSynced) { this.set("off", ""); return; } throw e; }
+      const remote = await scenesDoc.get(id);
+      const stored = readBase(id);
+      // A base newer than the server's document belongs to a document that is gone: start without one.
+      const base = stored && stored.version <= remote.version ? stored : null;
+
+      const merged = remote.scenes === null || (base && base.version === remote.version)
+        ? mine // nobody else saved since we last agreed: this browser's scenes are the news
+        : mergeScenes(base ? base.scenes : null, mine, remote.scenes);
+
+      let version = remote.version;
+      if (remote.scenes === null || canon(merged) !== canon(remote.scenes)) {
+        const r = await scenesDoc.put(id, remote.version, merged);
+        if ("conflict" in r) continue;
+        version = r.version;
+      }
+      if (canon(merged) !== canon(mine)) {
+        // Other devices changed something: take it over, unless this browser changed again meanwhile.
+        const now = await db.setup.get();
+        if (!now || now.adventure_id !== id || canon(now.scenes) !== snapshot) continue;
+        await this.apply({ ...now, scenes: await this.local(merged, remote.assets) });
+      }
+      writeBase(id, { version, scenes: merged });
+      await this.fetchFiles();
+      return;
+    }
+    this.set("error", "Sync did not settle; it tries again shortly");
+    this.request(20_000);
+  }
+
+  /** This browser's scenes with files named by content hash. Own files the server lacks are uploaded first. */
+  private async portable(scenes: Scene[]): Promise<Scene[]> {
+    const ids = new Set(scenes.flatMap((sc) => [...sceneAssets(sc), ...(sc.plan_seen ?? [])]));
+    for (const id of ids) {
+      const a = this.lib.get(id);
+      if (!a || a.sha256) continue;
+      if (a.source === "test_tone") throw new NotSynced();
+      this.set("syncing", `Uploading “${a.title}”…`);
+      await shareWithServer(this.lib, a);
+    }
+    return mapSceneAssets(scenes, (id) => this.lib.get(id)?.sha256 ?? null);
+  }
+
+  /** Synced scenes with this browser's ids. Files it does not hold are listed now and fetched later. */
+  private async local(scenes: Scene[], known: Asset[]): Promise<Scene[]> {
+    const here = new Map(this.lib.all().filter((a) => a.sha256).map((a) => [a.sha256!, a]));
+    const server = new Map(known.filter((a) => a.sha256).map((a) => [a.sha256!, a]));
+    for (const sha of new Set(scenes.flatMap((sc) => [...sceneAssets(sc), ...(sc.plan_seen ?? [])]))) {
+      const a = server.get(sha);
+      if (!here.has(sha) && a) here.set(sha, await this.lib.placeholder(a));
+    }
+    return mapSceneAssets(scenes, (sha) => here.get(sha)?.id ?? null);
+  }
+
+  /** Fetches the files the scenes use and this browser only lists, so play works without the network. */
+  private async fetchFiles() {
+    const setup = await db.setup.get();
+    const ids = (setup?.scenes ?? []).flatMap(sceneAssets);
+    const failed = await this.lib.fetchAll(ids, (done, total) => this.set("fetching", `Fetching sounds ${Math.min(done + 1, total)} of ${total}…`));
+    this.set(failed ? "waiting" : "idle", failed ? `${failed} sound${failed === 1 ? "" : "s"} not fetched yet: they come when the server is reachable` : "Scenes are in step with your other devices");
+  }
+}

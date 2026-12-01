@@ -63,6 +63,8 @@ export interface Asset {
   /** Library server only: content hash and object storage key (audio/<sha256>.<ext>). */
   sha256?: string;
   object_key?: string;
+  /** Browser only: the server library has this file and this browser does not yet; it is fetched when first needed. */
+  remote?: boolean;
   /** Library server only: how the file came about (provider, model, prompt, params, job id). */
   provenance?: Record<string, unknown>;
 }
@@ -117,6 +119,11 @@ export interface Scene {
   pads: FxPad[];
   /** Scenes reachable from here (places, not a sequence); the live screen offers them first. */
   routes?: string[];
+  /**
+   * Files of the adventure plan that were already put into this scene. A file listed here is not
+   * put in again when the scenes take over what is new in the plan, so what the GM removed stays out.
+   */
+  plan_seen?: string[];
 }
 
 export interface Session {

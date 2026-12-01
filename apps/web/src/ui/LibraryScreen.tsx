@@ -402,7 +402,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
                   <span class="tagrow">
                     {(a.moods ?? []).map((m) => <span key={m} class="tagc" style={{ "--mc": DEFAULT_MOODS[m] ?? "var(--b-dim)" }}>{m}</span>)}
                     {groupOf(a.kind) === "music" && !a.moods?.length && <span class="tagc v">no mood</span>}
-                    <span class={`where ${e.local ? "" : "srv"}`}>{e.local && e.server ? "browser + server" : e.local ? "this browser" : "server library"}</span>
+                    <span class={`where ${e.local && !e.local.remote ? "" : "srv"}`}>{e.local?.remote ? "server library, fetched when needed" : e.local && e.server ? "browser + server" : e.local ? "this browser" : "server library"}</span>
                     {scenes.length > 0 && <span class="muted">in {scenes.slice(0, 3).join(", ")}{scenes.length > 3 ? ` +${scenes.length - 3}` : ""}</span>}
                   </span>
                 </div>

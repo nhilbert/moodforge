@@ -4,11 +4,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
-  activeItems, buildScenes, playlistIds, DEFAULT_MOODS, DEFAULT_SETTING, locateQuote, MUSIC_MOODS, neededItems, paragraphs, soundCategory, SOUND_CATEGORIES,
+  activeItems, buildScenes, mergeBuiltScenes, playlistIds, DEFAULT_MOODS, DEFAULT_SETTING, locateQuote, MUSIC_MOODS, neededItems, paragraphs, soundCategory, SOUND_CATEGORIES,
   type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanItem, type PlanPlace, type PlanSection,
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
+import * as db from "../store/db";
 import type { NavSlot } from "../main";
 import { Problem } from "./Problem";
 import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health } from "../store/server";
@@ -23,6 +24,8 @@ interface Props {
   onLive: (sceneId?: string) => void;
   onManual: () => void;
   nav: NavSlot;
+  /** Brings this browser's scenes in step with the other devices now (resolves also when the server is away). */
+  syncNow: () => Promise<void>;
 }
 
 const LAST_KEY = "moodforge.adventure";
@@ -37,7 +40,7 @@ const DEFAULTS = "defaults";
 type Pill = "lib" | "gen" | "dem" | "run" | "rdy" | "fail";
 const PILL: Record<Pill, string> = { lib: "From library", gen: "To generate", dem: "On demand", run: "Generating…", rdy: "Ready", fail: "Failed" };
 
-export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
+export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }: Props) {
   const [srv, setSrv] = useState<Health | null | undefined>(undefined);
   const [list, setList] = useState<AdventureSummary[]>([]);
   const [adv, setAdv] = useState<AdventureView | null>(null);
@@ -119,7 +122,8 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
   // ---- local files ----
   const localBySha = useMemo(() => {
     const m = new Map<string, Asset>();
-    for (const a of lib.all()) if (a.sha256) m.set(a.sha256, a);
+    // A file this browser only lists (from synced scenes) is not stored here yet.
+    for (const a of lib.all()) if (a.sha256 && !a.remote) m.set(a.sha256, a);
     return m;
   }, [lib.size, adv]);
   const extra = (i: PlanItem) => adv?.extras[i.id];
@@ -197,16 +201,23 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
 
   const openLive = async () => {
     if (!plan || !adv) return;
-    if (setup.scenes.length && setup.adventure_id !== adv.id &&
+    const other = setup.adventure_id !== adv.id;
+    if (setup.scenes.length && other &&
       !(await ask({ title: "Replace the scenes on the live screen?", body: ["The live screen currently holds scenes built by hand or from another adventure."], ok: "Replace" }))) return;
-    // The scenes are built anew from the plan. Music this browser added to them by hand (before the
-    // plan knew about it, or while the server was away) goes into the plan first, so it stays.
-    let cur = adv;
-    if (setup.adventure_id === adv.id) {
+    try {
+      // 1. This browser's scenes of this adventure, in step with the other devices. A browser that
+      //    has none yet gets them here, with everything that was changed by hand elsewhere.
+      setBusy("Getting the scenes in step with your other devices…");
+      if (other) await save({ id: "current", name: adv.name, scenes: [], adventure_id: adv.id });
+      await syncNow();
+      let here = (await db.setup.get()) ?? { id: "current" as const, name: adv.name, scenes: [], adventure_id: adv.id };
+
+      // 2. Music this browser added by hand that the plan does not know yet is handed to the plan.
+      let cur = adv;
       try {
         const shaOf = new Map(Object.values(adv.extras).flatMap((x) => x.assets).map((a) => [a.id, a.sha256]));
         let changed = false;
-        for (const sc of setup.scenes) {
+        for (const sc of here.scenes) {
           const pl = plan.places.find((p) => p.id === sc.id && !p.removed);
           if (!pl) continue;
           for (const slot of sc.slots) {
@@ -221,23 +232,20 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
           }
         }
         if (changed) { cur = await api.get(adv.id); setAdv(cur); }
-      } catch {
-        setBusy(null);
-        if (!(await ask({
-          title: "The plan could not take the music added by hand",
-          body: ["The server did not answer. Opening the live screen now builds the scenes from the plan as it is: music added to them by hand in this browser drops out of the scenes (the files stay)."],
-          ok: "Open anyway",
-        }))) return;
-      } finally { setBusy(null); }
-    }
-    const fresh = cur.plan ?? plan;
-    const bySha = new Map(lib.all().filter((a) => a.sha256).map((a) => [a.sha256!, a]));
-    const local = (serverId: string) => {
-      const a = Object.values(cur.extras).flatMap((x) => x.assets).find((x) => x.id === serverId);
-      return a?.sha256 ? bySha.get(a.sha256) : undefined;
-    };
-    const scenes = buildScenes(fresh, local);
-    await save({ id: "current", name: adv.name, scenes, adventure_id: adv.id });
+      } catch { /* the scenes keep the music either way; the plan hears of it next time */ }
+
+      // 3. What is new in the plan goes into the scenes. What the game master made of them stays:
+      //    only files not put in before are added (new places, new takes, new parts and sounds).
+      const fresh = cur.plan ?? plan;
+      const bySha = new Map(lib.all().filter((a) => a.sha256).map((a) => [a.sha256!, a]));
+      const local = (serverId: string) => {
+        const a = Object.values(cur.extras).flatMap((x) => x.assets).find((x) => x.id === serverId);
+        return a?.sha256 ? bySha.get(a.sha256) : undefined;
+      };
+      here = (await db.setup.get()) ?? here;
+      const scenes = mergeBuiltScenes(here.adventure_id === adv.id ? here.scenes : [], buildScenes(fresh, local));
+      await save({ id: "current", name: adv.name, scenes, adventure_id: adv.id });
+    } finally { setBusy(null); }
     // Start at the place on screen if it is ready, else at the first ready place.
     const ready = (p: PlanPlace) => { const s = scopeItems(p); return s.length > 0 && s.every(isLocal); };
     const start = place && ready(place) ? place : places.find(ready);

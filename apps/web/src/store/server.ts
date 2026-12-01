@@ -2,7 +2,7 @@
 // and download of finished assets into the browser's local library (OPFS), so live play
 // never depends on the network.
 
-import type { AdventurePlan, AdventureSetting, Asset, AssetKind, AssetRequestInput, GameState, PlanStatus, RequestChoices, RequestPlan, RequestSpec } from "@moodforge/domain";
+import type { AdventurePlan, AdventureSetting, Asset, AssetKind, AssetRequestInput, GameState, Scene, PlanStatus, RequestChoices, RequestPlan, RequestSpec } from "@moodforge/domain";
 import type { Library } from "./library";
 import * as db from "./db";
 
@@ -177,6 +177,29 @@ export async function shareWithServer(lib: Library, a: Asset): Promise<Asset> {
   return server;
 }
 
+/** The file of a library asset, found by its content hash (the library's fetcher for files a browser only lists). */
+export async function fetchLibraryFile(a: Asset): Promise<Blob> {
+  const { url } = await call<{ url: string }>(`/api/assets/sha256/${a.sha256}/url`);
+  const res = await fetch(at(url));
+  if (!res.ok) throw new ApiError(`Downloading “${a.title}” failed (${res.status}).`, "internal", res.status);
+  return res.blob();
+}
+
+/** The scenes of an adventure as the server keeps them for every device (files named by content hash). */
+export interface ScenesDoc { version: number; updated_at: string | null; scenes: Scene[] | null; assets: Asset[] }
+export const scenesDoc = {
+  get: (key: string) => call<ScenesDoc>(`/api/scenes/${key}`),
+  /** Saves on top of version `base`. `conflict` carries the current document when another device saved in between. */
+  async put(key: string, base: number, scenes: Scene[]): Promise<{ version: number } | { conflict: ScenesDoc }> {
+    try {
+      return await call<{ version: number }>(`/api/scenes/${key}`, { method: "PUT", body: JSON.stringify({ base, scenes }) });
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409) return { conflict: await call<ScenesDoc>(`/api/scenes/${key}`) };
+      throw e;
+    }
+  },
+};
+
 /** Time-limited URL of a library file on the server (for listening before choosing). */
 export const fileUrl = async (assetId: string) => at((await call<{ url: string }>(`/api/assets/${assetId}/url`)).url);
 
@@ -230,7 +253,11 @@ export async function poll<T>(f: () => Promise<T>, progress?: (text: string) => 
 /** Copy one server asset into the browser library; returns the local asset. */
 export async function download(lib: Library, a: Asset): Promise<Asset> {
   const local = lib.all().find((x) => x.sha256 && x.sha256 === a.sha256);
-  if (local) return local;
+  if (local) {
+    // Listed from the synced scenes but not fetched yet: fetch it now, this caller wants the file.
+    if (local.remote && !(await lib.blob(local.id))) throw new ApiError(`Downloading “${a.title}” failed: the server cannot be reached.`, "offline");
+    return lib.get(local.id) ?? local;
+  }
   const { url } = await call<{ url: string }>(`/api/assets/${a.id}/url`);
   let res: Response;
   try { res = await fetch(at(url)); } catch { throw new ApiError(`Downloading “${a.title}” failed: the server cannot be reached.`, "offline"); }

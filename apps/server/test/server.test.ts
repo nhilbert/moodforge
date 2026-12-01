@@ -75,6 +75,32 @@ describe("library", () => {
     expect((await offered()).sort()).toEqual([loop.id, plain.id].sort());
   });
 
+  it("keeps one scenes document per adventure and refuses a save built on an old version", async () => {
+    const a = (await api("/api/assets?kind=fx&filename=knock.wav", { method: "POST", body: wav(0.3, 610) })).body.asset;
+    const put = (base: number, scenes: unknown[]) => api("/api/scenes/adv-1", { method: "PUT", json: { base, scenes } });
+    expect((await api("/api/scenes/adv-1")).body).toMatchObject({ version: 0, scenes: null, assets: [] });
+
+    const first = [{ id: "camp", pads: [{ key: 1, label: "Knock", asset_id: a.sha256 }, { key: 2, label: "Gone", asset_id: "f".repeat(64) }] }];
+    expect((await put(0, first)).body).toMatchObject({ version: 1 });
+    const got = (await api("/api/scenes/adv-1")).body;
+    expect(got).toMatchObject({ version: 1, scenes: first });
+    // The files it refers to come along, so a browser can list them before it has them; unknown hashes do not.
+    expect(got.assets.map((x: any) => x.id)).toEqual([a.id]);
+
+    // Another device saved meanwhile: the old version is refused with the current document.
+    const late = await put(0, [{ id: "pass" }]);
+    expect(late.status).toBe(409);
+    expect(late.body).toMatchObject({ code: "conflict", version: 1, scenes: first });
+    expect((await put(1, [...first, { id: "pass" }])).body.version).toBe(2);
+    expect((await api("/api/scenes/other")).body.scenes).toBeNull(); // each adventure has its own
+    expect((await api("/api/scenes/adv-1", { method: "PUT", json: { scenes: [] } })).status).toBe(400);
+
+    // The file can be fetched by its content alone.
+    const u = (await api(`/api/assets/sha256/${a.sha256}/url`)).body;
+    expect((await fetch(base + u.url)).status).toBe(200);
+    expect((await api(`/api/assets/sha256/${"0".repeat(64)}/url`)).status).toBe(404);
+  });
+
   it("corrects mood and vocals of a file found by its content hash", async () => {
     const up = await api("/api/assets?kind=music&filename=m.wav&moods=Calm", { method: "POST", body: wav(0.5, 330) });
     const a = up.body.asset;

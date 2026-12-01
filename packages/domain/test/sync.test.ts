@@ -1,0 +1,144 @@
+import { describe, expect, it } from "vitest";
+import { mergeBuiltScenes, mergeIds, mergePads, mergeScenes, mapSceneAssets, sceneAssets, type FxPad, type Scene } from "../src";
+
+const pads = (...assets: (string | null)[]): FxPad[] => assets.map((a, i) => ({ key: i + 1, label: a ?? "", asset_id: a }));
+const eight = (...assets: (string | null)[]) => pads(...assets, ...Array<null>(8 - assets.length).fill(null));
+const scene = (over: Partial<Scene> = {}): Scene => ({
+  id: "camp", name: "Camp", summary: "", default_mood: "Calm",
+  slots: [{ state: "normal", pins: ["m1", "m2"], mode: "shuffle", opener: null }, { state: "fight", pins: [], mode: "shuffle", opener: null }, { state: "success", pins: [], mode: "shuffle", opener: null }],
+  soundscapes: [{ id: "bg", name: "Camp", elements: [{ id: "fire", label: "Fire", type: "continuous", assets: ["f1"], default_on: true, level: 0.8 }] }],
+  pads: eight("door", "coins"),
+  ...over,
+});
+const assetsOn = (sc: Scene) => sc.pads.map((p) => p.asset_id);
+
+describe("mergeIds", () => {
+  it("takes the side that changed, and both sides' additions and removals when both did", () => {
+    expect(mergeIds(["a", "b"], ["a", "b"], ["b", "a", "c"])).toEqual(["b", "a", "c"]);
+    expect(mergeIds(["a", "b"], ["a"], ["a", "b"])).toEqual(["a"]);
+    expect(mergeIds(["a", "b", "c"], ["a", "c", "x"], ["b", "c", "y"])).toEqual(["c", "y", "x"]); // b removed here, a removed there
+    expect(mergeIds(undefined, ["a", "x"], ["a", "y"])).toEqual(["a", "y", "x"]); // first meeting: nothing is dropped
+  });
+});
+
+describe("two devices meet for the first time", () => {
+  it("keeps what each of them added to the same scene", () => {
+    // Phone: two sounds on keys and a new part. Laptop: a third track, another sound on key 3, a renamed scene.
+    const phone = scene({
+      pads: eight("door", "coins", "fox", "wolf"),
+      soundscapes: [{ id: "bg", name: "Camp", elements: [
+        { id: "fire", label: "Fire", type: "continuous", assets: ["f1"], default_on: true, level: 0.8 },
+        { id: "p-owl", label: "Owl", type: "occasional", assets: ["o1", "o2"], default_on: true, level: 0.6 },
+      ] }],
+    });
+    const laptop = scene({
+      name: "Camp of the Lossoth",
+      slots: [{ state: "normal", pins: ["m2", "m1", "own"], mode: "sequence", opener: null }, ...scene().slots.slice(1)],
+      pads: eight("door", "coins", "snort"),
+    });
+    const onLaptop = mergeScenes(null, [laptop], [phone])[0];
+    expect(onLaptop.name).toBe("Camp of the Lossoth");
+    expect(onLaptop.slots[0]).toMatchObject({ pins: ["m1", "m2", "own"], mode: "sequence" });
+    expect(onLaptop.soundscapes[0].elements.map((e) => e.id)).toEqual(["fire", "p-owl"]);
+    // Key 3 was filled on both: this device's sound stays on the key, the other's goes to the end.
+    expect(assetsOn(onLaptop)).toEqual(["door", "coins", "snort", "wolf", null, null, null, null, "fox"]);
+    expect(sceneAssets(onLaptop).sort()).toEqual([...new Set([...sceneAssets(phone), ...sceneAssets(laptop)])].sort());
+  });
+
+  it("keeps scenes only one device has", () => {
+    const a = scene(), b = scene({ id: "pass", name: "Pass" });
+    expect(mergeScenes(null, [a], [b]).map((s) => s.id)).toEqual(["pass", "camp"]);
+  });
+});
+
+describe("devices that have synced before", () => {
+  const base = [scene(), scene({ id: "pass", name: "Pass" })];
+
+  it("applies changes to different parts of a scene from both sides", () => {
+    const mine = structuredClone(base), theirs = structuredClone(base);
+    mine[0].pads = eight("door"); // coins removed here
+    mine[0].soundscapes[0].elements[0].level = 0.5;
+    theirs[0].slots[0].pins = ["m1", "m2", "m3"];
+    theirs[0].soundscapes[0].elements.push({ id: "wind", label: "Wind", type: "continuous", assets: ["w1"], default_on: true, level: 0.7 });
+    const [camp] = mergeScenes(base, mine, theirs);
+    expect(assetsOn(camp).filter(Boolean)).toEqual(["door"]);
+    expect(camp.slots[0].pins).toEqual(["m1", "m2", "m3"]);
+    expect(camp.soundscapes[0].elements).toMatchObject([{ id: "fire", level: 0.5 }, { id: "wind" }]);
+  });
+
+  it("lets a deletion stand unless the other side changed the thing", () => {
+    const mine = structuredClone(base), theirs = structuredClone(base);
+    mine.splice(1, 1); // "pass" deleted here, untouched there
+    expect(mergeScenes(base, mine, theirs).map((s) => s.id)).toEqual(["camp"]);
+    theirs[1].name = "The high pass"; // changed there after all: it stays
+    expect(mergeScenes(base, mine, theirs).map((s) => s.name)).toEqual(["Camp", "The high pass"]);
+    const gone = structuredClone(base);
+    gone[0].soundscapes[0].elements = []; // part deleted there, untouched here
+    expect(mergeScenes(base, structuredClone(base), gone)[0].soundscapes[0].elements).toEqual([]);
+  });
+
+  it("prefers this device for a single value both changed, and keeps both sides' list changes", () => {
+    const mine = structuredClone(base), theirs = structuredClone(base);
+    mine[0].default_mood = "Tense"; theirs[0].default_mood = "Horror";
+    mine[0].slots[0] = { state: "normal", pins: ["m2", "x"], mode: "sequence", opener: null };
+    theirs[0].slots[0] = { state: "normal", pins: ["m1", "m2", "y"], mode: "shuffle", opener: null };
+    const [camp] = mergeScenes(base, mine, theirs);
+    expect(camp.default_mood).toBe("Tense");
+    expect(camp.slots[0]).toMatchObject({ pins: ["m2", "y", "x"], mode: "sequence" });
+  });
+
+  it("is settled after one round: merging the result again changes nothing", () => {
+    const mine = structuredClone(base), theirs = structuredClone(base);
+    mine[0].pads = eight("door", "coins", "fox"); theirs[0].pads = eight("door", "coins", "snort");
+    const merged = mergeScenes(base, mine, theirs);
+    expect(mergeScenes(merged, merged, merged)).toEqual(merged);
+    expect(mergeScenes(base, merged, theirs)).toEqual(merged);
+  });
+});
+
+describe("mergePads", () => {
+  it("takes the changed side per key and never drops a sound", () => {
+    const base = eight("a", "b", "c");
+    expect(mergePads(base, eight("a", "b", "c"), eight("a", "x", "c")).map((p) => p.asset_id).slice(0, 3)).toEqual(["a", "x", "c"]);
+    const out = mergePads(base, eight("a", null, "c", "m"), eight("a", "b", "c", "t"));
+    expect(out.map((p) => p.asset_id)).toEqual(["a", null, "c", "m", null, null, null, null, "t"]);
+    expect(out.map((p) => p.key)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+});
+
+describe("what is new in the plan goes into existing scenes", () => {
+  it("adds new places, new takes and new sounds, and leaves the GM's changes alone", () => {
+    const mine = scene({ name: "My camp", pads: eight("coins", "door"), plan_seen: ["m1", "m2", "f1", "door", "coins", "old"] });
+    const built = [
+      scene({
+        slots: [{ state: "normal", pins: ["m1", "m2", "m3"], mode: "shuffle", opener: null }, { state: "fight", pins: ["fi1"], mode: "shuffle", opener: "op" }, scene().slots[2]],
+        soundscapes: [{ id: "bg", name: "Camp", elements: [
+          { id: "fire", label: "Fire", type: "continuous", assets: ["f1", "f2"], default_on: true, level: 0.8 },
+          { id: "wind", label: "Wind", type: "continuous", assets: ["w1"], default_on: true, level: 0.7 },
+        ] }],
+        pads: eight("door", "coins", "old", "bell"),
+      }),
+      scene({ id: "pass", name: "Pass" }),
+    ];
+    const [camp, pass] = mergeBuiltScenes([mine], built);
+    expect(camp.name).toBe("My camp");
+    expect(camp.slots[0].pins).toEqual(["m1", "m2", "m3"]);
+    expect(camp.slots[1]).toMatchObject({ pins: ["fi1"], opener: "op" });
+    expect(camp.soundscapes[0].elements.map((e) => [e.id, e.assets])).toEqual([["fire", ["f1", "f2"]], ["wind", ["w1"]]]);
+    // The GM's order stays; "old" was taken out by hand before and stays out; "bell" is new.
+    expect(assetsOn(camp).slice(0, 4)).toEqual(["coins", "door", "bell", null]);
+    expect(pass).toMatchObject({ id: "pass", plan_seen: sceneAssets(built[1]) });
+    // Building again adds nothing more.
+    expect(mergeBuiltScenes([camp, pass], built)).toEqual([camp, pass]);
+  });
+});
+
+describe("mapSceneAssets", () => {
+  it("renames file references and takes out those that cannot be resolved", () => {
+    const [sc] = mapSceneAssets([scene({ plan_seen: ["m1", "gone"] })], (id) => (id === "m2" || id === "f1" || id === "coins" || id === "gone" ? null : `S-${id}`));
+    expect(sc.slots[0].pins).toEqual(["S-m1"]);
+    expect(sc.soundscapes[0].elements).toEqual([]); // its only file is gone
+    expect(assetsOn(sc).slice(0, 2)).toEqual(["S-door", null]);
+    expect(sc.plan_seen).toEqual(["S-m1"]);
+  });
+});

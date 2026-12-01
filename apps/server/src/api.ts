@@ -7,7 +7,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import {
   isIntensity, isMusicMood, isSoundCategory, MUSIC_MOODS, INTENSITIES, SOUND_CATEGORIES,
-  type AssetKind, type AssetRequestInput, type GameState, type RequestChoices, type RequestPolicy, type Vocals,
+  type Asset, type AssetKind, type AssetRequestInput, type GameState, type RequestChoices, type RequestPolicy, type Vocals,
 } from "@moodforge/domain";
 import type { Db } from "./db";
 import { BudgetError, type GenerationService } from "./generation";
@@ -85,7 +85,7 @@ async function handle(d: ApiDeps, req: IncomingMessage, res: ServerResponse) {
     res.setHeader("access-control-allow-origin", "*");
     if (m === "OPTIONS") {
       res.writeHead(204, {
-        "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
+        "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
         "access-control-allow-headers": "authorization, content-type",
         "access-control-max-age": "600",
       });
@@ -136,6 +136,12 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     });
     return json(res, duplicate ? 200 : 201, { asset, duplicate });
   }
+  if (m === "GET" && (p = path.match(/^\/api\/assets\/sha256\/([0-9a-f]{64})\/url$/))) {
+    // A browser that knows a file only by its content (from the synced scenes) asks where to fetch it.
+    const a = need(d.db.assetBySha(p[1]));
+    const expires_in = 3600;
+    return json(res, 200, { url: d.lib.url(a, expires_in), expires_in, sha256: a.sha256, format: a.format });
+  }
   if (m === "PATCH" && (p = path.match(/^\/api\/assets\/sha256\/([0-9a-f]{64})$/))) {
     // The browser keeps its own ids for downloaded files; it finds the library copy by content.
     const a = need(d.db.assetBySha(p[1]));
@@ -149,6 +155,26 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     const a = need(d.db.asset(p[1]));
     const expires_in = 3600;
     return json(res, 200, { url: d.lib.url(a, expires_in), expires_in, sha256: a.sha256, format: a.format });
+  }
+
+  // ---- scenes in step across devices ----
+  // One document per adventure: the scenes as the game master made them, files named by content
+  // hash. A save names the version it builds on; when another device saved in between, the answer
+  // is 409 with the current document, and the browser merges and saves again.
+  if ((p = path.match(/^\/api\/scenes\/([\w-]+)$/))) {
+    const key = `scenes:${p[1]}`;
+    const doc = d.db.setting<ScenesDoc>(key);
+    const view = (x: ScenesDoc | undefined) => ({ version: x?.version ?? 0, updated_at: x?.updated_at ?? null, scenes: x?.scenes ?? null, assets: x ? referencedAssets(d, x.scenes) : [] });
+    if (m === "GET") return json(res, 200, view(doc));
+    if (m === "PUT") {
+      const b = (await readJson(req)) as { base?: unknown; scenes?: unknown } | null;
+      if (typeof b?.base !== "number" || !Array.isArray(b.scenes) || b.scenes.length > 500) throw new HttpError(400, "base (version number) and scenes (list) required");
+      if ((doc?.version ?? 0) !== b.base) return json(res, 409, { error: "The scenes changed on another device.", code: "conflict", ...view(doc) });
+      const next: ScenesDoc = { version: b.base + 1, updated_at: new Date().toISOString(), scenes: b.scenes };
+      d.db.putSetting(key, next);
+      d.lib.onChange(); // the index copy in the backup carries the scenes too
+      return json(res, 200, { version: next.version, updated_at: next.updated_at });
+    }
   }
 
   // ---- settings page ----
@@ -310,6 +336,14 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     return json(res, 200, { month, ...u, cap: d.settings.budgetCreditsMonth, left: d.settings.budgetCreditsMonth ? d.settings.budgetCreditsMonth - u.spent - u.reserved : null });
   }
   throw new HttpError(404, "not found");
+}
+
+interface ScenesDoc { version: number; updated_at: string; scenes: unknown[] }
+
+/** The library's files a scenes document refers to (every 64-digit hash in it), so a browser can list and fetch what it lacks. */
+function referencedAssets(d: ApiDeps, scenes: unknown): Asset[] {
+  const shas = new Set(JSON.stringify(scenes).match(/"[0-9a-f]{64}"/g)?.map((s) => s.slice(1, -1)) ?? []);
+  return [...shas].map((s) => d.db.assetBySha(s)).filter((a): a is Asset => !!a && a.status === "active");
 }
 
 /** A playlist change for a place: a state, lists of content hashes, shuffle or in order. */
