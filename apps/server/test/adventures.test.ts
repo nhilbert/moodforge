@@ -30,7 +30,7 @@ const api = async (path: string, init: { method?: string; json?: unknown; body?:
 };
 
 async function start(env: Record<string, string> = {}) {
-  app = createApp(readConfig({ DATA_DIR: dir, ...env }), { generator: fake, planner, generation: { backoffMs: () => 10, log: () => undefined } });
+  app = await createApp(readConfig({ DATA_DIR: dir, ...env }), { generator: fake, planner, generation: { backoffMs: () => 10, log: () => undefined } });
   await new Promise<void>((r) => app.server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
 }
@@ -115,6 +115,11 @@ describe("adventures", () => {
     const coins2 = b.plan.places[0].items.find((i: any) => i.key === "coins");
     expect(coins2.status).toBe("library");
     expect(b.extras[coins2.id]).toMatchObject({ credits: 0 });
+    expect(b.extras[coins2.id].assets[0].category).toBe("coins");
+    // Another kind of sound no longer fits what the library had.
+    const patched = await api(`/api/adventures/${b.id}/items/${coins2.id}`, { method: "PATCH", json: { category: "glass" } });
+    const coins3 = patched.body.adventure.plan.places[0].items.find((i: any) => i.key === "coins");
+    expect(coins3).toMatchObject({ category: "glass", status: "generate", asset_ids: [], edited: true });
   });
 
   it("refuses a batch over the budget before submitting anything", async () => {
@@ -129,7 +134,7 @@ describe("adventures", () => {
   it("reports a missing planner", async () => {
     await app.close();
     planner = undefined as unknown as RecordedPlanner;
-    app = createApp(readConfig({ DATA_DIR: dir }), { generator: fake, planner: null });
+    app = await createApp(readConfig({ DATA_DIR: dir }), { generator: fake, planner: null });
     await new Promise<void>((r) => app.server.listen(0, "127.0.0.1", r));
     base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
     const created = await api("/api/adventures?filename=mill.txt", { body: text });

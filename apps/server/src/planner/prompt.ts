@@ -19,14 +19,17 @@ Music
 - takes: distinct tracks to prepare. About one per 15 planned minutes, at least 2, at most 5. Fight briefs: 2 or 3.
 - vocals: use the setting's default unless the text clearly asks for voices. Add a wordless-choir alternative only as on_demand.
 - Music prompts describe genre, instruments, tempo and feeling in one or two sentences. Keep music in the background: no big climaxes for normal music.
+- mood: one of the fixed moods; the library only offers tracks with the same mood. Normal music usually takes the place's mood, fight music Danger (or Horror, Epic), success music Triumphant.
+- intensity: low for calm background, mid for tension or travel, high only for fights.
 
 Ambience
 - Parts are continuous (a steady bed: wind, fire, crowd) or occasional (single short sounds at random intervals: a drip, a bark; give interval_min_s and interval_max_s). For continuous parts set both intervals to 0.
 - When the text states a condition ("asleep: breathing; awake: sniffing"), make one part per condition, put the condition text (source language) into condition, and switch on only the one that applies at the start (default_on).
 - 2 to 5 parts per soundscape. Only sounds that fit the place. No music in ambience.
+- category: the sound category that names what makes the sound (amb-* for a whole place's background, otherwise the source: weather-rain, fire-small, animal-dog, crowd ...). The library only offers sounds of the same category, so pick the most specific one; "other" only when nothing fits.
 
 Sounds (pads)
-- One-shot effects the game master triggers: things that happen in the text (a door, a roar, a lever). At most 8 per place, most important first. duration_s: seconds when it matters, else 0.
+- One-shot effects the game master triggers: things that happen in the text (a door, a roar, a lever). At most 8 per place, most important first. duration_s: seconds when it matters, else 0. category as for ambience parts.
 
 Status
 - generate: needed for play at this place (what the text describes as present, or what will very likely happen).

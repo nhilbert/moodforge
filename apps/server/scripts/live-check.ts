@@ -15,7 +15,7 @@ if (!cfg.elevenlabs.apiKey) {
   console.error("ELEVENLABS_API_KEY is not set");
   process.exit(1);
 }
-const app = createApp(cfg);
+const app = await createApp(cfg);
 try {
   const inputs = [{ kind: "fx" as const, description: "single knock on a wooden door", duration_s: 1, takes: 1 }];
   if (process.argv.includes("--music"))

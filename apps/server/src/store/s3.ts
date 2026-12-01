@@ -1,11 +1,10 @@
 // S3-compatible store (AWS S3 eu-central-1 planned; MinIO or Hetzner via S3_ENDPOINT).
 // Credentials come from the standard AWS environment variables or an instance profile.
-// Not exercised against AWS yet: that happens in the deployment step.
+// Tested against an S3-compatible server (s3rver); keys need no delete permission.
 
 import {
   S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type { ObjectStore } from "./types";
 
 export class S3Store implements ObjectStore {
@@ -56,9 +55,5 @@ export class S3Store implements ObjectStore {
       token = r.IsTruncated ? r.NextContinuationToken : undefined;
     } while (token);
     return out;
-  }
-
-  presignGet(key: string, expiresInS: number) {
-    return getSignedUrl(this.s3, new GetObjectCommand({ Bucket: this.bucket, Key: this.k(key) }), { expiresIn: expiresInS });
   }
 }

@@ -8,7 +8,7 @@ import { FakeGenerator } from "../test/helpers";
 
 loadEnvFile();
 const cfg = readConfig({ ...process.env, DATA_DIR: process.env.DRY_RUN_DATA_DIR || "./data-dry-run", STORAGE: "local", LOCAL_STORAGE_DIR: "" });
-const app = createApp(cfg, { generator: new FakeGenerator(Number(process.env.DRY_RUN_DELAY_MS || 800)) });
+const app = await createApp(cfg, { generator: new FakeGenerator(Number(process.env.DRY_RUN_DELAY_MS || 800)) });
 app.server.listen(cfg.port, cfg.host, () => {
   console.log(`moodforge DRY RUN on http://${cfg.host}:${cfg.port} (fake generator, data in ${cfg.dataDir})`);
   console.log(`  planner: ${cfg.planner.kind}${cfg.planner.kind === "anthropic" ? ` ${cfg.planner.model}` : ""}`);

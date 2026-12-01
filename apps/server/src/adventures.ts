@@ -2,7 +2,7 @@
 // The plan's items become library requests (match before generate) when the GM generates.
 
 import {
-  buildPlan, itemRequest, neededItems, newId, DEFAULT_SETTING,
+  buildPlan, itemRequest, isMusicMood, isSoundCategory, neededItems, newId, DEFAULT_SETTING,
   type AdventurePlan, type AdventureSetting, type Asset, type PlanItem, type PlanPlace, type PlanStatus, type Vocals,
 } from "@moodforge/domain";
 import type { AdventureRecord, Db } from "./db";
@@ -219,7 +219,7 @@ export class AdventureService {
     return hit;
   }
 
-  patchItem(id: string, itemId: string, patch: { status?: PlanStatus; prompt?: string; removed?: boolean; label?: string }): AdventureView {
+  patchItem(id: string, itemId: string, patch: { status?: PlanStatus; prompt?: string; removed?: boolean; label?: string; category?: string; mood?: string }): AdventureView {
     const r = this.get(id);
     const { item } = this.find(r, itemId);
     if (patch.status && ["library", "generate", "on_demand"].includes(patch.status)) {
@@ -231,6 +231,14 @@ export class AdventureService {
       item.prompt = patch.prompt.trim().slice(0, 1000);
       item.edited = true;
       // A new description no longer matches what was reused from the library.
+      if (item.status === "library") { item.status = "generate"; item.asset_ids = []; }
+    }
+    // Category and mood are hard filters in library matching, so a change drops what was reused.
+    const filter = item.layer === "music"
+      ? isMusicMood(patch.mood) && patch.mood !== item.mood && (item.mood = patch.mood)
+      : isSoundCategory(patch.category) && patch.category !== item.category && (item.category = patch.category);
+    if (filter) {
+      item.edited = true;
       if (item.status === "library") { item.status = "generate"; item.asset_ids = []; }
     }
     if (typeof patch.label === "string" && patch.label.trim()) item.label = patch.label.trim().slice(0, 120);

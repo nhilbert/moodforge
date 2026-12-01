@@ -7,3 +7,5 @@ export * from "./ids";
 export * from "./loudness";
 export * from "./generation";
 export * from "./plan";
+export * from "./categories";
+export * from "./text";

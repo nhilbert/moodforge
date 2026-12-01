@@ -69,8 +69,15 @@ Keys on the live screen: `1`–`8` sounds, `N` `F` `S` normal / fight / success,
 
 `apps/server` (Node + TypeScript, SQLite index, files behind an object-storage interface):
 
-- **Match before generate.** Each request (kind, English description, tags, takes) is matched against the library
-  by tags and description. Matches above a threshold are reused; only missing takes are generated.
+- **Match before generate** (rules from the [asset-reuse research](https://claude.ai/artifact/QcpJbePiTQxwrSMcv9yDBq)).
+  Sound effects and ambience carry one category from a UCS-derived list of about 60 (`GET /api/vocabulary`);
+  a library sound is only offered for a request of the same category, so "sword unsheathed" no longer gets
+  "sword clash". Music carries moods from a fixed list of ten plus an intensity. "No birds" in a description
+  rules out sounds with birds. The best three matches are offered (with ▶ to listen); only a near-certain
+  match (score ≥ 0.8) is reused without asking. Every accept, reject and generate is logged (`GET /api/decisions`)
+  to calibrate the thresholds later, and an accepted request text becomes an alias of the asset.
+- **Wear-out.** The browser reports which files played in which session (`POST /api/plays`). Music heard in more
+  than four sessions within 120 days counts as half a take, so a fresh take is generated beside it.
 - **Lessons from the sample check.** Fight music becomes one 15 s crescendo opener plus three steady 60 s fight takes
   (the live screen plays the opener once, then the takes). Normal music: three 60 s takes. Ambience beds: two looping
   30 s takes that alternate. Success: two short stingers.
@@ -80,15 +87,18 @@ Keys on the live screen: `1`–`8` sounds, `N` `F` `S` normal / fight / success,
   estimate. `GET /api/usage` sums the month; `BUDGET_CREDITS_MONTH` refuses requests that would pass the cap.
 - **Loudness.** Measured on ingest with the same BS.1770 code as the browser. Files are stored unchanged; playback
   levels them to -23 LUFS.
-- **Storage.** `STORAGE=local` keeps files in `apps/server/data/objects` (git-ignored) and serves them by signed,
-  expiring URLs. `STORAGE=s3` uses the same interface for AWS S3 (eu-central-1) at deployment.
+- **Storage.** `STORAGE=local` keeps files in `apps/server/data/objects` (git-ignored). `STORAGE=s3` keeps them in a
+  private S3 bucket (eu-central-1) and backs up the index there; setup, key rights and moving existing files:
+  [docs/s3-setup.md](docs/s3-setup.md). Either way the browser downloads through the server by signed, expiring links.
 
 API (JSON; `Authorization: Bearer $MOODFORGE_TOKEN` when a token is set):
 
 | Call | Does |
 | --- | --- |
-| `POST /api/match` | Matches and cost estimate, stores nothing |
-| `POST /api/requests` | Reuse or generate; returns requests with status `queued` / `generating` / `ready` / `matched` / `failed` |
+| `GET /api/vocabulary` | Sound categories, music moods, intensities |
+| `POST /api/match` | Top-3 matches per part and cost estimate, stores nothing; with `choices` the plan for that pick |
+| `POST /api/requests` | Reuse or generate; `choices: {"fx": {"use": [ids]}}` (keys `fx`, `music`, `music:opener`, `music:bed`, `stinger`, `ambience_bed`, ...) is the GM's pick and gets logged; returns requests with status `queued` / `generating` / `ready` / `matched` / `failed` |
+| `POST /api/plays`, `GET /api/decisions` | Play log from the browser (`{plays: [{sha256, session_id, at}]}`); reuse decisions |
 | `GET /api/requests/:id`, `GET /api/groups/:id` | Status, jobs, finished assets (poll about once a second) |
 | `POST /api/requests/:id/takes` | One more take |
 | `GET /api/assets`, `POST /api/assets?kind=…&filename=…` | Library list; import your own file (raw body) |
@@ -136,3 +146,7 @@ npm test             # domain and server tests (vitest; no network, no credits)
 npm run typecheck
 npm run build && npm run e2e   # needs Playwright with Chromium installed
 ```
+
+S3 backend tests run against an S3-compatible test server when `S3_TEST_ENDPOINT` is set:
+`npx s3rver -d /tmp/s3 --configure-bucket moodforge-test` in one terminal, then
+`S3_TEST_ENDPOINT=http://127.0.0.1:4568 npm test`.

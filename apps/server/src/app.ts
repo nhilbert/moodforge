@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Server } from "node:http";
 import { createApi } from "./api";
+import { Backup, restoreIfMissing } from "./backup";
 import type { Config } from "./config";
 import { Db } from "./db";
 import { ElevenLabs, type AudioGenerator } from "./elevenlabs";
@@ -15,6 +16,7 @@ import { AdventureService } from "./adventures";
 import { AnthropicPlanner } from "./planner/anthropic";
 import { RecordedPlanner } from "./planner/recorded";
 import type { LlmPlanner } from "./planner/types";
+import { UrlSigner } from "./signer";
 import { LocalStore } from "./store/local";
 import { S3Store } from "./store/s3";
 import type { ObjectStore } from "./store/types";
@@ -25,10 +27,20 @@ export interface App {
   lib: LibraryService;
   gen: GenerationService;
   adventures: AdventureService;
+  backup: Backup;
   close(): Promise<void>;
 }
 
-/** Secret for signing local file URLs; created once and kept in the data directory. */
+export interface AppOptions {
+  generator?: AudioGenerator;
+  generation?: Partial<GenerationOptions>;
+  backupDelayMs?: number;
+  log?: (m: string) => void;
+  /** null: no planner; undefined: from the config. */
+  planner?: LlmPlanner | null;
+}
+
+/** Secret for signing download links; created once and kept in the data directory. */
 function signingSecret(dataDir: string): string {
   const p = join(dataDir, "signing.key");
   if (existsSync(p)) return readFileSync(p, "utf8").trim();
@@ -45,25 +57,36 @@ function makePlanner(cfg: Config): LlmPlanner | null {
   return null;
 }
 
-export function createApp(cfg: Config, opts: { generator?: AudioGenerator; generation?: Partial<GenerationOptions>; planner?: LlmPlanner | null } = {}): App {
+export function createStore(cfg: Config): ObjectStore {
+  return cfg.storage.kind === "local"
+    ? new LocalStore(cfg.storage.dir)
+    : new S3Store(cfg.storage.bucket, cfg.storage.region, cfg.storage.endpoint, cfg.storage.prefix);
+}
+
+export const dbPath = (cfg: Config) => join(cfg.dataDir, "moodforge.sqlite");
+
+export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App> {
+  const log = opts.log ?? ((m: string) => console.log(m));
   mkdirSync(cfg.dataDir, { recursive: true });
-  const db = new Db(join(cfg.dataDir, "moodforge.sqlite"));
-  const store: ObjectStore =
-    cfg.storage.kind === "local"
-      ? new LocalStore(cfg.storage.dir, signingSecret(cfg.dataDir))
-      : new S3Store(cfg.storage.bucket, cfg.storage.region, cfg.storage.endpoint, cfg.storage.prefix);
-  const lib = new LibraryService(db, store);
+  const store = createStore(cfg);
+  if (await restoreIfMissing(dbPath(cfg), store)) log("library index restored from storage backup");
+  const db = new Db(dbPath(cfg));
+  const lib = new LibraryService(db, store, new UrlSigner(signingSecret(cfg.dataDir)));
+  const backup = new Backup(db, store, cfg.dataDir, log, opts.backupDelayMs);
+  lib.onChange = () => backup.schedule();
+  const migrated = lib.migrateCategories();
+  if (migrated) log(`gave ${migrated} library sound(s) a category`);
   const generator = opts.generator ?? new ElevenLabs(cfg.elevenlabs);
   const gen = new GenerationService(db, lib, generator, {
     rates: cfg.rates,
     budgetCreditsMonth: cfg.budgetCreditsMonth,
     musicConcurrency: cfg.elevenlabs.musicConcurrency,
     sfxConcurrency: cfg.elevenlabs.sfxConcurrency,
-    log: (m) => console.log(m),
+    log,
     ...opts.generation,
   });
   const planner = opts.planner !== undefined ? opts.planner : makePlanner(cfg);
-  const adventures = new AdventureService(db, gen, planner, (m) => console.log(m));
+  const adventures = new AdventureService(db, gen, planner, log);
   const server = createApi({
     db, lib, gen, adventures,
     token: cfg.token,
@@ -74,10 +97,11 @@ export function createApp(cfg: Config, opts: { generator?: AudioGenerator; gener
   });
   gen.start();
   return {
-    server, db, lib, gen, adventures,
+    server, db, lib, gen, adventures, backup,
     async close() {
       await gen.stop();
       await new Promise<void>((res) => server.close(() => res()));
+      await backup.flush();
       db.close();
     },
   };

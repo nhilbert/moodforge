@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
-  buildPlan, buildScenes, checkRawPlan, locateQuote, findQuotePage, paragraphs, itemRequest, expandRequest,
+  buildPlan, buildScenes, checkRawPlan, rawPlanSchema, locateQuote, findQuotePage, paragraphs, itemRequest, expandRequest,
   neededItems, DEFAULT_SETTING, type Asset, type RawPlan,
 } from "../src";
 
@@ -59,6 +59,21 @@ describe("buildPlan", () => {
     expect(p.defaults.map((d) => d.state)).toEqual(["fight", "success"]);
   });
 
+  it("carries sound categories and music moods, with fallbacks", () => {
+    const p = buildPlan(raw, ctx());
+    const [mill, cellar] = p.places;
+    const get = (pl: typeof mill, k: string) => pl.items.find((i) => i.key === k)!;
+    expect(get(mill, "wheel").category).toBe("water-flow");
+    expect(get(mill, "birds").category).toBeUndefined(); // the server guesses it from the description
+    expect(get(mill, "mill-normal")).toMatchObject({ mood: "Calm", intensity: "low" });
+    expect(get(cellar, "cellar-normal").mood).toBe("Horror"); // the place's mood
+    expect(get(cellar, "cellar-fight").mood).toBe("Horror");
+    expect(p.defaults.map((d) => d.mood)).toEqual(["Danger", "Triumphant"]);
+    const schema = JSON.stringify(rawPlanSchema());
+    expect(schema).toContain('"water-drip"');
+    expect(schema).toContain('"Triumphant"');
+  });
+
   it("leaves out guessed ambience and sounds when only the text counts", () => {
     const p = buildPlan(raw, ctx({ setting: { ...DEFAULT_SETTING, literal_only: true } }));
     expect(p.places[0].items.some((i) => i.key === "birds")).toBe(false);
@@ -70,7 +85,9 @@ describe("buildPlan", () => {
     const wheel = mill.items.find((i) => i.key === "wheel")!;
     wheel.asset_ids = ["a1"];
     const music = mill.items.find((i) => i.key === "mill-normal")!;
-    Object.assign(music, { prompt: "My own prompt", status: "on_demand", edited: true });
+    Object.assign(music, { prompt: "My own prompt", status: "on_demand", edited: true, mood: "Melancholy" });
+    const drip = mill.items.find((i) => i.key === "drip")!;
+    Object.assign(drip, { category: "weather-rain", edited: true });
 
     const again: RawPlan = structuredClone(raw);
     again.places[0].ambience[0].key = "water-wheel"; // same label, new key
@@ -82,7 +99,8 @@ describe("buildPlan", () => {
     expect(wheel2.id).toBe(wheel.id);
     expect(wheel2.asset_ids).toEqual(["a1"]);
     const music2 = second.places[0].items.find((i) => i.key === "mill-normal")!;
-    expect(music2).toMatchObject({ id: music.id, prompt: "My own prompt", status: "on_demand", edited: true });
+    expect(music2).toMatchObject({ id: music.id, prompt: "My own prompt", status: "on_demand", edited: true, mood: "Melancholy" });
+    expect(second.places[0].items.find((i) => i.key === "drip")!.category).toBe("weather-rain");
     const barrel = second.places[1].items.find((i) => i.key === "barrel")!;
     expect(barrel.removed).toBe(true);
     expect(second.defaults.map((d) => d.id)).toEqual(first.defaults.map((d) => d.id));
@@ -99,7 +117,11 @@ describe("plan items as requests and scenes", () => {
     const specs = expandRequest(itemRequest(fight, cellar, DEFAULT_SETTING));
     expect(specs.map((s) => s.role)).toEqual(["opener", "bed"]);
     const drip = mill.items.find((i) => i.key === "drip")!;
-    expect(itemRequest(drip, mill, DEFAULT_SETTING)).toMatchObject({ kind: "ambience_spot", tags: ["place:mill", "mood:light-hearted"], policy: "auto" });
+    expect(itemRequest(drip, mill, DEFAULT_SETTING)).toMatchObject({ kind: "ambience_spot", tags: ["place:mill", "mood:light-hearted"], policy: "auto", category: "water-drip" });
+    const music = mill.items.find((i) => i.key === "mill-normal")!;
+    expect(expandRequest(itemRequest(music, mill, DEFAULT_SETTING))[0]).toMatchObject({ mood: "Calm", intensity: "low" });
+    const birds = mill.items.find((i) => i.key === "birds")!;
+    expect(expandRequest(itemRequest(birds, mill, DEFAULT_SETTING))[0].category).toBe("animal-bird");
     expect(itemRequest(drip, mill, { ...DEFAULT_SETTING, reuse_library: false }).policy).toBe("generate");
   });
 

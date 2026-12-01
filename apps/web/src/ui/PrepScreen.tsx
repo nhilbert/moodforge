@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
-  activeItems, buildScenes, DEFAULT_MOODS, locateQuote, neededItems, paragraphs,
+  activeItems, buildScenes, DEFAULT_MOODS, locateQuote, MUSIC_MOODS, neededItems, paragraphs, soundCategory, SOUND_CATEGORIES,
   type AdventurePlan, type Asset, type GameState, type PlanItem, type PlanPlace, type PlanSection,
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
@@ -305,6 +305,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual }: Props) {
               else if (p === "fail") toast(extra(i)?.progress?.error ?? "Generation failed");
             }}
             onPrompt={(i, v) => void act(null, () => api.item(adv.id, i.id, { prompt: v }))}
+            onFilter={(i, v) => void act(null, () => api.item(adv.id, i.id, i.layer === "music" ? { mood: v } : { category: v }))}
             onRemove={(i) => void act(null, () => api.item(adv.id, i.id, { removed: true })).then(() => { setSel(null); toast("Removed from the plan"); })}
             onGenerate={(i) => {
               const c = extra(i)?.credits ?? 0;
@@ -496,7 +497,7 @@ interface PlanColProps {
   pill: (i: PlanItem) => Pill; isLocal: (i: PlanItem) => boolean;
   scope: { total: number; local: number; missing: number; credits: number; toStore: number; running: number } | null;
   onSel: (id: string) => void; onPlace: (id: string) => void; onPrepare: () => void; onMood: (m: string) => void;
-  onCycle: (i: PlanItem) => void; onPrompt: (i: PlanItem, v: string) => void; onRemove: (i: PlanItem) => void;
+  onCycle: (i: PlanItem) => void; onPrompt: (i: PlanItem, v: string) => void; onFilter: (i: PlanItem, v: string) => void; onRemove: (i: PlanItem) => void;
   onGenerate: (i: PlanItem) => void; onTake: (i: PlanItem) => void; onListen: (i: PlanItem) => void;
 }
 
@@ -602,7 +603,7 @@ function PlanColumn(props: PlanColProps) {
   );
 }
 
-function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onRemove, onGenerate, onTake, onListen, busy }: PlanColProps & { i: PlanItem }) {
+function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, onRemove, onGenerate, onTake, onListen, busy }: PlanColProps & { i: PlanItem }) {
   const on = sel === i.id;
   const p = pill(i);
   const x = adv.extras[i.id];
@@ -610,6 +611,7 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onRemove, o
   useEffect(() => setDraft(i.prompt), [i.prompt]);
   const tags = [
     i.layer === "music" && (i.takes ?? 1) > 1 ? `×${i.takes}` : "",
+    i.layer === "music" ? i.mood ?? "" : soundCategory(i.category)?.label.replace(/^Ambience: /, "") ?? "",
     i.layer === "music" && i.vocals && i.vocals !== "none" ? (i.vocals === "wordless" ? "wordless choir" : "lyrics") : "",
     i.element ? (i.element.type === "continuous" ? "continuous" : `now and then${i.element.interval_s ? `, ${i.element.interval_s[0]}–${i.element.interval_s[1]} s` : ""}`) : "",
     i.element && !i.element.default_on ? "starts off" : "",
@@ -619,7 +621,7 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onRemove, o
   ].filter(Boolean);
   const title = p === "gen" ? "Click: keep as a suggestion only" : p === "dem" ? "Click: generate before play" : "";
   return (
-    <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LC[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("textarea,button")) onSel(i.id); }}>
+    <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LC[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("textarea,button,select")) onSel(i.id); }}>
       <span class="n">{i.label} {tags.map((t) => <em key={t}>{t}</em>)}</span>
       <button class={`st ${p}`} title={title} onClick={() => onCycle(i)}>{p === "rdy" && !isLocal(i) ? "Generated" : PILL[p]}</button>
       <span class="p">{i.prompt}</span>
@@ -628,6 +630,17 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onRemove, o
           <textarea aria-label="Description for generation" value={draft} onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)}
             onBlur={() => { if (draft.trim() && draft.trim() !== i.prompt) onPrompt(i, draft); }} />
           {i.element?.condition && <div class="row">When: {i.element.condition}</div>}
+          <div class="row">
+            <label title="The library only offers sounds of this kind; changing it drops what was reused">
+              {i.layer === "music" ? "Mood " : "Kind of sound "}
+              <select value={(i.layer === "music" ? i.mood : i.category) ?? ""} onChange={(e) => onFilter(i, (e.target as HTMLSelectElement).value)}>
+                {!(i.layer === "music" ? i.mood : i.category) && <option value="">(guessed from the description)</option>}
+                {i.layer === "music"
+                  ? MUSIC_MOODS.map((m) => <option key={m} value={m}>{m}</option>)
+                  : SOUND_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+            </label>
+          </div>
           <div class="row">
             {x?.assets.length ? (
               <>

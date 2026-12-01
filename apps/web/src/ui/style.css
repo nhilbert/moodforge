@@ -190,3 +190,8 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 .setup .gen textarea{border:1px solid var(--b-line);background:var(--b-bg);color:var(--b-fg);border-radius:8px;padding:5px 8px;font:inherit;font-size:.88rem;resize:vertical;width:100%;box-sizing:border-box}
 .setup .gen .err{color:#c2412d;font-size:.82rem}
 .setup .padgrid{align-items:start}
+.setup .gen .matches{display:grid;gap:3px;border-top:1px solid var(--b-line);padding-top:6px}
+.setup .gen .match{display:flex;gap:8px;align-items:center;font-size:.86rem;cursor:pointer}
+.setup .gen .match .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.setup .gen .b.play{padding:2px 8px;min-width:30px}
+.setup .gen select.cat{max-width:100%}

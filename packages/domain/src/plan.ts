@@ -8,6 +8,7 @@
 
 import type { AssetRequestInput } from "./generation";
 import { DEFAULT_MOODS, GAME_STATES, type AmbienceElement, type Asset, type AssetKind, type FxPad, type GameState, type MusicSlot, type Scene, type Soundscape, type Vocals } from "./types";
+import { INTENSITIES, MUSIC_MOODS, SOUND_CATEGORIES, isIntensity, isMusicMood, isSoundCategory, type Intensity } from "./categories";
 
 /** library: reuse existing assets; generate: make before play; on_demand: description only, made when needed. */
 export type PlanStatus = "library" | "generate" | "on_demand";
@@ -59,6 +60,12 @@ export interface PlanItem {
   takes?: number;
   /** Ambience only. */
   element?: { type: "continuous" | "occasional"; interval_s?: [number, number]; default_on: boolean; condition?: string };
+  /** Ambience and sounds: id from SOUND_CATEGORIES; library matches stay within it. */
+  category?: string;
+  /** Music: one of MUSIC_MOODS; library matches must carry it. */
+  mood?: string;
+  /** Music: low, mid or high. */
+  intensity?: Intensity;
   /** Sounds only: seconds; undefined lets the model choose. */
   duration_s?: number;
   status: PlanStatus;
@@ -137,12 +144,17 @@ export interface PlannerUsage {
 // ---------- what the LLM returns ----------
 
 export interface RawSource { quote: string; page: number; guess: boolean }
-export interface RawMusic extends RawSource { key: string; state: GameState; label: string; prompt: string; vocals: Vocals; takes: number; status: "generate" | "on_demand" }
+export interface RawMusic extends RawSource {
+  key: string; state: GameState; label: string; prompt: string; vocals: Vocals; takes: number; status: "generate" | "on_demand";
+  /** Optional in recordings made before categories existed. */
+  mood?: string; intensity?: string;
+}
 export interface RawAmbience extends RawSource {
   key: string; soundscape_key: string; label: string; prompt: string; type: "continuous" | "occasional";
   interval_min_s: number; interval_max_s: number; default_on: boolean; condition: string; status: "generate" | "on_demand";
+  category?: string;
 }
-export interface RawSound extends RawSource { key: string; label: string; prompt: string; duration_s: number; status: "generate" | "on_demand" }
+export interface RawSound extends RawSource { key: string; label: string; prompt: string; duration_s: number; status: "generate" | "on_demand"; category?: string }
 export interface RawPlace {
   key: string; name: string; summary: string; page_from: number; page_to: number; mood: string;
   planned_minutes: number; optional: boolean; fight_planned: boolean; fight_reason: string;
@@ -172,6 +184,7 @@ export function rawPlanSchema(): Record<string, unknown> {
   const arr = (items: unknown) => ({ type: "array", items });
   const status = { type: "string", enum: ["generate", "on_demand"] };
   const src = { quote: str, page: int, guess: bool };
+  const category = { type: "string", enum: SOUND_CATEGORIES.map((c) => c.id) };
   return obj({
     language: str,
     structure: str,
@@ -182,12 +195,13 @@ export function rawPlanSchema(): Record<string, unknown> {
       planned_minutes: int, optional: bool, fight_planned: bool, fight_reason: str,
       routes: arr(obj({ to: str, label: str })),
       soundscapes: arr(obj({ key: str, name: str })),
-      music: arr(obj({ key: str, state: { type: "string", enum: GAME_STATES }, label: str, prompt: str, vocals: { type: "string", enum: ["none", "wordless", "lyrics"] }, takes: int, status, ...src })),
+      music: arr(obj({ key: str, state: { type: "string", enum: GAME_STATES }, label: str, prompt: str, vocals: { type: "string", enum: ["none", "wordless", "lyrics"] }, takes: int,
+        mood: { type: "string", enum: [...MUSIC_MOODS] }, intensity: { type: "string", enum: [...INTENSITIES] }, status, ...src })),
       ambience: arr(obj({
         key: str, soundscape_key: str, label: str, prompt: str, type: { type: "string", enum: ["continuous", "occasional"] },
-        interval_min_s: int, interval_max_s: int, default_on: bool, condition: str, status, ...src,
+        interval_min_s: int, interval_max_s: int, default_on: bool, condition: str, category, status, ...src,
       })),
-      sounds: arr(obj({ key: str, label: str, prompt: str, duration_s: { type: "number" }, status, ...src })),
+      sounds: arr(obj({ key: str, label: str, prompt: str, duration_s: { type: "number" }, category, status, ...src })),
     })),
     defaults: obj({ fight: obj({ label: str, prompt: str }), success: obj({ label: str, prompt: str }) }),
   });
@@ -354,22 +368,30 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
       if (o) {
         item.asset_ids = o.asset_ids;
         item.request_group = o.request_group;
-        if (o.edited) { item.prompt = o.prompt; item.status = o.status; item.edited = true; }
+        if (o.edited) {
+          Object.assign(item, { prompt: o.prompt, status: o.status, edited: true });
+          for (const k of ["category", "mood", "intensity"] as const) if (o[k]) (item as unknown as Record<string, unknown>)[k] = o[k];
+        }
         else if (o.status === "library" && o.asset_ids.length) item.status = "library";
       }
       return item;
     };
 
     let items: PlanItem[] = [
-      ...p.music.map((m) => make("music", m, { state: m.state, vocals: m.vocals ?? ctx.setting.vocals_default, takes: clampInt(m.takes, 1, 6, 2) })),
+      ...p.music.map((m) => make("music", m, {
+        state: m.state, vocals: m.vocals ?? ctx.setting.vocals_default, takes: clampInt(m.takes, 1, 6, 2),
+        mood: isMusicMood(m.mood) ? m.mood : stateMood(m.state, p.mood),
+        intensity: isIntensity(m.intensity) ? m.intensity : undefined,
+      })),
       ...p.ambience.map((a) => make("ambience", a, {
         soundscape_id: scapeId(a.soundscape_key),
+        category: isSoundCategory(a.category) ? a.category : undefined,
         element: {
           type: a.type, default_on: a.default_on, condition: a.condition?.trim() || undefined,
           interval_s: a.type === "occasional" ? orderPair(clampInt(a.interval_min_s, 1, 600, 8), clampInt(a.interval_max_s, 1, 900, 20)) : undefined,
         },
       })),
-      ...p.sounds.map((s) => make("fx", s, { duration_s: s.duration_s > 0 ? Math.min(30, Math.max(0.5, s.duration_s)) : undefined })),
+      ...p.sounds.map((s) => make("fx", s, { category: isSoundCategory(s.category) ? s.category : undefined, duration_s: s.duration_s > 0 ? Math.min(30, Math.max(0.5, s.duration_s)) : undefined })),
     ];
     if (ctx.setting.literal_only) {
       const before = items.length;
@@ -399,7 +421,7 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
     const o = matchPrev(prevDefaults, usedDef, `default-${state}`, (x) => x.label, d.label);
     const base: PlanItem = {
       id: o?.id ?? ctx.newId(), key: `default-${state}`, layer: "music", state, label: d.label.trim(), prompt: d.prompt.trim(),
-      vocals: ctx.setting.vocals_default, takes: state === "fight" ? 2 : 1, status: "generate", source: null, guess: false, asset_ids: [],
+      vocals: ctx.setting.vocals_default, takes: state === "fight" ? 2 : 1, mood: stateMood(state, ""), status: "generate", source: null, guess: false, asset_ids: [],
     };
     if (o) Object.assign(base, { asset_ids: o.asset_ids, request_group: o.request_group }, o.edited ? { prompt: o.prompt, status: o.status, edited: true } : o.status === "library" && o.asset_ids.length ? { status: "library" as const } : {});
     return base;
@@ -428,6 +450,13 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
   };
 }
 
+/** Music mood when the planner gave none: fight and success have their own, normal follows the place. */
+function stateMood(state: GameState, placeMood: string): string {
+  if (state === "fight") return "Danger";
+  if (state === "success") return "Triumphant";
+  return isMusicMood(placeMood) ? placeMood : "Mystery";
+}
+
 const orderPair = (a: number, b: number): [number, number] => (a <= b ? [a, b] : [b, a]);
 
 // ---------- items as asset requests ----------
@@ -450,6 +479,10 @@ export function itemRequest(i: PlanItem, place: Pick<PlanPlace, "key" | "mood"> 
     vocals: i.layer === "music" ? i.vocals ?? setting.vocals_default : undefined,
     takes: i.layer === "music" ? i.takes : undefined,
     duration_s: i.layer === "fx" ? i.duration_s : undefined,
+    // Music filters by mood and intensity; sounds and ambience by category (the server guesses one when absent).
+    mood: i.layer === "music" ? i.mood : undefined,
+    intensity: i.layer === "music" ? i.intensity : undefined,
+    category: i.layer === "music" ? undefined : i.category,
     policy: setting.reuse_library ? "auto" : "generate",
   };
 }

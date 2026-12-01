@@ -12,14 +12,18 @@ export type Vocals = "none" | "wordless" | "lyrics";
 export const layerOf = (kind: AssetKind): Layer =>
   kind === "music" || kind === "stinger" ? "music" : kind === "fx" ? "fx" : "ambience";
 
-/** Default mood palette (extensible list, domain model glossary). */
+/** Mood palette; the keys are the fixed music mood list (categories.ts MUSIC_MOODS). */
 export const DEFAULT_MOODS: Record<string, string> = {
   "Light-hearted": "#cc8f23",
+  Calm: "#5b8f5a",
   Mystery: "#5168cf",
-  Horror: "#8f2f4c",
+  Tense: "#7a5bb5",
   Danger: "#c9432c",
+  Horror: "#8f2f4c",
   Melancholy: "#3a8586",
   Epic: "#a8772a",
+  Triumphant: "#b8862f",
+  Sacred: "#8c7b5a",
 };
 
 export interface Asset {
@@ -35,6 +39,12 @@ export interface Asset {
   loop?: boolean;
   /** Variants of one request or theme share a family; selection avoids playing two back to back. */
   family_id?: string;
+  /** Sound effects and ambience: one id from SOUND_CATEGORIES; matching stays within it. */
+  category?: string;
+  /** Music: low, mid or high. */
+  intensity?: "low" | "mid" | "high";
+  /** Request texts this asset was accepted for; matching compares against them too. */
+  aliases?: string[];
   /** Fight music: "opener" is the short crescendo start, "bed" the steady part after it. */
   role?: "opener" | "bed";
   vocals?: Vocals;
