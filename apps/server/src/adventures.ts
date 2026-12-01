@@ -81,7 +81,23 @@ export class AdventureService {
     private readonly gen: GenerationService,
     private readonly planner: LlmPlanner | null,
     private readonly log: (m: string) => void = () => {},
-  ) {}
+  ) {
+    this.recoverInterrupted();
+  }
+
+  /**
+   * A planner run lives only in this process, but its "running" mark is stored. After a restart
+   * (deploy, crash, reboot) nothing would ever clear it, and startPlanning would refuse to start
+   * again. So on startup every stored run counts as interrupted.
+   */
+  private recoverInterrupted() {
+    for (const r of this.db.adventures()) {
+      if (r.planning.status !== "running") continue;
+      r.planning = { status: "failed", error: "Planning was interrupted by a server restart. Plan again." };
+      this.save(r);
+      this.log(`planning of ${r.name} was interrupted by a restart`);
+    }
+  }
 
   get plannerInfo() {
     return this.planner ? { provider: this.planner.provider, model: this.planner.model } : null;
@@ -145,7 +161,8 @@ export class AdventureService {
   startPlanning(id: string): AdventureView {
     if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
     const r = this.get(id);
-    if (r.planning.status === "running") return this.view(id);
+    // Already running in this process: nothing to do. A stored mark without a live run is stale.
+    if (r.planning.status === "running" && this.running.has(id)) return this.view(id);
     r.planning = { status: "running", started_at: new Date().toISOString(), chars: 0, places: 0 };
     this.save(r);
     const ac = new AbortController();

@@ -131,6 +131,28 @@ describe("adventures", () => {
     expect(fake.calls).toHaveLength(0);
   });
 
+  it("frees an adventure whose planning a restart interrupted", async () => {
+    // A planner that never answers, then the server goes away mid-run (deploy, crash)
+    await app.close();
+    const hanging = { provider: "test", model: "hang", plan: () => new Promise<never>(() => {}) };
+    app = await createApp(readConfig({ DATA_DIR: dir }), { generator: fake, planner: hanging as never, generation: { backoffMs: () => 10, log: () => undefined } });
+    await new Promise<void>((r) => app.server.listen(0, "127.0.0.1", r));
+    base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+    const id = (await api("/api/adventures?filename=mill.txt", { body: text })).body.adventure.id;
+    await api(`/api/adventures/${id}/plan`, { method: "POST", json: {} });
+    expect((await api(`/api/adventures/${id}`)).body.adventure.planning.status).toBe("running");
+    await app.close();
+
+    await start(); // same data directory, working planner
+    const after = (await api(`/api/adventures/${id}`)).body.adventure;
+    expect(after.planning).toMatchObject({ status: "failed", error: expect.stringMatching(/interrupted by a server restart/) });
+    expect((await api(`/api/adventures/${id}/plan`, { method: "POST", json: {} })).status).toBe(202);
+    await app.adventures.whenPlanned(id);
+    const done = (await api(`/api/adventures/${id}`)).body.adventure;
+    expect(done.planning.status).toBe("idle");
+    expect(done.plan.places).toHaveLength(2);
+  });
+
   it("reports a missing planner", async () => {
     await app.close();
     planner = undefined as unknown as RecordedPlanner;
