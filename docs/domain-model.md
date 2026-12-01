@@ -19,6 +19,20 @@ Research inputs: [foundations report](https://claude.ai/artifact/DVWYX1e14Vw7Lsg
 hosting) and [GM apps report](https://claude.ai/artifact/X849f9izjvUtru6gM5RiDw) (recommendations D1 to D6, U1 to U6).
 References like "D3" point to that second report.
 
+## Three kinds of sound
+
+Everything that plays belongs to exactly one of three layers. They differ in how they are generated, played and
+controlled, so they are separate in the model, in the library and in the live UI.
+
+| Layer | What it is | Example (tavern) | How it plays | Generated with |
+| --- | --- | --- | --- | --- |
+| **Music** | Composed tracks and stingers. Instrumental by default; vocals are an explicit attribute | Folk tune on fiddle and lute | Sequence of tracks from the slot, crossfaded; never stops on its own | ElevenLabs music (2 to 3 min tracks, 5 to 20 s stingers) |
+| **Ambience** | The continuous sound of the place, running for as long as the scene lasts | Crowd murmur, clinking mugs, crackling fire | Loopable beds alternated with crossfades, plus spot sounds at random intervals | ElevenLabs sound effects with `loop=true` (beds, up to 30 s), short SFX (spots) |
+| **FX** | One-shot sounds the GM fires at a moment | Door slam, bell toll, bar brawl crash | Plays once on a tap, over everything else | ElevenLabs sound effects, 0.5 to 30 s |
+
+Spot sounds belong to ambience, not to fx: the engine plays them by itself to keep the bed alive. FX only play when the
+GM taps.
+
 ## Glossary
 
 | Term | Meaning |
@@ -81,7 +95,8 @@ Field lists are indicative, not final. IDs are ULIDs unless stated.
 | Field | Notes |
 | --- | --- |
 | `id` | ULID |
-| `kind` | `music` \| `stinger` \| `ambience_bed` \| `ambience_spot` \| `fx` |
+| `kind` | `music` \| `stinger` \| `ambience_bed` \| `ambience_spot` \| `fx`. The layer follows from the kind: music and stinger → music; bed and spot → ambience; fx → fx |
+| `vocals` | Music and stinger only: `none` \| `wordless` (choir, chant, humming) \| `lyrics`. Default `none`. Generation sets `force_instrumental` when `none` |
 | `source` | `generated` \| `imported` |
 | `title`, `description` | Human-readable; description is the canonical "what does this sound like" text used for matching |
 | `tags` | Faceted, see Tag |
@@ -111,7 +126,8 @@ playing two takes of the same prompt back to back.
 
 ### Preferences
 
-**Preferences** (one per profile): preferred and banned elements ("no vocals", "no choir in horror"), default track
+**Preferences** (one per profile): default vocals policy (`none`; `wordless` or `lyrics` allowed per setting, slot or
+mood, e.g. wordless choir for epic themes), preferred and banned elements ("no choir in horror"), default track
 length (2 to 3 min, per the cost note in the foundations report), takes per request (default 1), crossfade defaults,
 budget caps (per month and per session, in credits and USD), LLM provider and model, generation provider and model
 ids (set explicitly; the API defaults are deprecated), language of the adventure text.
@@ -162,7 +178,8 @@ the repo: published adventures are copyrighted. Kept so the planner can be re-ru
 | `spot_interval_s` | Ambience only: `[min, max]` seconds between spot sounds (D5) |
 | `auto_extend` | Whether background generation may add tracks during play (needs budget and network) |
 
-**GenerationRecipe**: prompt template (or composition plan template for music), model id, length, `force_instrumental`,
+**GenerationRecipe**: prompt template (or composition plan template for music), model id, length, `vocals` (maps to
+`force_instrumental` when `none`),
 variation strategy (new seed and a varied prompt line per extension), and the family to attach results to. The recipe
 is what makes a playlist endless.
 
@@ -228,7 +245,7 @@ score = tag_match            # 0..1, facet overlap with slot query + mood
       + 0.3 * rating         # -1..1, from feedback, see below
       - recency_penalty      # 1.0 if played in this session in the last 30 min, 0.5 if in the last 3 tracks of any session
       - family_penalty       # 0.5 if the previous track was from the same family
-excluded if: status != active, banned element, thumbs down in this slot
+excluded if: status != active, banned element, vocals not allowed for this slot, thumbs down in this slot
 ```
 
 `rating` = (ups − 2·downs − 0.5·skips) / (plays + 3), clipped to −1..1. The weights are starting values to tune by ear,
@@ -339,6 +356,13 @@ SFX generation is capped at 30 s per call, so a single bed would repeat every 30
 - Stems and vertical intensity layering.
 
 ## Open questions
+
+- Vocals: when does music with voices help at the table, and when does it compete with speech? Wordless choir likely
+  competes less than lyrics, but no source was found [BELEG?]. ElevenLabs Music Terms forbid prompts with substantial
+  existing lyrics (s.2.1); whether generated original lyrics are usable is not checked. Candidate research task.
+- Level control: the UI thread proposes a balance triangle (one point between music, ambience and fx) instead of three
+  faders. The model stores per-layer gains either way; the triangle maps a point to three gains (barycentric
+  weights) times master. Which control the live UI uses is a UI decision.
 
 - Does Norman want success as a sustained state ("we won, celebrate") or only as a stinger?
 - How many moods per setting are realistic? A short list per setting (3 to 5) would keep the library manageable.
