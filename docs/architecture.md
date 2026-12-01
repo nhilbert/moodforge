@@ -14,7 +14,7 @@ Three parts:
    (Norman, 2026-12-01; no Hetzner bucket exists). Hetzner Object Storage or a local MinIO would work the same, because all access goes through one
    storage interface.
 
-Decided (2026-12-01): backend reachable at `mood.nhilbert.de` (subdomain of Norman's domain, pointing to the VPS);
+Decided (2026-12-01): backend reachable at `moodforge.nhilbert.de` (subdomain of Norman's domain, pointing to the VPS);
 ElevenLabs plan Creator; browser app, Bluetooth speaker, no Cast, no Railway, no ducking button, listening agent
 parked, generated audio never in the public repo.
 
@@ -276,5 +276,5 @@ Steps 1 and 2 need no API keys and no cost, and can be tested at the table with 
 - Creator plan limits: 2 concurrent music requests; included music minutes are 147 or 62 depending on which ElevenLabs
   page applies (foundations report section 5). The first month of use will show which.
 
-Answered 2026-12-01: domain `mood.nhilbert.de`; storage on AWS S3, region Frankfurt (`eu-central-1`); ElevenLabs plan
+Answered 2026-12-01: domain `moodforge.nhilbert.de`; storage on AWS S3, region Frankfurt (`eu-central-1`); ElevenLabs plan
 Creator.
