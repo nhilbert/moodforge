@@ -48,6 +48,18 @@ export interface JobRecord {
   finished_at?: string;
 }
 
+export interface DecisionRecord {
+  id: number;
+  at: string;
+  request_id?: string | null;
+  kind: string;
+  category?: string | null;
+  request_text: string;
+  asset_id?: string | null;
+  score?: number | null;
+  decision: "accept" | "reject" | "generate" | "auto";
+}
+
 export class Db {
   readonly sql: DatabaseSync;
 
@@ -69,6 +81,15 @@ export class Db {
         estimated_credits INTEGER NOT NULL DEFAULT 0, credits INTEGER, data TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, lane, created_at);
       CREATE INDEX IF NOT EXISTS jobs_request ON jobs(request_id);
+      -- Every reuse decision: the labelled pairs that can calibrate the match threshold later.
+      CREATE TABLE IF NOT EXISTS decisions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, request_id TEXT, kind TEXT NOT NULL,
+        category TEXT, request_text TEXT NOT NULL, asset_id TEXT, score REAL,
+        decision TEXT NOT NULL CHECK (decision IN ('accept', 'reject', 'generate', 'auto')));
+      -- One row per asset and session it played in: exposure across evenings.
+      CREATE TABLE IF NOT EXISTS plays (
+        asset_id TEXT NOT NULL, session_id TEXT NOT NULL, at TEXT NOT NULL,
+        PRIMARY KEY (asset_id, session_id));
     `);
   }
 
@@ -172,6 +193,30 @@ export class Db {
     const running = this.jobs("running");
     for (const j of running) this.putJob({ ...j, status: "queued", started_at: undefined });
     return running.length;
+  }
+
+  // ---- decisions and plays ----
+
+  logDecision(d: Omit<DecisionRecord, "id" | "at"> & { at?: string }) {
+    this.sql
+      .prepare(`INSERT INTO decisions (at, request_id, kind, category, request_text, asset_id, score, decision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(d.at ?? new Date().toISOString(), d.request_id ?? null, d.kind, d.category ?? null, d.request_text, d.asset_id ?? null, d.score ?? null, d.decision);
+  }
+
+  decisions(limit = 500): DecisionRecord[] {
+    return this.sql.prepare(`SELECT * FROM decisions ORDER BY id DESC LIMIT ?`).all(limit) as unknown as DecisionRecord[];
+  }
+
+  /** Records that an asset played in a session; repeated reports of the same pair count once. */
+  logPlay(assetId: string, sessionId: string, at: string): boolean {
+    const r = this.sql.prepare(`INSERT OR IGNORE INTO plays (asset_id, session_id, at) VALUES (?, ?, ?)`).run(assetId, sessionId, at);
+    return Number(r.changes) > 0;
+  }
+
+  /** Sessions each asset played in since a date. */
+  exposure(sinceIso: string): Map<string, number> {
+    const rows = this.sql.prepare(`SELECT asset_id, COUNT(*) AS n FROM plays WHERE at >= ? GROUP BY asset_id`).all(sinceIso) as { asset_id: string; n: number }[];
+    return new Map(rows.map((r) => [r.asset_id, Number(r.n)]));
   }
 
   // ---- usage ----

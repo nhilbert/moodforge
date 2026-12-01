@@ -7,6 +7,8 @@
 // slot rather than one long track, so a slot can rotate without audible repetition.
 
 import type { Asset, AssetKind, GameState, Vocals } from "./types";
+import { splitNegation, tokens } from "./text";
+import { guessCategory, isIntensity, isMusicMood, isSoundCategory, type Intensity } from "./categories";
 
 export type RequestPolicy = "auto" | "match_only" | "generate";
 
@@ -29,6 +31,11 @@ export interface AssetRequestInput {
   prompt?: string;
   /** auto: reuse matches, generate the rest; match_only: never generate; generate: ignore the library. */
   policy?: RequestPolicy;
+  /** Sound effects and ambience: category id (SOUND_CATEGORIES); guessed from the description when absent. */
+  category?: string;
+  /** Music: one of MUSIC_MOODS; library matches must carry it. */
+  mood?: string;
+  intensity?: Intensity;
 }
 
 /** A fully resolved request for one kind of asset. */
@@ -44,6 +51,9 @@ export interface RequestSpec {
   takes: number;
   prompt: string;
   policy: RequestPolicy;
+  category?: string;
+  mood?: string;
+  intensity?: Intensity;
 }
 
 /** Starting values; tune by ear. Lengths in seconds. */
@@ -75,6 +85,9 @@ export function expandRequest(input: AssetRequestInput): RequestSpec[] {
     exclude: dedupe(input.exclude ?? []),
     vocals: isMusic(input.kind) ? input.vocals ?? "none" : ("none" as Vocals),
     policy: input.policy ?? "auto",
+    ...(isMusic(input.kind)
+      ? { mood: isMusicMood(input.mood) ? input.mood : undefined, intensity: isIntensity(input.intensity) ? input.intensity : undefined }
+      : { category: isSoundCategory(input.category) ? input.category : guessCategory(splitNegation(input.description).positive, input.kind) }),
   };
   const make = (kind: AssetKind, d: { duration_s?: number; takes: number }, extra: Partial<RequestSpec> = {}): RequestSpec => {
     const spec: RequestSpec = {
@@ -96,8 +109,8 @@ export function expandRequest(input: AssetRequestInput): RequestSpec[] {
     const tags = withState("fight");
     return [
       // The opener is one take; the takes count applies to the bed that carries the fight.
-      make("music", REQUEST_DEFAULTS.fight_opener, { role: "opener", tags, takes: 1, duration_s: REQUEST_DEFAULTS.fight_opener.duration_s }),
-      make("music", REQUEST_DEFAULTS.fight_bed, { role: "bed", tags }),
+      make("music", REQUEST_DEFAULTS.fight_opener, { role: "opener", tags, takes: 1, duration_s: REQUEST_DEFAULTS.fight_opener.duration_s, intensity: "high" }),
+      make("music", REQUEST_DEFAULTS.fight_bed, { role: "bed", tags, intensity: isIntensity(input.intensity) ? input.intensity : "mid" }),
     ];
   }
   if (input.kind === "music" && input.state === "success") {
@@ -175,28 +188,14 @@ export interface MatchCandidate {
   score: number;
 }
 
-/** Matches at or above this score are reused without asking (policy auto). Tune with real libraries. */
+/** Shown as a good match (pre-selected in the picker). Starting value; calibrate with the decision log. */
 export const MATCH_THRESHOLD = 0.5;
-
-const STOP = new Set(
-  "a an and are as at be by for from in into is it its of on or the this to with without very some small large big slightly short long sound sounds noise".split(" "),
-);
-
-export function tokens(text: string): Set<string> {
-  const out = new Set<string>();
-  for (const raw of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
-    if (raw.length < 3 || STOP.has(raw)) continue;
-    out.add(stem(raw));
-  }
-  return out;
-}
-
-function stem(w: string): string {
-  if (w.length > 5 && w.endsWith("ing")) return w.slice(0, -3);
-  if (w.length > 4 && w.endsWith("es")) return w.slice(0, -2);
-  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
-  return w;
-}
+/** Reused without asking (policy auto) only at or above this score (research R2: start at 0.8). */
+export const AUTO_REUSE_THRESHOLD = 0.8;
+/** Matches offered to the GM. */
+export const MATCH_LIMIT = 3;
+/** Music that played in more sessions than this (recent window) counts as half a take. */
+export const WORN_AFTER_SESSIONS = 4;
 
 /** Dice coefficient of two token sets, 0..1. */
 export function textSimilarity(a: string, b: string): number {
@@ -207,17 +206,27 @@ export function textSimilarity(a: string, b: string): number {
   return (2 * common) / (x.size + y.size);
 }
 
+const LEVEL = { low: 0, mid: 1, high: 2 } as const;
+
 /** Hard filters: an asset that fails one is never offered for this spec. */
 export function eligible(spec: RequestSpec, a: Asset): boolean {
   if (a.status !== "active" || a.kind !== spec.kind) return false;
   if (isMusic(spec.kind) && (a.vocals ?? "none") !== spec.vocals) return false;
+  if (!isMusic(spec.kind) && spec.category && (a.category ?? "other") !== spec.category) return false;
+  if (spec.mood && !(a.moods ?? []).includes(spec.mood)) return false;
+  if (spec.intensity && a.intensity && Math.abs(LEVEL[spec.intensity] - LEVEL[a.intensity]) > 1) return false;
+  if (negationConflict(spec.description, a.description ?? a.title)) return false;
   if (spec.role === "opener" && a.role !== "opener") return false;
   if (spec.role !== "opener" && a.role === "opener") return false;
   if (spec.loop && !a.loop) return false;
   const tags = new Set((a.tags ?? []).map(norm));
   if (spec.exclude.some((t) => tags.has(norm(t)))) return false;
-  if (spec.tags.some((t) => t.startsWith("state:")) && !spec.tags.filter((t) => t.startsWith("state:")).every((t) => tags.has(norm(t))))
-    return false;
+  // Fight and success music must be tagged as such; normal music may be untagged (imports),
+  // but never fight or success music.
+  const wantState = spec.tags.find((t) => t.startsWith("state:"));
+  if (wantState === "state:normal") {
+    if (tags.has("state:fight") || tags.has("state:success")) return false;
+  } else if (wantState && !tags.has(norm(wantState))) return false;
   if (spec.kind === "fx" && spec.duration_s && a.duration_ms) {
     const r = a.duration_ms / 1000 / spec.duration_s;
     if (r < 0.5 || r > 2) return false;
@@ -225,14 +234,34 @@ export function eligible(spec: RequestSpec, a: Asset): boolean {
   return true;
 }
 
-export function matchScore(spec: RequestSpec, a: Asset): number {
-  const text = textSimilarity(spec.description, [a.description ?? a.title, ...(a.tags ?? []).map(tagValue)].join(" "));
-  const want = spec.tags.filter((t) => !t.startsWith("state:")).map(norm);
-  if (!want.length) return text;
-  const have = new Set((a.tags ?? []).map(norm));
-  const tag = want.filter((t) => have.has(t)).length / want.length;
-  return 0.5 * tag + 0.5 * text;
+/** "with birds" against "no birds", either way round. */
+export function negationConflict(request: string, asset: string): boolean {
+  const r = splitNegation(request), a = splitNegation(asset);
+  const rPos = tokens(r.positive), aPos = tokens(a.positive);
+  for (const t of r.negated) if (aPos.has(t)) return true;
+  for (const t of a.negated) if (rPos.has(t)) return true;
+  return false;
 }
+
+export function matchScore(spec: RequestSpec, a: Asset): number {
+  const wanted = splitNegation(spec.description).positive;
+  const tagText = (a.tags ?? []).map(tagValue).join(" ");
+  // Compare against the description and every request text this asset was accepted for.
+  const texts = [a.description ?? a.title, ...(a.aliases ?? [])];
+  const text = Math.max(...texts.map((t) => textSimilarity(wanted, `${splitNegation(t).positive} ${tagText}`)));
+  const want = spec.tags.filter((t) => !t.startsWith("state:")).map(norm);
+  let score = text;
+  if (want.length) {
+    const have = new Set((a.tags ?? []).map(norm));
+    score = 0.5 * (want.filter((t) => have.has(t)).length / want.length) + 0.5 * text;
+  }
+  // Same category already says a lot ("dog barking" vs "hound baying" share no word):
+  // such candidates are offered, but only clear text overlap reaches the auto-reuse level.
+  return spec.category && spec.category !== "other" ? CATEGORY_BASE + (1 - CATEGORY_BASE) * score : score;
+}
+
+/** Score share earned by a matching category alone. */
+export const CATEGORY_BASE = 0.3;
 
 export function matchAssets(spec: RequestSpec, assets: Iterable<Asset>, limit = 5): MatchCandidate[] {
   const out: MatchCandidate[] = [];
@@ -245,20 +274,49 @@ export function matchAssets(spec: RequestSpec, assets: Iterable<Asset>, limit = 
 }
 
 export interface RequestPlan {
+  /** The best MATCH_LIMIT candidates, for the GM to pick from. */
   matches: MatchCandidate[];
   /** Library assets used for this request. */
   reuse: string[];
+  /** Reused music that played in many sessions already; it counts as half a take. */
+  worn: string[];
   /** Takes to generate. */
   generate: number;
   estimated_credits: number;
 }
 
-/** Match before generate: reuse matches above the threshold, generate what is still missing. */
-export function planRequest(spec: RequestSpec, assets: Iterable<Asset>, rates: CreditRates = DEFAULT_RATES, threshold = MATCH_THRESHOLD): RequestPlan {
-  const matches = matchAssets(spec, assets, Math.max(5, spec.takes));
-  const reuse = spec.policy === "generate" ? [] : matches.filter((m) => m.score >= threshold).slice(0, spec.takes).map((m) => m.asset.id);
-  const generate = spec.policy === "match_only" ? 0 : spec.takes - reuse.length;
-  return { matches, reuse, generate, estimated_credits: generate * estimateTakeCredits(spec, rates) };
+/** Key that names one spec of an expanded request in a choice map: "music:opener", "fx". */
+export const specKey = (s: Pick<RequestSpec, "kind" | "role">) => (s.role ? `${s.kind}:${s.role}` : s.kind);
+
+export type RequestChoices = Record<string, { use: string[]; generate?: number }>;
+
+export interface PlanOptions {
+  rates?: CreditRates;
+  /** Sessions each asset played in (recent window), from the play log. */
+  exposure?: Map<string, number>;
+  /** The GM's pick: these assets, and optionally an explicit number of new takes. */
+  choice?: { use: string[]; generate?: number };
+}
+
+/**
+ * Match before generate. Without a choice, policy auto reuses only near-certain matches
+ * (AUTO_REUSE_THRESHOLD) and generates the rest; the picker sends a choice instead.
+ */
+export function planRequest(spec: RequestSpec, assets: Iterable<Asset>, o: PlanOptions = {}): RequestPlan {
+  const list = [...assets];
+  const matches = matchAssets(spec, list, MATCH_LIMIT);
+  let reuse: string[];
+  if (o.choice) {
+    const ok = new Set(list.filter((a) => eligible(spec, a)).map((a) => a.id));
+    reuse = [...new Set(o.choice.use)].filter((id) => ok.has(id));
+  } else if (spec.policy === "generate") reuse = [];
+  else reuse = matches.filter((m) => m.score >= AUTO_REUSE_THRESHOLD).slice(0, spec.takes).map((m) => m.asset.id);
+  const worn = isMusic(spec.kind) ? reuse.filter((id) => (o.exposure?.get(id) ?? 0) > WORN_AFTER_SESSIONS) : [];
+  const covered = reuse.length - worn.length / 2;
+  let generate = o.choice?.generate ?? Math.max(0, Math.ceil(spec.takes - covered - 1e-9));
+  if (spec.policy === "match_only") generate = 0;
+  generate = clamp(Math.round(generate), 0, MAX_TAKES);
+  return { matches, reuse, worn, generate, estimated_credits: generate * estimateTakeCredits(spec, o.rates ?? DEFAULT_RATES) };
 }
 
 // ---------- helpers ----------

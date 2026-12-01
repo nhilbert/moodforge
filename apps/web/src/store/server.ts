@@ -2,8 +2,9 @@
 // and download of finished assets into the browser's local library (OPFS), so live play
 // never depends on the network.
 
-import type { Asset, AssetKind, AssetRequestInput, RequestPlan, RequestSpec } from "@moodforge/domain";
+import type { Asset, AssetKind, AssetRequestInput, RequestChoices, RequestPlan, RequestSpec } from "@moodforge/domain";
 import type { Library } from "./library";
+import * as db from "./db";
 
 const TOKEN_KEY = "moodforge.server.token";
 
@@ -61,7 +62,11 @@ export async function health(): Promise<Health | null> {
   }
 }
 
-export const preview = (input: AssetRequestInput) => call<Preview>("/api/match", { method: "POST", body: JSON.stringify(input) });
+export const preview = (input: AssetRequestInput, choices?: RequestChoices) =>
+  call<Preview>("/api/match", { method: "POST", body: JSON.stringify({ ...input, choices }) });
+
+/** Time-limited URL of a library file on the server (for listening before choosing). */
+export const fileUrl = async (assetId: string) => (await call<{ url: string }>(`/api/assets/${assetId}/url`)).url;
 
 const DONE = new Set(["matched", "ready", "failed", "proposed"]);
 
@@ -69,9 +74,11 @@ const DONE = new Set(["matched", "ready", "failed", "proposed"]);
  * Submit a request, wait until every part is finished, and copy the resulting files into the
  * local library. Files already stored locally (same sha256) are not downloaded again.
  */
-export async function requestAndFetch(lib: Library, input: AssetRequestInput, progress: (text: string) => void): Promise<Fetched[]> {
+export async function requestAndFetch(
+  lib: Library, input: AssetRequestInput, progress: (text: string) => void, choices?: RequestChoices,
+): Promise<Fetched[]> {
   const sub = await call<{ group_id: string; requests: ServerRequest[]; estimated_credits: number }>("/api/requests", {
-    method: "POST", body: JSON.stringify(input),
+    method: "POST", body: JSON.stringify({ ...input, choices }),
   });
   let reqs = sub.requests;
   const t0 = Date.now();
@@ -104,7 +111,28 @@ export async function download(lib: Library, a: Asset): Promise<Asset> {
   const blob = await res.blob();
   return lib.add(blob, a.kind as AssetKind, a.title, a.source, {
     format: a.format, description: a.description, tags: a.tags, loop: a.loop, role: a.role,
+    category: a.category, intensity: a.intensity, aliases: a.aliases,
     family_id: a.family_id, vocals: a.vocals, moods: a.moods, duration_ms: a.duration_ms,
     loudness_lufs: a.loudness_lufs, sha256: a.sha256,
   });
+}
+
+const SYNC_KEY = "moodforge.server.playsSyncedUntil";
+
+/**
+ * Reports which library files played in which session, so the server can count exposure
+ * across evenings (music wear-out). Only files that came from the server (with a hash) count.
+ */
+export async function syncPlays(lib: Library): Promise<number> {
+  let since = 0;
+  try { since = Number(localStorage.getItem(SYNC_KEY)) || 0; } catch { /* private mode */ }
+  const events = (await db.events.all()).filter((e) => e.at > since && e.event.type === "play");
+  const plays = events.flatMap((e) => {
+    const a = e.event.type === "play" ? lib.get(e.event.asset_id) : undefined;
+    return a?.sha256 ? [{ sha256: a.sha256, session_id: e.session_id, at: new Date(e.at).toISOString() }] : [];
+  });
+  if (plays.length) await call("/api/plays", { method: "POST", body: JSON.stringify({ plays }) });
+  const last = Math.max(since, ...events.map((e) => e.at));
+  try { localStorage.setItem(SYNC_KEY, String(last)); } catch { /* private mode */ }
+  return plays.length;
 }

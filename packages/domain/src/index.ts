@@ -6,3 +6,5 @@ export * from "./ambience";
 export * from "./ids";
 export * from "./loudness";
 export * from "./generation";
+export * from "./categories";
+export * from "./text";

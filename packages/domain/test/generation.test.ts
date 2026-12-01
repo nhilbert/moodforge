@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   expandRequest, generationPrompt, planRequest, matchAssets, textSimilarity, estimateTakeCredits,
-  type Asset,
+  guessCategory, splitNegation, MUSIC_MOODS, type Asset,
 } from "../src";
 
 const asset = (p: Partial<Asset>): Asset => ({
@@ -46,20 +46,32 @@ describe("generationPrompt", () => {
 
 describe("matching", () => {
   const lib = [
-    asset({ id: "dog", description: "large dog barking twice outdoors", tags: ["element:dog"], duration_ms: 2500 }),
-    asset({ id: "door", description: "heavy wooden door slams shut", tags: ["element:door"], duration_ms: 2500 }),
-    asset({ id: "bed", kind: "ambience_bed", description: "rain on wooden shutters", loop: true }),
-    asset({ id: "bed-noloop", kind: "ambience_bed", description: "rain on wooden shutters" }),
-    asset({ id: "gone", description: "large dog barking", status: "rejected" }),
+    asset({ id: "dog", description: "large dog barking twice outdoors", category: "animal-dog", tags: ["element:dog"], duration_ms: 2500 }),
+    asset({ id: "door", description: "heavy wooden door slams shut", category: "door-wood", duration_ms: 2500 }),
+    asset({ id: "bed", kind: "ambience_bed", description: "rain on wooden shutters", category: "weather-rain", loop: true }),
+    asset({ id: "bed-noloop", kind: "ambience_bed", description: "rain on wooden shutters", category: "weather-rain" }),
+    asset({ id: "gone", description: "large dog barking", category: "animal-dog", status: "rejected" }),
   ];
 
-  it("finds the obvious match and reuses it instead of generating", () => {
-    const [spec] = expandRequest({ kind: "fx", description: "a big dog barks", tags: ["element:dog"] });
+  it("reuses a near-certain match without asking and offers it first", () => {
+    const [spec] = expandRequest({ kind: "fx", description: "a large dog barking twice", tags: ["element:dog"] });
+    expect(spec.category).toBe("animal-dog");
     const plan = planRequest(spec, lib);
     expect(plan.matches[0].asset.id).toBe("dog");
     expect(plan.reuse).toEqual(["dog"]);
-    expect(plan.generate).toBe(0);
-    expect(plan.estimated_credits).toBe(0);
+    expect(plan).toMatchObject({ generate: 0, estimated_credits: 0 });
+  });
+  it("offers weaker matches but generates unless the GM picks one", () => {
+    const [spec] = expandRequest({ kind: "fx", description: "dog barks" });
+    const plan = planRequest(spec, lib);
+    expect(plan.matches.map((m) => m.asset.id)).toEqual(["dog"]);
+    expect(plan.matches[0].score).toBeLessThan(0.8);
+    expect(plan).toMatchObject({ reuse: [], generate: 1 });
+    expect(planRequest(spec, lib, { choice: { use: ["dog"] } })).toMatchObject({ reuse: ["dog"], generate: 0 });
+  });
+  it("ignores picks that do not fit the request", () => {
+    const [spec] = expandRequest({ kind: "fx", description: "dog barks" });
+    expect(planRequest(spec, lib, { choice: { use: ["door", "gone"] } })).toMatchObject({ reuse: [], generate: 1 });
   });
   it("never offers rejected assets or non-looping beds", () => {
     const [spec] = expandRequest({ kind: "ambience_bed", description: "rain on shutters" });
@@ -67,15 +79,8 @@ describe("matching", () => {
     const [fx] = expandRequest({ kind: "fx", description: "large dog barking" });
     expect(matchAssets(fx, lib).map((m) => m.asset.id)).not.toContain("gone");
   });
-  it("generates the missing takes and estimates their cost", () => {
-    const [spec] = expandRequest({ kind: "ambience_bed", description: "rain on shutters" });
-    const plan = planRequest(spec, lib);
-    expect(plan.reuse).toEqual(["bed"]);
-    expect(plan.generate).toBe(1);
-    expect(plan.estimated_credits).toBe(estimateTakeCredits(spec));
-  });
   it("respects policies", () => {
-    const [gen] = expandRequest({ kind: "fx", description: "a big dog barks", policy: "generate" });
+    const [gen] = expandRequest({ kind: "fx", description: "a large dog barking twice", policy: "generate" });
     expect(planRequest(gen, lib)).toMatchObject({ reuse: [], generate: 1 });
     const [only] = expandRequest({ kind: "fx", description: "wolf howl", policy: "match_only" });
     expect(planRequest(only, lib)).toMatchObject({ reuse: [], generate: 0 });
@@ -93,5 +98,72 @@ describe("matching", () => {
   it("text similarity ignores stop words and plural endings", () => {
     expect(textSimilarity("the dogs bark", "a dog barks")).toBe(1);
     expect(textSimilarity("rain", "fire")).toBe(0);
+  });
+});
+
+describe("research cases (asset-reuse report, 2026-12-01)", () => {
+  const fx = (id: string, description: string, kind: Asset["kind"] = "fx") =>
+    asset({ id, kind, description, category: guessCategory(description, kind), loop: kind === "ambience_bed" || undefined });
+  const ids = (kind: Asset["kind"], q: string, lib: Asset[]) => matchAssets(expandRequest({ kind, description: q })[0], lib).map((m) => m.asset.id);
+
+  it("guesses categories that separate material and action", () => {
+    expect(guessCategory("wooden door slam")).toBe("door-wood");
+    expect(guessCategory("heavy metal door slam")).toBe("door-metal");
+    expect(guessCategory("sword unsheathed")).toBe("weapon-unsheath");
+    expect(guessCategory("sword clash")).toBe("weapon-sword");
+    expect(guessCategory("hound baying in the distance")).toBe("animal-dog");
+    // Ambience parts are elements of a place: both phrasings land in "crowd", so they can match.
+    expect(guessCategory("tavern crowd chatter", "ambience_bed")).toBe("crowd");
+    expect(guessCategory("busy inn, people talking", "ambience_bed")).toBe("crowd");
+    expect(guessCategory("forest ambience at night, no birds", "ambience_bed")).toBe("amb-forest");
+    expect(guessCategory("something indescribable")).toBe("other");
+  });
+  it("no longer reuses the wrong sound", () => {
+    expect(ids("fx", "sword unsheathed", [fx("clash", "sword clash")])).toEqual([]);
+    expect(ids("fx", "wooden door slam", [fx("metal", "heavy metal door slam")])).toEqual([]);
+    expect(ids("ambience_bed", "calm forest ambience with birds", [fx("night", "forest ambience at night, no birds", "ambience_bed")])).toEqual([]);
+  });
+  it("still finds the right ones", () => {
+    expect(ids("ambience_bed", "rain on shutters", [fx("rain", "heavy rain on wooden shutters", "ambience_bed")])).toEqual(["rain"]);
+    expect(ids("ambience_bed", "forest at night without birds", [fx("night", "forest ambience at night, no birds", "ambience_bed")])).toEqual(["night"]);
+  });
+  it("splits negations", () => {
+    const n = splitNegation("forest at night, no birds and wind");
+    expect([...n.negated]).toEqual(["bird"]);
+    expect(n.positive).toBe("forest at night and wind");
+  });
+  it("matches against accepted request texts (aliases)", () => {
+    const hound = { ...fx("hound", "hound baying in the distance"), aliases: ["dog barking"] };
+    const [spec] = expandRequest({ kind: "fx", description: "dog barking" });
+    expect(matchAssets(spec, [hound])[0].score).toBe(1);
+  });
+});
+
+describe("music mood, intensity and wear-out", () => {
+  const m = (id: string, moods: string[], intensity?: "low" | "mid" | "high") =>
+    asset({ id, kind: "music", vocals: "none", description: "mine exploration low strings", moods, intensity });
+  const lib = [m("myst", ["Mystery"], "low"), m("danger", ["Danger"], "high"), m("both", ["Mystery", "Tense"], "high")];
+
+  it("filters by mood and keeps intensity within one step", () => {
+    const [spec] = expandRequest({ kind: "music", description: "mine exploration low strings", mood: "Mystery", intensity: "low" });
+    expect(matchAssets(spec, lib).map((x) => x.asset.id)).toEqual(["myst"]);
+    const [any] = expandRequest({ kind: "music", description: "mine exploration low strings", mood: "Mystery" });
+    expect(matchAssets(any, lib).map((x) => x.asset.id).sort()).toEqual(["both", "myst"]);
+  });
+  it("normal music may be untagged, but never fight music", () => {
+    const tagged = [...lib, asset({ id: "fight", kind: "music", vocals: "none", description: "mine exploration low strings", moods: ["Mystery"], tags: ["state:fight"] })];
+    const [spec] = expandRequest({ kind: "music", state: "normal", description: "mine exploration low strings", mood: "Mystery" });
+    expect(matchAssets(spec, tagged).map((x) => x.asset.id).sort()).toEqual(["both", "myst"]);
+  });
+  it("ignores moods outside the fixed list", () => {
+    expect(expandRequest({ kind: "music", description: "x", mood: "Spooky" })[0].mood).toBeUndefined();
+    expect(MUSIC_MOODS).toContain("Mystery");
+  });
+  it("counts music heard in many sessions as half a take", () => {
+    const [spec] = expandRequest({ kind: "music", description: "mine exploration low strings", mood: "Mystery", takes: 2 });
+    const fresh = planRequest(spec, lib, { choice: { use: ["myst", "both"] } });
+    expect(fresh).toMatchObject({ generate: 0, worn: [] });
+    const worn = planRequest(spec, lib, { choice: { use: ["myst", "both"] }, exposure: new Map([["myst", 6], ["both", 5]]) });
+    expect(worn).toMatchObject({ generate: 1, worn: ["myst", "both"] });
   });
 });

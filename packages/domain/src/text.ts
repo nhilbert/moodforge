@@ -1,0 +1,49 @@
+// Text helpers for matching: tokens with light stemming, and negation ("no birds").
+
+export const STOP = new Set(
+  "a an and are as at be by for from in into is it its of on or the this to with without very some small large big slightly short long sound sounds noise".split(" "),
+);
+
+export function tokens(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const raw of text.toLowerCase().split(/[^\p{L}\p{N}]+/u)) {
+    if (raw.length < 3 || STOP.has(raw)) continue;
+    out.add(stem(raw));
+  }
+  return out;
+}
+
+function stem(w: string): string {
+  if (w.length > 5 && w.endsWith("ing")) return w.slice(0, -3);
+  if (w.length > 4 && w.endsWith("es")) return w.slice(0, -2);
+  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
+  return w;
+}
+
+const NEGATORS = new Set(["no", "without", "not", "never", "nor"]);
+const BREAKS = new Set(["and", "but", "with", "or", "then"]);
+
+/**
+ * Splits "forest at night, no birds" into the positive text and the negated words.
+ * A negator covers up to two following words, up to a comma or "and".
+ */
+export function splitNegation(text: string): { positive: string; negated: Set<string> } {
+  const negated = new Set<string>();
+  const kept: string[] = [];
+  for (const clause of text.toLowerCase().split(/[,;.()]+/)) {
+    const words = clause.split(/[^\p{L}\p{N}-]+/u).filter(Boolean);
+    for (let i = 0; i < words.length; i++) {
+      if (NEGATORS.has(words[i])) {
+        let n = 0;
+        while (i + 1 < words.length && n < 2 && !BREAKS.has(words[i + 1]) && !NEGATORS.has(words[i + 1])) {
+          for (const t of tokens(words[++i])) negated.add(t);
+          n++;
+        }
+        continue;
+      }
+      kept.push(words[i]);
+    }
+  }
+  return { positive: kept.join(" "), negated };
+}
+

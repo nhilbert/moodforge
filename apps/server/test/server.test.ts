@@ -6,54 +6,9 @@ import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { createApp, type App } from "../src/app";
 import { readConfig } from "../src/config";
-import { GenerationError, type AudioGenerator, type GenerateResult, type MusicParams, type SfxParams } from "../src/elevenlabs";
+import { GenerationError, type MusicParams } from "../src/elevenlabs";
+import { FakeGenerator, wav } from "./helpers";
 import { hasFfmpeg } from "../src/audio";
-
-/** 16-bit stereo WAV with a sine tone; frequency makes each file unique. */
-function wav(seconds: number, freq: number, amp = 0.25): Buffer {
-  const rate = 22050, n = Math.round(seconds * rate);
-  const b = Buffer.alloc(44 + n * 4);
-  b.write("RIFF", 0); b.writeUInt32LE(36 + n * 4, 4); b.write("WAVE", 8); b.write("fmt ", 12);
-  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(2, 22); b.writeUInt32LE(rate, 24);
-  b.writeUInt32LE(rate * 4, 28); b.writeUInt16LE(4, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 4, 40);
-  for (let i = 0; i < n; i++) {
-    const v = Math.round(Math.sin((2 * Math.PI * freq * i) / rate) * amp * 32767);
-    b.writeInt16LE(v, 44 + i * 4); b.writeInt16LE(v, 46 + i * 4);
-  }
-  return b;
-}
-
-class FakeGenerator implements AudioGenerator {
-  readonly provider = "fake";
-  readonly musicModel = "fake_music";
-  readonly sfxModel = "fake_sfx";
-  calls: { kind: "music" | "sfx"; params: MusicParams | SfxParams }[] = [];
-  active = { music: 0, sfx: 0 };
-  peak = { music: 0, sfx: 0 };
-  failures: GenerationError[] = [];
-  private n = 0;
-  constructor(private readonly delayMs = 30) {}
-
-  private async make(kind: "music" | "sfx", params: MusicParams | SfxParams, signal?: AbortSignal): Promise<GenerateResult> {
-    this.calls.push({ kind, params });
-    this.active[kind]++;
-    this.peak[kind] = Math.max(this.peak[kind], this.active[kind]);
-    try {
-      await new Promise((r, rej) => {
-        const t = setTimeout(r, this.delayMs);
-        signal?.addEventListener("abort", () => (clearTimeout(t), rej(new GenerationError("aborted", true))));
-      });
-      const f = this.failures.shift();
-      if (f) throw f;
-      const seconds = kind === "music" ? (params as MusicParams).length_ms / 1000 / 20 : (params as SfxParams).duration_s ?? 1;
-      return { audio: wav(Math.min(seconds, 3), 200 + 10 * this.n++), format: "wav", credits: kind === "sfx" ? 28 : undefined };
-    } finally {
-      this.active[kind]--;
-    }
-  }
-  music(p: MusicParams, s?: AbortSignal) { return this.make("music", p, s); }
-  sfx(p: SfxParams, s?: AbortSignal) { return this.make("sfx", p, s); }
-}
 
 let dir: string;
 let app: App;
@@ -62,7 +17,7 @@ let base: string;
 
 async function start(env: Record<string, string> = {}) {
   const cfg = readConfig({ DATA_DIR: dir, ...env });
-  app = createApp(cfg, { generator: fake, generation: { backoffMs: () => 10, log: () => undefined } });
+  app = await createApp(cfg, { generator: fake, generation: { backoffMs: () => 10 }, log: () => undefined, backupDelayMs: 10 });
   await new Promise<void>((r) => app.server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
 }
@@ -189,6 +144,72 @@ describe("requests", () => {
   it("rejects bad input", async () => {
     expect((await api("/api/requests", { method: "POST", json: { kind: "song", description: "x" } })).status).toBe(400);
     expect((await api("/api/requests", { method: "POST", json: { kind: "fx", description: "" } })).status).toBe(400);
+  });
+});
+
+describe("reuse decisions (asset-reuse research)", () => {
+  it("offers top matches, takes the GM's pick, logs it and remembers the wording", async () => {
+    await api("/api/assets?kind=fx&filename=a.wav&description=hound%20baying%20in%20the%20distance", { method: "POST", body: wav(0.5, 300) });
+    const hound = (await api("/api/assets")).body.assets[0];
+    expect(hound.category).toBe("animal-dog");
+
+    const pre = (await api("/api/match", { method: "POST", json: { kind: "fx", description: "dog barking" } })).body;
+    expect(pre.specs[0].spec.category).toBe("animal-dog");
+    expect(pre.specs[0].plan.matches.map((m: any) => m.asset.id)).toEqual([hound.id]);
+    expect(pre.specs[0].plan).toMatchObject({ reuse: [], generate: 1 }); // weak match: not reused unasked
+
+    const sub = await api("/api/requests", { method: "POST", json: { kind: "fx", description: "dog barking", choices: { fx: { use: [hound.id] } } } });
+    expect(sub.body.requests[0]).toMatchObject({ status: "matched", asset_ids: [hound.id] });
+    expect(fake.calls).toHaveLength(0);
+    const after = (await api(`/api/assets/${hound.id}`)).body.asset;
+    expect(after.aliases).toEqual(["dog barking"]);
+    const dec = (await api("/api/decisions")).body.decisions;
+    expect(dec[0]).toMatchObject({ decision: "accept", asset_id: hound.id, request_text: "dog barking", category: "animal-dog" });
+
+    // Next time the same wording is a near-certain match and reused without asking.
+    const again = (await api("/api/match", { method: "POST", json: { kind: "fx", description: "dog barking" } })).body;
+    expect(again.specs[0].plan).toMatchObject({ reuse: [hound.id], generate: 0 });
+  });
+
+  it("logs rejected matches when the GM generates instead", async () => {
+    await api("/api/assets?kind=fx&filename=a.wav&description=hound%20baying", { method: "POST", body: wav(0.5, 300) });
+    await api("/api/requests", { method: "POST", json: { kind: "fx", description: "dog barking", choices: { fx: { use: [] } } } });
+    await app.gen.whenIdle();
+    const dec = (await api("/api/decisions")).body.decisions.map((x: any) => x.decision).sort();
+    expect(dec).toEqual(["generate", "reject"]);
+    const gen = (await api("/api/assets?kind=fx")).body.assets.find((a: any) => a.source === "generated");
+    expect(gen.category).toBe("animal-dog");
+  });
+
+  it("keeps sounds of other categories out", async () => {
+    await api("/api/assets?kind=fx&filename=a.wav&description=sword%20clash", { method: "POST", body: wav(0.5, 300) });
+    const pre = (await api("/api/match", { method: "POST", json: { kind: "fx", description: "sword unsheathed" } })).body;
+    expect(pre.specs[0].plan.matches).toEqual([]);
+    expect((await api("/api/match", { method: "POST", json: { kind: "fx", description: "x", category: "nope" } })).status).toBe(400);
+    const voc = (await api("/api/vocabulary")).body;
+    expect(voc.categories.length).toBeGreaterThan(40);
+    expect(voc.moods).toContain("Mystery");
+  });
+
+  it("counts plays per session and uses them for music wear-out", async () => {
+    await api("/api/assets?kind=music&filename=m.wav&description=mine%20exploration&moods=Mystery", { method: "POST", body: wav(0.5, 300) });
+    const m = (await api("/api/assets")).body.assets[0];
+    const plays = Array.from({ length: 6 }, (_, i) => ({ sha256: m.sha256, session_id: `s${i}`, at: new Date().toISOString() }));
+    expect((await api("/api/plays", { method: "POST", json: { plays: [...plays, plays[0], { sha256: "x", session_id: "s" }] } })).body).toEqual({ added: 6, unknown: 1 });
+    const pre = (await api("/api/match", {
+      method: "POST", json: { kind: "music", description: "mine exploration", mood: "Mystery", takes: 1, choices: { music: { use: [m.id] } } },
+    })).body;
+    expect(pre.specs[0].plan).toMatchObject({ reuse: [m.id], worn: [m.id], generate: 1 });
+  });
+
+  it("gives older library sounds a category on start", async () => {
+    // Simulate an asset stored before categories existed.
+    await api("/api/assets?kind=fx&filename=d.wav&description=wooden%20door%20slams", { method: "POST", body: wav(0.5, 300) });
+    const a = (await api("/api/assets")).body.assets[0];
+    app.db.putAsset({ ...a, category: undefined });
+    await app.close();
+    await start();
+    expect((await api(`/api/assets/${a.id}`)).body.asset.category).toBe("door-wood");
   });
 });
 

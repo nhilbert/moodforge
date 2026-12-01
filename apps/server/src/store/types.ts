@@ -8,8 +8,6 @@ export interface ObjectStore {
   exists(key: string): Promise<boolean>;
   delete(key: string): Promise<void>;
   list(prefix: string): Promise<string[]>;
-  /** Time-limited URL the browser downloads from. */
-  presignGet(key: string, expiresInS: number): Promise<string>;
 }
 
 export const contentTypeOf = (ext: string): string =>

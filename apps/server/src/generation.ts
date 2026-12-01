@@ -3,8 +3,8 @@
 // retries for rate limits and provider errors, credit tracking and a monthly budget cap.
 
 import {
-  expandRequest, generationPrompt, planRequest, estimateTakeCredits, newId,
-  type Asset, type AssetRequestInput, type CreditRates, type RequestSpec, type RequestPlan,
+  expandRequest, generationPrompt, planRequest, estimateTakeCredits, newId, specKey,
+  type Asset, type AssetRequestInput, type CreditRates, type RequestChoices, type RequestSpec, type RequestPlan,
 } from "@moodforge/domain";
 import type { Db, JobRecord, Lane, RequestRecord, RequestStatus } from "./db";
 import { GenerationError, type AudioGenerator } from "./elevenlabs";
@@ -37,6 +37,9 @@ export interface Preview {
   estimated_credits: number;
   budget: { cap: number; spent: number; reserved: number };
 }
+
+/** Plays in this window count towards exposure (wear-out of music across evenings). */
+export const EXPOSURE_WINDOW_DAYS = 120;
 
 const laneOf = (s: RequestSpec): Lane => (s.kind === "music" || s.kind === "stinger" ? "music" : "sfx");
 const month = (d = new Date()) => d.toISOString().slice(0, 7);
@@ -72,10 +75,14 @@ export class GenerationService {
     for (let i = 0; i < 50 && this.running.music + this.running.sfx > 0; i++) await new Promise((r) => setTimeout(r, 20));
   }
 
-  /** Match and estimate without storing anything. */
-  preview(input: AssetRequestInput): Preview {
+  /** Match and estimate without storing anything. With choices: the plan for the GM's pick. */
+  preview(input: AssetRequestInput, choices?: RequestChoices): Preview {
     const library = this.db.assets({ status: "active" });
-    const specs = expandRequest(input).map((spec) => ({ spec, plan: planRequest(spec, library, this.o.rates) }));
+    const exposure = this.db.exposure(new Date(Date.now() - EXPOSURE_WINDOW_DAYS * 86_400_000).toISOString());
+    const specs = expandRequest(input).map((spec) => ({
+      spec,
+      plan: planRequest(spec, library, { rates: this.o.rates, exposure, choice: choices?.[specKey(spec)] }),
+    }));
     const u = this.db.usage(month());
     return {
       specs,
@@ -84,9 +91,13 @@ export class GenerationService {
     };
   }
 
-  /** Create requests, reuse library matches and queue generation for the rest. */
-  submit(input: AssetRequestInput): { group_id: string; requests: RequestView[]; estimated_credits: number } {
-    const p = this.preview(input);
+  /**
+   * Create requests, reuse library matches and queue generation for the rest. `choices` is
+   * the GM's pick from the offered matches; it is logged as accept/reject/generate, and an
+   * accepted asset remembers the request text as an alias for later matching.
+   */
+  submit(input: AssetRequestInput, choices?: RequestChoices): { group_id: string; requests: RequestView[]; estimated_credits: number } {
+    const p = this.preview(input, choices);
     const cap = this.o.budgetCreditsMonth;
     if (cap > 0 && p.estimated_credits > 0) {
       const left = cap - p.budget.spent - p.budget.reserved;
@@ -112,11 +123,23 @@ export class GenerationService {
         updated_at: now,
       };
       this.db.putRequest(r);
+      this.logDecisions(r, plan, !!choices?.[specKey(spec)]);
       for (let i = 0; i < plan.generate; i++) this.db.putJob(this.makeJob(r, i, now));
       out.push(this.view(r.id)!);
     }
     this.pump();
     return { group_id, requests: out, estimated_credits: p.estimated_credits };
+  }
+
+  private logDecisions(r: RequestRecord, plan: RequestPlan, byGm: boolean) {
+    const base = { request_id: r.id, kind: r.spec.kind, category: r.spec.category ?? null, request_text: r.spec.description };
+    const score = (id: string) => plan.matches.find((m) => m.asset.id === id)?.score ?? null;
+    for (const id of plan.reuse) {
+      this.db.logDecision({ ...base, asset_id: id, score: score(id), decision: byGm ? "accept" : "auto" });
+      if (byGm) this.lib.addAlias(id, r.spec.description);
+    }
+    if (byGm) for (const m of plan.matches) if (!plan.reuse.includes(m.asset.id)) this.db.logDecision({ ...base, asset_id: m.asset.id, score: m.score, decision: "reject" });
+    if (plan.generate > 0) this.db.logDecision({ ...base, decision: "generate" });
   }
 
   /** Generate one more take for an existing request (e.g. after a thumbs down). */
@@ -226,6 +249,9 @@ export class GenerationService {
         description: spec.description,
         tags: spec.tags,
         vocals: spec.kind === "music" || spec.kind === "stinger" ? spec.vocals : undefined,
+        category: spec.category,
+        moods: spec.mood ? [spec.mood] : undefined,
+        intensity: spec.intensity,
         loop: spec.loop || undefined,
         role: spec.role,
         family_id: r.family_id,

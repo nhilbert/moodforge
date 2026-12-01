@@ -5,11 +5,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { readFile, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { timingSafeEqual } from "node:crypto";
-import type { AssetKind, AssetRequestInput, GameState, RequestPolicy, Vocals } from "@moodforge/domain";
+import {
+  isIntensity, isMusicMood, isSoundCategory, MUSIC_MOODS, INTENSITIES, SOUND_CATEGORIES,
+  type AssetKind, type AssetRequestInput, type GameState, type RequestChoices, type RequestPolicy, type Vocals,
+} from "@moodforge/domain";
 import type { Db } from "./db";
 import { BudgetError, type GenerationService } from "./generation";
 import type { LibraryService } from "./library";
-import { LocalStore } from "./store/local";
 import { contentTypeOf } from "./store/types";
 
 export interface ApiDeps {
@@ -86,6 +88,9 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
       description: q.get("description") ?? undefined,
       tags: q.get("tags")?.split(",").map((t) => t.trim()).filter(Boolean),
       vocals: vocals && VOCALS.includes(vocals) ? vocals : undefined,
+      category: isSoundCategory(q.get("category")) ? q.get("category")! : undefined,
+      moods: q.get("moods")?.split(",").filter(isMusicMood),
+      intensity: isIntensity(q.get("intensity")) ? (q.get("intensity") as "low" | "mid" | "high") : undefined,
       provenance: { original_filename: name || undefined, rights: "user-supplied" },
     });
     return json(res, duplicate ? 200 : 201, { asset, duplicate });
@@ -100,25 +105,55 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
       if (Array.isArray(b.tags)) patch.tags = b.tags.filter((t): t is string => typeof t === "string");
       if (b.status === "active" || b.status === "rejected" || b.status === "archived") patch.status = b.status;
       if (VOCALS.includes(b.vocals as Vocals)) patch.vocals = b.vocals as Vocals;
+      if (b.category !== undefined) {
+        if (!isSoundCategory(b.category)) throw new HttpError(400, "unknown category; see GET /api/vocabulary");
+        patch.category = b.category;
+      }
+      if (Array.isArray(b.moods)) patch.moods = b.moods.filter(isMusicMood);
+      if (b.intensity !== undefined) patch.intensity = isIntensity(b.intensity) ? b.intensity : undefined;
+      if (Array.isArray(b.aliases)) patch.aliases = b.aliases.filter((t): t is string => typeof t === "string").slice(0, 12);
       return json(res, 200, { asset: need(d.lib.update(p[1], patch)) });
     }
   }
   if (m === "GET" && (p = path.match(/^\/api\/assets\/([\w-]+)\/url$/))) {
     const a = need(d.db.asset(p[1]));
     const expires_in = 3600;
-    return json(res, 200, { url: await d.lib.url(a, expires_in), expires_in, sha256: a.sha256, format: a.format });
+    return json(res, 200, { url: d.lib.url(a, expires_in), expires_in, sha256: a.sha256, format: a.format });
   }
 
+  if (m === "GET" && path === "/api/vocabulary") {
+    return json(res, 200, { categories: SOUND_CATEGORIES.map(({ id, label, ucs }) => ({ id, label, ucs })), moods: MUSIC_MOODS, intensities: INTENSITIES });
+  }
   if (m === "POST" && path === "/api/match") {
-    return json(res, 200, d.gen.preview(parseInput(await readJson(req))));
+    const b = await readJson(req);
+    return json(res, 200, d.gen.preview(parseInput(b), parseChoices(b)));
   }
   if (m === "POST" && path === "/api/requests") {
-    const input = parseInput(await readJson(req));
+    const b = await readJson(req);
+    const input = parseInput(b);
+    const choices = parseChoices(b);
     if (!d.generatorReady && input.policy !== "match_only") {
-      const pre = d.gen.preview(input);
+      const pre = d.gen.preview(input, choices);
       if (pre.specs.some((s) => s.plan.generate > 0)) throw new HttpError(503, "generation is not configured: set ELEVENLABS_API_KEY");
     }
-    return json(res, 202, d.gen.submit(input));
+    return json(res, 202, d.gen.submit(input, choices));
+  }
+  if (m === "POST" && path === "/api/plays") {
+    // The browser reports which files played in which session (by content hash).
+    const b = (await readJson(req)) as { plays?: unknown };
+    if (!Array.isArray(b?.plays)) throw new HttpError(400, "plays must be a list");
+    let added = 0, unknown = 0;
+    for (const p of b.plays.slice(0, 5000) as Record<string, unknown>[]) {
+      const sid = typeof p?.session_id === "string" ? p.session_id : "";
+      const at = typeof p?.at === "string" && !Number.isNaN(Date.parse(p.at)) ? new Date(p.at).toISOString() : new Date().toISOString();
+      const a = typeof p?.sha256 === "string" ? d.db.assetBySha(p.sha256) : typeof p?.asset_id === "string" ? d.db.asset(p.asset_id) : undefined;
+      if (!sid || !a) { unknown++; continue; }
+      if (d.db.logPlay(a.id, sid, at)) added++;
+    }
+    return json(res, 200, { added, unknown });
+  }
+  if (m === "GET" && path === "/api/decisions") {
+    return json(res, 200, { decisions: d.db.decisions(Math.min(5000, Number(url.searchParams.get("limit")) || 500)) });
   }
   if (m === "GET" && path === "/api/requests") {
     const limit = Math.min(200, Number(url.searchParams.get("limit")) || 50);
@@ -167,8 +202,13 @@ function parseInput(b: unknown): AssetRequestInput {
     if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) throw new HttpError(400, `${k} must be a positive number`);
     return v;
   };
+  if (o.category !== undefined && !isSoundCategory(o.category)) throw new HttpError(400, "unknown category; see GET /api/vocabulary");
+  if (o.mood !== undefined && !isMusicMood(o.mood)) throw new HttpError(400, `mood must be one of ${MUSIC_MOODS.join(", ")}`);
   return {
     kind: o.kind as AssetKind,
+    category: o.category as string | undefined,
+    mood: o.mood as string | undefined,
+    intensity: opt(o.intensity, [...INTENSITIES], "intensity"),
     description: o.description,
     tags: strs(o.tags, "tags"),
     exclude: strs(o.exclude, "exclude"),
@@ -182,12 +222,24 @@ function parseInput(b: unknown): AssetRequestInput {
   };
 }
 
+function parseChoices(b: unknown): RequestChoices | undefined {
+  const c = (b as { choices?: unknown })?.choices;
+  if (c === undefined) return undefined;
+  if (!c || typeof c !== "object" || Array.isArray(c)) throw new HttpError(400, "choices must be an object keyed by spec (fx, music, music:opener, ...)");
+  const out: RequestChoices = {};
+  for (const [k, v] of Object.entries(c as Record<string, unknown>)) {
+    const o = v as { use?: unknown; generate?: unknown };
+    if (!o || !Array.isArray(o.use) || !o.use.every((x) => typeof x === "string")) throw new HttpError(400, `choices.${k}.use must be a list of asset ids`);
+    if (o.generate !== undefined && (typeof o.generate !== "number" || o.generate < 0)) throw new HttpError(400, `choices.${k}.generate must be a number`);
+    out[k] = { use: o.use as string[], generate: o.generate as number | undefined };
+  }
+  return out;
+}
+
 async function serveFile(d: ApiDeps, url: URL, res: ServerResponse) {
-  const store = d.lib.store;
-  if (!(store instanceof LocalStore)) throw new HttpError(404, "not found");
   const key = decodeURIComponent(url.pathname.slice("/files/".length));
-  if (!store.verify(key, url.searchParams.get("exp"), url.searchParams.get("sig"))) throw new HttpError(403, "link expired or invalid");
-  const body = await store.get(key);
+  if (!d.lib.signer.verify(key, url.searchParams.get("exp"), url.searchParams.get("sig"))) throw new HttpError(403, "link expired or invalid");
+  const body = await d.lib.store.get(key);
   if (!body) throw new HttpError(404, "not found");
   res.writeHead(200, {
     "content-type": contentTypeOf(extname(key).slice(1)),
