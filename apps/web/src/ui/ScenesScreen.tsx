@@ -1,0 +1,649 @@
+// Scenes tab: building and editing the scenes the live screen plays, following the accepted
+// scene setup design (mockups/scene-setup-v1): scenes on the left with the selected scene's
+// name and mood, the scene in the middle laid out like a planned place (music for three
+// states, ambience backgrounds made of parts, sounds 1–8, empty slots saying what plays
+// instead), and on the right whatever is selected: a line to change, or "add" with the
+// library first, then own files, then ✦ find or generate on the server.
+// A new scene starts from a type (small skeleton), a copy, or empty.
+
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import {
+  DEFAULT_MOODS, GAME_STATES, newId,
+  type AmbienceElement, type Asset, type AssetKind, type FxPad, type GameState, type Scene, type Soundscape,
+} from "@moodforge/domain";
+import { ACCEPT, InvalidFile, type Library } from "../store/library";
+import type { Setup } from "../store/db";
+import { syncPlays, type Health } from "../store/server";
+import type { NavSlot } from "../main";
+import { GenerateButton } from "./Generate";
+import { ICONS, padIcon } from "./icons";
+import { ask } from "./Confirm";
+
+interface Props {
+  lib: Library;
+  setup: Setup;
+  save: (s: Setup) => Promise<void>;
+  nav: NavSlot;
+  srv: Health | null;
+}
+
+const LC = { music: "var(--c-music)", ambience: "var(--c-atmo)", fx: "var(--c-fx)" } as const;
+const STATE_LABEL: Record<GameState, string> = { normal: "Normal", fight: "Fight", success: "Success" };
+const VOCALS: [NonNullable<Asset["vocals"]>, string][] = [["none", "Instrumental"], ["wordless", "Wordless choir"], ["lyrics", "Lyrics"]];
+
+type Sel =
+  | { k: "track"; state: GameState; id: string }
+  | { k: "opener" }
+  | { k: "part"; bed: string; el: string }
+  | { k: "pad"; key: number }
+  | { k: "add-music"; state: GameState }
+  | { k: "add-part"; bed: string }
+  | null;
+
+// ---------- files ----------
+
+function audioDuration(f: Blob): Promise<number | undefined> {
+  return new Promise((res) => {
+    const url = URL.createObjectURL(f);
+    const a = new Audio();
+    a.preload = "metadata";
+    a.onloadedmetadata = () => { URL.revokeObjectURL(url); res(Number.isFinite(a.duration) ? a.duration * 1000 : undefined); };
+    a.onerror = () => { URL.revokeObjectURL(url); res(undefined); };
+    a.src = url;
+  });
+}
+
+/** Imports picked files; files the browser cannot play are skipped and named in `report`. */
+async function importMany(lib: Library, files: FileList | null, kind: AssetKind, report: (m: string | null) => void): Promise<Asset[]> {
+  const out: Asset[] = [];
+  const bad: string[] = [];
+  report(null);
+  for (const f of Array.from(files ?? [])) {
+    try {
+      const a = await lib.importFile(f, kind);
+      const d = await audioDuration(f);
+      if (d) { a.duration_ms = Math.round(d); await lib.update(a); }
+      out.push(a);
+    } catch (e) {
+      bad.push(e instanceof InvalidFile ? `“${e.filename}”` : `“${f.name}” (${(e as Error).message})`);
+    }
+  }
+  if (bad.length)
+    report(`Not added: ${bad.join(", ")}. ${bad.length === 1 ? "It is" : "These are"} not audio this browser can play. Use MP3, WAV, OGG, FLAC or M4A.${out.length ? ` ${out.length} other file${out.length === 1 ? " was" : "s were"} added.` : ""}`);
+  return out;
+}
+
+function FilePick({ label, multiple = true, onFiles }: { label: string; multiple?: boolean; onFiles: (f: FileList | null) => void }) {
+  return (
+    <span class="filebtn btn">{label}
+      <input type="file" accept={ACCEPT} multiple={multiple} onChange={(e) => { const i = e.target as HTMLInputElement; onFiles(i.files); i.value = ""; }} />
+    </span>
+  );
+}
+
+// ---------- new scenes ----------
+
+const pads = (labels: string[] = []): FxPad[] => Array.from({ length: 8 }, (_, i) => ({ key: i + 1, label: labels[i] ?? "", asset_id: null }));
+const part = (label: string, type: AmbienceElement["type"], interval?: [number, number], on = true): AmbienceElement => ({
+  id: newId(), label, type, assets: [], default_on: on, level: 0.7, interval_s: type === "occasional" ? interval ?? [8, 25] : undefined, pan_range: 0.7,
+});
+const emptyScene = (name: string): Scene => ({
+  id: newId(), name, summary: "", default_mood: "Mystery",
+  slots: GAME_STATES.map((state) => ({ state, pins: [], mode: "shuffle" as const })),
+  soundscapes: [{ id: newId(), name: "Ambience", elements: [] }],
+  pads: pads(),
+});
+
+/** Small skeletons: named ambience parts and sound slots to fill, no files. Everything can be changed. */
+const TYPES: { name: string; summary: string; mood: string; bed: string; parts: AmbienceElement[]; pads: string[] }[] = [
+  { name: "Tavern", summary: "Warm, busy inn", mood: "Light-hearted", bed: "Tavern", pads: ["Door", "Coins", "Mug on table"],
+    parts: [part("Crowd murmur", "continuous"), part("Fire crackle", "continuous"), part("Mugs and cutlery", "occasional", [6, 20])] },
+  { name: "Cave", summary: "Dark tunnels, water", mood: "Mystery", bed: "Cave", pads: ["Rockfall", "Bat wings"],
+    parts: [part("Low wind in tunnels", "continuous"), part("Dripping water", "occasional", [3, 10]), part("Distant rumble", "occasional", [30, 90], false)] },
+  { name: "Harbour", summary: "Pier, ships, gulls", mood: "Calm", bed: "Harbour", pads: ["Ship bell", "Splash"],
+    parts: [part("Waves on the pier", "continuous"), part("Gulls", "occasional", [10, 40]), part("Ropes and wood creaking", "occasional", [8, 25])] },
+  { name: "Camp at night", summary: "Fire under open sky", mood: "Calm", bed: "Camp", pads: ["Twig snaps", "Wolf howl"],
+    parts: [part("Campfire", "continuous"), part("Night insects", "continuous"), part("Owl", "occasional", [30, 90])] },
+  { name: "Forest", summary: "Deep woods by day", mood: "Mystery", bed: "Forest", pads: ["Branch breaks", "Bird flies off"],
+    parts: [part("Wind in the trees", "continuous"), part("Birdsong", "occasional", [5, 20]), part("Woodpecker", "occasional", [30, 90], false)] },
+  { name: "Dungeon", summary: "Stone, chains, dread", mood: "Tense", bed: "Dungeon", pads: ["Iron door", "Chains", "Scream"],
+    parts: [part("Low hum of stone halls", "continuous"), part("Water dripping", "occasional", [4, 12]), part("Chains rattling", "occasional", [20, 60])] },
+];
+
+function fromType(t: (typeof TYPES)[number]): Scene {
+  const s = emptyScene(t.name);
+  s.summary = t.summary;
+  s.default_mood = t.mood;
+  s.soundscapes = [{ id: newId(), name: t.bed, elements: t.parts.map((p) => ({ ...p, id: newId() })) }];
+  s.pads = pads(t.pads);
+  return s;
+}
+
+/** A copy with new ids, so the two scenes can be changed independently. Files are shared. */
+function copyScene(src: Scene): Scene {
+  const c = structuredClone(src);
+  c.id = newId();
+  c.name = `${src.name} (copy)`;
+  c.routes = undefined;
+  for (const b of c.soundscapes) { b.id = newId(); for (const e of b.elements) e.id = newId(); }
+  return c;
+}
+
+// ---------- library search ----------
+
+const words = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
+
+/** Library files of these kinds, filtered by the search text, closest to the scene first. */
+function rankLibrary(lib: Library, kinds: AssetKind[], q: string, context: string): Asset[] {
+  const ctx = words(context);
+  const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const text = (a: Asset) => [a.title, a.description ?? "", ...(a.tags ?? []), ...(a.moods ?? []), a.category ?? ""].join(" ").toLowerCase();
+  return lib.byKind(...kinds)
+    .filter((a) => terms.every((t) => text(a).includes(t)))
+    .map((a) => ({ a, s: [...words(text(a))].filter((w) => ctx.has(w)).length }))
+    .sort((x, y) => y.s - x.s || x.a.title.localeCompare(y.a.title))
+    .map((x) => x.a);
+}
+
+// ---------- screen ----------
+
+export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
+  const [, force] = useState(0);
+  const [sceneId, setSceneId] = useState(setup.scenes[0]?.id ?? "");
+  const [sel, setSel] = useState<Sel>(null);
+  const [creating, setCreating] = useState(!setup.scenes.length);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [playing, setPlaying] = useState<string | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
+  useEffect(() => {
+    // Report plays of earlier sessions so the server can count exposure across evenings.
+    if (srv) void syncPlays(lib).catch(() => undefined);
+  }, [!!srv]);
+  useEffect(() => () => audio.current?.pause(), []);
+
+  const sc = setup.scenes.find((s) => s.id === sceneId) ?? setup.scenes[0] ?? null;
+  const idx = sc ? setup.scenes.indexOf(sc) : -1;
+
+  const mutate = async (f: (s: Setup) => void) => {
+    const next: Setup = structuredClone(setup);
+    f(next);
+    await save(next);
+  };
+  const edit = (f: (s: Scene, all: Setup) => void) => mutate((all) => { const s = all.scenes.find((x) => x.id === sc?.id); if (s) f(s, all); });
+  const add = async (s: Scene) => {
+    await mutate((all) => { all.scenes.push(s); });
+    setSceneId(s.id);
+    setSel(null);
+    setCreating(false);
+  };
+  const files = (f: FileList | null, kind: AssetKind) => importMany(lib, f, kind, setProblem);
+
+  const listen = async (id: string) => {
+    audio.current?.pause();
+    if (playing === id) { setPlaying(null); return; }
+    const b = await lib.blob(id);
+    if (!b) { setProblem("This file is missing from this browser's storage."); return; }
+    const el = new Audio(URL.createObjectURL(b));
+    el.onended = () => setPlaying(null);
+    audio.current = el;
+    setPlaying(id);
+    void el.play().catch(() => { setPlaying(null); setProblem("This file cannot be played in this browser."); });
+  };
+  const ctx: Ctx = { lib, srv, sc: sc!, edit, files, listen, playing, sel, setSel };
+
+  return (
+    <div class="pv sv" style={{ "--mood": DEFAULT_MOODS[sc?.default_mood ?? "Mystery"] ?? "#5168cf" }}>
+      {nav()}
+      {problem && <div class="banner err" role="alert">{problem}<span class="sp" /><button class="lnk" onClick={() => setProblem(null)}>Dismiss</button></div>}
+      <div class="cols">
+        <div class="col sleft">
+          <div class="adv">
+            <label class="hd5" for="advname">Adventure</label>
+            <input id="advname" type="text" value={setup.name} onChange={(e) => void mutate((s) => { s.name = (e.target as HTMLInputElement).value; })} />
+            {setup.adventure_id && <span class="muted">Built from a planned adventure. Changes here stay in this browser.</span>}
+          </div>
+          <div class="places">
+            {setup.scenes.map((s) => (
+              <button key={s.id} class={`pl ${s.id === sc?.id && !creating ? "on" : ""}`} style={{ "--mood": DEFAULT_MOODS[s.default_mood] }}
+                onClick={() => { setSceneId(s.id); setSel(null); setCreating(false); }}>
+                <b>{s.name || "Untitled scene"}</b>
+                <span>{[s.summary, s.default_mood].filter(Boolean).join(" · ")}</span>
+              </button>
+            ))}
+            <button class={`pl add ${creating ? "on" : ""}`} onClick={() => { setCreating(true); setSel(null); }}>＋ New scene</button>
+          </div>
+          {creating
+            ? <NewScene scenes={setup.scenes} onCreate={(s) => void add(s)} />
+            : sc && <SceneProps sc={sc} index={idx} count={setup.scenes.length} edit={edit}
+                onRemove={async () => {
+                  if (!(await ask({ title: `Remove the scene “${sc.name}”?`, body: ["Its files stay stored."], ok: "Remove", danger: true }))) return;
+                  void mutate((all) => { all.scenes.splice(idx, 1); });
+                  setSceneId(setup.scenes[idx + 1]?.id ?? setup.scenes[idx - 1]?.id ?? "");
+                  setSel(null);
+                }}
+                onMove={(d) => void mutate((all) => { const [x] = all.scenes.splice(idx, 1); all.scenes.splice(idx + d, 0, x); })} />}
+        </div>
+
+        {sc && !creating ? <SceneView c={ctx} index={idx} count={setup.scenes.length} /> : (
+          <div class="col plan sempty">
+            <div class="phead"><span class="hd5">New scene</span><h2>Start from a type, a copy, or empty</h2>
+              <p class="psum">A type gives named background parts and sound slots to fill. Nothing is generated until you ask.
+                To plan scenes from an adventure text, use the Adventure tab.</p></div>
+          </div>
+        )}
+
+        <div class="col sdetail">{sc && !creating ? <Detail c={ctx} /> : <p class="muted">Pick how the new scene starts on the left.</p>}</div>
+      </div>
+    </div>
+  );
+}
+
+interface Ctx {
+  lib: Library;
+  srv: Health | null;
+  sc: Scene;
+  edit: (f: (s: Scene, all: Setup) => void) => Promise<void>;
+  files: (f: FileList | null, kind: AssetKind) => Promise<Asset[]>;
+  listen: (id: string) => Promise<void>;
+  playing: string | null;
+  sel: Sel;
+  setSel: (s: Sel) => void;
+}
+
+// ---------- left column ----------
+
+function NewScene({ scenes, onCreate }: { scenes: Scene[]; onCreate: (s: Scene) => void }) {
+  const [from, setFrom] = useState<"type" | "copy" | "empty">("type");
+  const [name, setName] = useState("");
+  return (
+    <div class="sprops">
+      <span class="hd5">Start from</span>
+      <div class="mode seg3">
+        {(["type", "copy", "empty"] as const).map((k) => (
+          <button key={k} class={from === k ? "on" : ""} onClick={() => setFrom(k)}>{{ type: "Type", copy: "Copy", empty: "Empty" }[k]}</button>
+        ))}
+      </div>
+      {from === "type" && (
+        <>
+          <div class="types">
+            {TYPES.map((t) => (
+              <button key={t.name} class="tcard" onClick={() => onCreate(fromType(t))}>
+                <b>{t.name}</b><span>{t.parts.length} parts · {t.pads.length} sounds</span>
+              </button>
+            ))}
+          </div>
+          <p class="muted">A type is a small skeleton. Everything in it can be changed; the parts are empty until you add sounds.</p>
+        </>
+      )}
+      {from === "copy" && (
+        scenes.length
+          ? <div class="types">{scenes.map((s) => <button key={s.id} class="tcard" onClick={() => onCreate(copyScene(s))}><b>{s.name}</b><span>same files, own changes</span></button>)}</div>
+          : <p class="muted">No scene to copy yet.</p>
+      )}
+      {from === "empty" && (
+        <>
+          <input type="text" placeholder="Name of the scene" value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+          <button class="btn pri" onClick={() => onCreate(emptyScene(name.trim() || `Scene ${scenes.length + 1}`))}>Create scene</button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SceneProps({ sc, index, count, edit, onRemove, onMove }: {
+  sc: Scene; index: number; count: number; edit: Ctx["edit"]; onRemove: () => void; onMove: (d: -1 | 1) => void;
+}) {
+  return (
+    <div class="sprops">
+      <label class="hd5" for="scname">Name</label>
+      <input id="scname" class="big" type="text" value={sc.name} onChange={(e) => edit((s) => { s.name = (e.target as HTMLInputElement).value; })} />
+      <label class="hd5" for="scsum">Short line</label>
+      <input id="scsum" type="text" value={sc.summary} placeholder="e.g. Harbour tavern, evening" onChange={(e) => edit((s) => { s.summary = (e.target as HTMLInputElement).value; })} />
+      <span class="hd5">Mood when the scene opens</span>
+      <div class="moods">
+        {Object.entries(DEFAULT_MOODS).map(([m, col]) => (
+          <button key={m} class={sc.default_mood === m ? "on" : ""} style={{ "--mc": col }} onClick={() => edit((s) => { s.default_mood = m; })}>{m}</button>
+        ))}
+      </div>
+      <div class="inl">
+        <button class="btn" disabled={index === 0} onClick={() => onMove(-1)} aria-label="Move scene up">↑</button>
+        <button class="btn" disabled={index === count - 1} onClick={() => onMove(1)} aria-label="Move scene down">↓</button>
+        <span class="sp" />
+        <button class="btn del" onClick={onRemove}>Remove scene</button>
+      </div>
+    </div>
+  );
+}
+
+// ---------- middle column: the scene ----------
+
+function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }) {
+  const { sc, lib, sel, setSel } = c;
+  const is = (s: Sel) => JSON.stringify(s) === JSON.stringify(sel);
+  const title = (id: string) => lib.get(id)?.title ?? "(file missing in this browser)";
+  const normalEmpty = !sc.slots.find((s) => s.state === "normal")?.pins.length;
+
+  return (
+    <div class="col plan">
+      <div class="phead">
+        <span class="hd5">Scene {index + 1} of {count}</span>
+        <h2>{sc.name || "Untitled scene"}</h2>
+        {sc.summary && <p class="psum">{sc.summary}</p>}
+      </div>
+
+      <div class="sect" style={{ "--lc": LC.music }}>
+        <h3>Music</h3>
+        {GAME_STATES.map((st) => {
+          const slot = sc.slots.find((x) => x.state === st)!;
+          return (
+            <div key={st}>
+              <div class="grp">{STATE_LABEL[st]}
+                {slot.pins.length > 1 && (
+                  <span class="mode" role="group" aria-label={`${STATE_LABEL[st]} order`}>
+                    {(["shuffle", "sequence"] as const).map((m) => (
+                      <button key={m} class={slot.mode === m ? "on" : ""} onClick={() => c.edit((s) => { s.slots.find((x) => x.state === st)!.mode = m; })}>{m === "shuffle" ? "shuffle" : "in order"}</button>
+                    ))}
+                  </span>
+                )}
+              </div>
+              {st === "fight" && slot.opener && (
+                <Line sel={is({ k: "opener" })} onSel={() => setSel({ k: "opener" })} name={title(slot.opener)} tags={["opener, once at fight start"]} chip="Ready" />
+              )}
+              {slot.pins.map((id) => {
+                const a = lib.get(id);
+                return (
+                  <Line key={id} sel={is({ k: "track", state: st, id })} onSel={() => setSel({ k: "track", state: st, id })} name={title(id)}
+                    tags={[a?.vocals && a.vocals !== "none" ? (a.vocals === "wordless" ? "wordless choir" : "lyrics") : "", a?.duration_ms ? dur(a.duration_ms) : ""]}
+                    chip={a ? "Ready" : "Missing"} />
+                );
+              })}
+              {!slot.pins.length && (
+                <div class="none">{st === "normal" ? "No music of its own: only the ambience plays." : normalEmpty ? `Nothing of its own, and no normal music: ${STATE_LABEL[st]} stays quiet.` : `Nothing of its own: the normal music keeps playing.`}</div>
+              )}
+              <button class={`addl ${is({ k: "add-music", state: st }) ? "on" : ""}`} onClick={() => setSel({ k: "add-music", state: st })}>
+                ＋ {slot.pins.length ? "Add music" : st === "normal" ? "Add music" : `Add own ${st} music`}
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      <div class="sect" style={{ "--lc": LC.ambience }}>
+        <h3>Ambience</h3>
+        {sc.soundscapes.map((b, j) => (
+          <div key={b.id}>
+            <div class="grp">
+              <input class="bedname" type="text" value={b.name} aria-label="Background name" onChange={(e) => c.edit((s) => { s.soundscapes[j].name = (e.target as HTMLInputElement).value; })} />
+              <small>{j === 0 ? "plays when the scene opens" : "another background, one click away in play"}</small>
+              {j > 0 && <button class="lnk" onClick={async () => { if (await ask({ title: `Remove the background “${b.name}”?`, ok: "Remove", danger: true })) void c.edit((s) => { s.soundscapes.splice(j, 1); }); }}>remove</button>}
+            </div>
+            {b.elements.map((el) => (
+              <Line key={el.id} sel={is({ k: "part", bed: b.id, el: el.id })} onSel={() => setSel({ k: "part", bed: b.id, el: el.id })} name={el.label}
+                tags={[el.type === "continuous" ? "continuous" : `every ${el.interval_s?.[0] ?? 8}–${el.interval_s?.[1] ?? 25} s`, el.default_on ? "" : "starts off", el.assets.length > 1 ? `${el.assets.length} takes` : ""]}
+                chip={el.assets.length ? "Ready" : "Empty"} />
+            ))}
+            {!b.elements.length && <div class="none">No parts yet. A background is made of parts you can switch on and off in play.</div>}
+            <button class={`addl ${is({ k: "add-part", bed: b.id }) ? "on" : ""}`} onClick={() => setSel({ k: "add-part", bed: b.id })}>＋ Add a part</button>
+          </div>
+        ))}
+        <button class="addl wide" onClick={() => {
+          const id = newId();
+          void c.edit((s) => { s.soundscapes.push({ id, name: `Background ${s.soundscapes.length + 1}`, elements: [] }); }).then(() => setSel({ k: "add-part", bed: id }));
+        }}>＋ Add another background (a second room, night, rain)</button>
+      </div>
+
+      <div class="sect" style={{ "--lc": LC.fx, paddingBottom: "16px" }}>
+        <h3>Sounds · keys 1–8</h3>
+        <div class="tiles">
+          {sc.pads.map((p) => {
+            const I = padIcon(p.label, p.icon);
+            const ready = !!p.asset_id && !!lib.get(p.asset_id);
+            return (
+              <button key={p.key} class={`tile ${ready ? "" : "empty"} ${is({ k: "pad", key: p.key }) ? "on" : ""}`} onClick={() => setSel({ k: "pad", key: p.key })}>
+                <span class="tk"><kbd>{p.key}</kbd>{ready && <I size={16} aria-hidden />}</span>
+                <b>{p.label || (ready ? lib.get(p.asset_id)!.title : "＋ Add a sound")}</b>
+                <small>{ready ? "Ready" : p.label ? "Empty" : "empty"}</small>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const dur = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.round((ms % 60000) / 1000)).padStart(2, "0")}`;
+
+function Line({ name, tags, chip, sel, onSel }: { name: string; tags: string[]; chip: "Ready" | "Empty" | "Missing"; sel: boolean; onSel: () => void }) {
+  return (
+    <div class={`it ${sel ? "sel" : ""}`} onClick={onSel} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onSel(); } }}>
+      <span class="n">{name} {tags.filter(Boolean).map((t) => <em key={t}>{t}</em>)}</span>
+      <span class={`st ${chip === "Ready" ? "lib" : chip === "Missing" ? "fail" : "dem"}`}>{chip}</span>
+    </div>
+  );
+}
+
+// ---------- right column: what is selected ----------
+
+function Detail({ c }: { c: Ctx }) {
+  const { sel, sc } = c;
+  if (!sel)
+    return (
+      <div class="dt">
+        <h4>Nothing selected</h4>
+        <p class="muted">Click a line to change it. Click “＋ Add” or an empty sound slot to look in your library, pick your own files, or describe something new.</p>
+      </div>
+    );
+  if (sel.k === "track" || sel.k === "opener") return <TrackDetail c={c} />;
+  if (sel.k === "part") return <PartDetail c={c} />;
+  if (sel.k === "pad") return <PadDetail c={c} key={sel.key} />;
+  if (sel.k === "add-music") {
+    const st = sel.state;
+    const slot = sc.slots.find((x) => x.state === st)!;
+    return (
+      <AddPanel c={c} eyebrow="Add to music" title={`${STATE_LABEL[st]} music`} kinds={st === "success" ? ["stinger", "music"] : ["music"]}
+        inScene={[...slot.pins, ...(slot.opener ? [slot.opener] : [])]}
+        fileKind={st === "success" ? "stinger" : "music"} genKind="music" state={st}
+        onAdd={(assets) => c.edit((s) => { const p = s.slots.find((x) => x.state === st)!; for (const a of assets) if (!p.pins.includes(a.id)) p.pins.push(a.id); })}
+        onGenerated={(res) => c.edit((s) => {
+          const p = s.slots.find((x) => x.state === st)!;
+          for (const r of res) {
+            if (r.spec.role === "opener") { if (r.assets[0]) p.opener = r.assets[0].id; continue; }
+            for (const a of r.assets) if (!p.pins.includes(a.id)) p.pins.push(a.id);
+          }
+        })} />
+    );
+  }
+  return <AddPart c={c} bedId={sel.bed} />;
+}
+
+function AddPart({ c, bedId }: { c: Ctx; bedId: string }) {
+  const [type, setType] = useState<AmbienceElement["type"]>("continuous");
+  const bed = c.sc.soundscapes.find((b) => b.id === bedId);
+  if (!bed) return null;
+  const addPart = (assets: Asset[], label?: string) => {
+    if (!assets.length) return;
+    const el = { ...part(label ?? assets[0].title, type), assets: assets.map((a) => a.id) };
+    return c.edit((s) => { s.soundscapes.find((b) => b.id === bedId)!.elements.push(el); }).then(() => c.setSel({ k: "part", bed: bedId, el: el.id }));
+  };
+  return (
+    <AddPanel c={c} eyebrow="Add to ambience" title={bed.name} kinds={type === "continuous" ? ["ambience_bed"] : ["ambience_spot", "fx"]}
+      inScene={bed.elements.flatMap((e) => e.assets)} fileKind={type === "continuous" ? "ambience_bed" : "ambience_spot"}
+      genKind={type === "continuous" ? "ambience_bed" : "ambience_spot"} multiNote="Several files at once become alternating takes of one part."
+      onAdd={(a) => addPart(a)} onGenerated={(res, desc) => addPart(res.flatMap((r) => r.assets), desc.length > 32 ? `${desc.slice(0, 31)}…` : desc)}
+      before={
+        <div class="mode seg2" role="group" aria-label="Kind of part">
+          <button class={type === "continuous" ? "on" : ""} onClick={() => setType("continuous")}>Continuous</button>
+          <button class={type === "occasional" ? "on" : ""} onClick={() => setType("occasional")}>Now and then</button>
+        </div>
+      } />
+  );
+}
+
+/** Library first, then own files, then the server (find or generate). */
+function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state, multiNote, before, onAdd, onGenerated, nested }: {
+  c: Ctx; eyebrow: string; title: string; nested?: boolean; kinds: AssetKind[]; inScene: string[]; fileKind: AssetKind; genKind: AssetKind; state?: GameState;
+  multiNote?: string; before?: preact.ComponentChildren;
+  onAdd: (a: Asset[]) => Promise<void> | void;
+  onGenerated: (r: import("../store/server").Fetched[], desc: string) => Promise<void> | void;
+}) {
+  const [q, setQ] = useState("");
+  const context = `${c.sc.name} ${c.sc.summary} ${title}`;
+  const hits = useMemo(() => rankLibrary(c.lib, kinds, q, context), [c.lib.size, q, kinds.join(), context]);
+  return (
+    <div class={`dt ${nested ? "nested" : ""}`}>
+      <span class="hd5" style={{ color: "var(--lc)" }}>{eyebrow}</span>
+      {!nested && <h4>{title}</h4>}
+      {before}
+      <input type="search" placeholder="Search your sounds in this browser" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
+      <span class="hd5">In this browser{hits.length ? " · closest to the scene first" : ""}</span>
+      <div class="hits2">
+        {hits.slice(0, 30).map((a) => (
+          <div key={a.id} class="hit">
+            <button class="play" aria-label={`Listen to ${a.title}`} onClick={() => void c.listen(a.id)}>{c.playing === a.id ? "■" : "▶"}</button>
+            <span class="nm"><b>{a.title}</b><small>{[a.kind.replace("_", " "), a.duration_ms ? dur(a.duration_ms) : "", a.source === "generated" ? "generated" : a.source === "test_tone" ? "test tone" : "own file"].filter(Boolean).join(" · ")}</small></span>
+            {inScene.includes(a.id) ? <span class="st dem">In scene</span> : <button class="btn" onClick={() => void onAdd([a])}>Add</button>}
+          </div>
+        ))}
+        {!hits.length && <p class="muted">{q ? "Nothing matches." : "No sounds of this kind in this browser yet."}</p>}
+      </div>
+      <div class="inl">
+        <FilePick label="＋ Own files" onFiles={async (f) => { const a = await c.files(f, fileKind); if (a.length) await onAdd(a); }} />
+        {multiNote && <span class="muted">{multiNote}</span>}
+      </div>
+      {c.srv
+        ? <div class="genbox"><span class="hd5">Server library or new</span><GenerateButton lib={c.lib} srv={c.srv} kind={genKind} state={state} hint={state ? [c.sc.name, c.sc.summary].filter(Boolean).join(": ") : title} mood={c.sc.default_mood} label="✦ Describe what you need" onDone={onGenerated} /></div>
+        : <p class="muted">With the library server running, ✦ finds sounds in the shared library or generates new ones.</p>}
+    </div>
+  );
+}
+
+function TrackDetail({ c }: { c: Ctx }) {
+  const sel = c.sel as { k: "track"; state: GameState; id: string } | { k: "opener" };
+  const slot = c.sc.slots.find((x) => x.state === (sel.k === "opener" ? "fight" : sel.state))!;
+  const id = sel.k === "opener" ? slot.opener! : sel.id;
+  const a = c.lib.get(id);
+  return (
+    <div class="dt">
+      <span class="hd5" style={{ color: "var(--c-music)" }}>Music · {sel.k === "opener" ? "fight opener" : STATE_LABEL[sel.state]}</span>
+      <h4>{a?.title ?? "File missing"}</h4>
+      {a ? (
+        <>
+          <dl class="kv">
+            <dt>Length</dt><dd>{a.duration_ms ? dur(a.duration_ms) : "unknown"}</dd>
+            <dt>Loudness</dt><dd>{a.loudness_lufs !== undefined && Number.isFinite(a.loudness_lufs) ? `${a.loudness_lufs} LUFS, evened out in play` : "not measured"}</dd>
+            <dt>Source</dt><dd>{a.source === "generated" ? "generated" : a.source === "test_tone" ? "test tone" : "own file"}</dd>
+          </dl>
+          <span class="hd5">Vocals</span>
+          <div class="mode seg3">
+            {VOCALS.map(([v, l]) => <button key={v} class={(a.vocals ?? "none") === v ? "on" : ""} onClick={() => void c.lib.update({ ...a, vocals: v })}>{l}</button>)}
+          </div>
+          <div class="inl"><button class="btn" onClick={() => void c.listen(id)}>{c.playing === id ? "■ Stop" : "▶ Listen"}</button></div>
+        </>
+      ) : <p class="muted">The file is not stored in this browser any more. Remove it here, or prepare the adventure again.</p>}
+      <div class="danger">
+        <button class="btn del" onClick={() => void c.edit((s) => {
+          const p = s.slots.find((x) => x.state === slot.state)!;
+          if (sel.k === "opener") p.opener = null; else p.pins = p.pins.filter((x) => x !== id);
+        }).then(() => c.setSel(null))}>Remove from this scene</button>
+        <span class="muted">The file stays stored.</span>
+      </div>
+    </div>
+  );
+}
+
+function PartDetail({ c }: { c: Ctx }) {
+  const sel = c.sel as { k: "part"; bed: string; el: string };
+  const bi = c.sc.soundscapes.findIndex((b) => b.id === sel.bed);
+  const bed = c.sc.soundscapes[bi];
+  const ei = bed?.elements.findIndex((e) => e.id === sel.el) ?? -1;
+  const el = bed?.elements[ei];
+  if (!el) return null;
+  const set = (f: (e: AmbienceElement) => void) => c.edit((s) => f(s.soundscapes[bi].elements[ei]));
+  const kind: AssetKind = el.type === "continuous" ? "ambience_bed" : "ambience_spot";
+  return (
+    <div class="dt">
+      <span class="hd5" style={{ color: "var(--c-atmo)" }}>Ambience · {bed.name}</span>
+      <h4>{el.label}</h4>
+      <dl class="kv">
+        <dt><label for="pname">Name</label></dt>
+        <dd><input id="pname" type="text" value={el.label} onChange={(e) => set((x) => { x.label = (e.target as HTMLInputElement).value; })} /></dd>
+        <dt>Kind</dt>
+        <dd>
+          <div class="mode seg2">
+            <button class={el.type === "continuous" ? "on" : ""} onClick={() => set((x) => { x.type = "continuous"; x.interval_s = undefined; })}>Continuous</button>
+            <button class={el.type === "occasional" ? "on" : ""} onClick={() => set((x) => { x.type = "occasional"; x.interval_s ??= [8, 25]; })}>Now and then</button>
+          </div>
+        </dd>
+        {el.type === "occasional" && (
+          <>
+            <dt>Every</dt>
+            <dd class="inl">
+              <input type="number" min="0" value={el.interval_s?.[0] ?? 8} aria-label="Minimum seconds" onChange={(e) => set((x) => { const v = +(e.target as HTMLInputElement).value; x.interval_s = [v, Math.max(v, x.interval_s?.[1] ?? v)]; })} />
+              to
+              <input type="number" min="0" value={el.interval_s?.[1] ?? 25} aria-label="Maximum seconds" onChange={(e) => set((x) => { const v = +(e.target as HTMLInputElement).value; x.interval_s = [Math.min(v, x.interval_s?.[0] ?? v), v]; })} />
+              seconds
+            </dd>
+          </>
+        )}
+        <dt>At scene start</dt>
+        <dd><label class="chk"><input type="checkbox" checked={el.default_on} onChange={(e) => set((x) => { x.default_on = (e.target as HTMLInputElement).checked; })} /> on</label></dd>
+        {el.condition && <><dt>When</dt><dd>{el.condition}</dd></>}
+      </dl>
+      <span class="hd5">Takes{el.assets.length > 1 ? " · they alternate" : ""}</span>
+      <div class="hits2">
+        {el.assets.map((id) => (
+          <div key={id} class="hit">
+            <button class="play" aria-label="Listen" onClick={() => void c.listen(id)}>{c.playing === id ? "■" : "▶"}</button>
+            <span class="nm"><b>{c.lib.get(id)?.title ?? "(file missing)"}</b></span>
+            <button class="btn del" aria-label="Remove take" onClick={() => void set((x) => { x.assets = x.assets.filter((a) => a !== id); })}>×</button>
+          </div>
+        ))}
+        {!el.assets.length && <p class="muted">No sound yet: the part stays silent in play until it has one.</p>}
+      </div>
+      <AddPanel nested c={c} eyebrow="Add takes" title={el.label} kinds={[kind, ...(el.type === "occasional" ? ["fx" as const] : [])]} inScene={el.assets}
+        fileKind={kind} genKind={kind} onAdd={(a) => set((x) => { for (const t of a) if (!x.assets.includes(t.id)) x.assets.push(t.id); })}
+        onGenerated={(res) => set((x) => { for (const t of res.flatMap((r) => r.assets)) if (!x.assets.includes(t.id)) x.assets.push(t.id); })} />
+      <div class="danger">
+        <button class="btn del" onClick={() => void c.edit((s) => { s.soundscapes[bi].elements.splice(ei, 1); }).then(() => c.setSel(null))}>Remove part</button>
+      </div>
+    </div>
+  );
+}
+
+function PadDetail({ c }: { c: Ctx }) {
+  const key = (c.sel as { k: "pad"; key: number }).key;
+  const pi = c.sc.pads.findIndex((p) => p.key === key);
+  const p = c.sc.pads[pi];
+  const a = c.lib.get(p?.asset_id);
+  const set = (f: (x: FxPad) => void) => c.edit((s) => f(s.pads[pi]));
+  const use = (x: Asset, label?: string) => set((pad) => { pad.asset_id = x.id; if (!pad.label) pad.label = label ?? x.title; });
+  const I = padIcon(p.label, p.icon);
+  return (
+    <div class="dt">
+      <span class="hd5" style={{ color: "var(--c-fx)" }}>Sound · key {key}</span>
+      <h4 class="inl"><span class="padico"><I size={20} aria-hidden /></span>{p.label || a?.title || "Empty slot"}</h4>
+      <dl class="kv">
+        <dt><label for="plabel">Label</label></dt>
+        <dd><input id="plabel" type="text" value={p.label} placeholder={a?.title ?? "e.g. Door slam"} onChange={(e) => set((x) => { x.label = (e.target as HTMLInputElement).value; })} /></dd>
+        <dt><label for="picon">Icon</label></dt>
+        <dd>
+          <select id="picon" value={p.icon ?? ""} onChange={(e) => { const v = (e.target as HTMLSelectElement).value; void set((x) => { x.icon = v || undefined; }); }}>
+            <option value="">from the label</option>
+            {Object.keys(ICONS).map((k) => <option key={k} value={k}>{k}</option>)}
+          </select>
+        </dd>
+        {a && <><dt>Sound</dt><dd class="inl">{a.title}<button class="btn" onClick={() => void c.listen(a.id)}>{c.playing === a.id ? "■" : "▶"}</button></dd></>}
+      </dl>
+      <AddPanel nested c={c} eyebrow={a ? "Replace the sound" : "Add a sound"} title={p.label || `Key ${key}`} kinds={["fx", "ambience_spot"]} inScene={a ? [a.id] : []}
+        fileKind="fx" genKind="fx" onAdd={(x) => x[0] && use(x[0])}
+        onGenerated={(res, desc) => { const x = res[0]?.assets[0]; if (x) return use(x, desc.length > 24 ? `${desc.slice(0, 23)}…` : desc); }} />
+      {(a || p.label) && (
+        <div class="danger">
+          <button class="btn del" onClick={() => void set((x) => { x.asset_id = null; x.label = ""; x.icon = undefined; })}>Empty this slot</button>
+        </div>
+      )}
+    </div>
+  );
+}

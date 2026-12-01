@@ -1,10 +1,16 @@
 // Local library: imported files and test tones. Files go to OPFS, metadata to IndexedDB.
 
 import { newId, normalisationGain, type Asset, type AssetKind } from "@moodforge/domain";
-import { measureLoudness } from "../audio/loudness";
+import { measureLoudness, probe } from "../audio/loudness";
 import * as db from "./db";
 
 export const ACCEPT = ".mp3,.wav,.ogg,.oga,.flac,.m4a,.aac,.opus,.webm,audio/*";
+
+export class InvalidFile extends Error {
+  constructor(readonly filename: string) {
+    super(`“${filename}” is not an audio file this browser can play. Use MP3, WAV, OGG, FLAC or M4A.`);
+  }
+}
 
 export class Library {
   private map = new Map<string, Asset>();
@@ -45,17 +51,26 @@ export class Library {
       ...extra,
     };
     a.loudness_lufs ??= await measureLoudness(blob);
-    await db.files.put(a.file, blob);
-    await db.assets.put(a);
+    try {
+      await db.files.put(a.file, blob);
+      await db.assets.put(a);
+    } catch (e) {
+      if ((e as DOMException).name === "QuotaExceededError")
+        throw new Error("This browser has no room for more sound files. Free disk space, or delete what you no longer need under Settings › This browser.");
+      throw e;
+    }
     this.map.set(id, a);
     this.changed();
     return a;
   }
 
+  /** Imports a file the GM picked; refuses anything this browser cannot decode. */
   async importFile(f: File, kind: AssetKind): Promise<Asset> {
     const ext = f.name.split(".").pop()?.toLowerCase() || "bin";
     const title = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
-    return this.add(f, kind, title, "imported", { format: ext });
+    const p = await probe(f);
+    if (!p.playable) throw new InvalidFile(f.name);
+    return this.add(f, kind, title, "imported", { format: ext, loudness_lufs: p.lufs });
   }
 
   /** Measure files stored before loudness measurement existed. Runs once per file, one at a time. */

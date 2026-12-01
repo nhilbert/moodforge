@@ -288,3 +288,30 @@ describe("settings page", () => {
     expect(res.headers.get("access-control-allow-headers")).toMatch(/authorization/);
   });
 });
+
+describe("error answers", () => {
+  it("carry a code the app can act on", async () => {
+    await app.close();
+    await start({ BUDGET_CREDITS_MONTH: "100", MOODFORGE_TOKEN: "t0ken" });
+    expect((await api("/api/assets")).body).toMatchObject({ code: "auth", error: expect.stringMatching(/needs a token/) });
+    expect((await api("/api/assets", { headers: { authorization: "Bearer nope" } })).body.error).toMatch(/refuses this token/);
+    const b = await api("/api/requests", { method: "POST", headers: { authorization: "Bearer t0ken" }, json: { kind: "ambience_bed", description: "wind in pines" } });
+    expect(b.body).toMatchObject({ code: "budget", left: 100 });
+    expect(b.body.needed).toBeGreaterThan(100);
+  });
+
+  it("explains ElevenLabs refusals", async () => {
+    const { xiMessage } = await import("../src/elevenlabs");
+    expect(xiMessage(401, "invalid_api_key")).toMatch(/rejected the API key/);
+    expect(xiMessage(400, "quota_exceeded: You have 3 credits")).toMatch(/credits are used up/);
+    expect(xiMessage(422, "prompt violates terms")).toMatch(/Reword/);
+    expect(xiMessage(503, "no detail")).toMatch(/retrying/);
+  });
+
+  it("turns storage failures into a storage answer", async () => {
+    const { storageError } = await import("../src/store/types");
+    expect(storageError("s3", { name: "AccessDenied", $metadata: { httpStatusCode: 403 } }).message).toMatch(/refused access/);
+    expect(storageError("s3", { name: "TimeoutError", $metadata: {} }).message).toMatch(/cannot be reached/);
+    expect(storageError("local", { code: "ENOSPC" }).message).toMatch(/disk is full/);
+  });
+});

@@ -5,7 +5,7 @@ import { Library } from "./store/library";
 import * as db from "./store/db";
 import { LiveController } from "./live/controller";
 import { LiveScreen } from "./ui/LiveScreen";
-import { SetupScreen } from "./ui/SetupScreen";
+import { ScenesScreen } from "./ui/ScenesScreen";
 import { PrepScreen } from "./ui/PrepScreen";
 import { SettingsScreen } from "./ui/SettingsScreen";
 import { Nav, type Screen } from "./ui/Nav";
@@ -41,6 +41,11 @@ function App() {
       void lib.measureMissing();
     })();
   }, []);
+  useEffect(() => {
+    const go = (e: Event) => setScreen((e as CustomEvent<Screen>).detail);
+    window.addEventListener("moodforge:nav", go);
+    return () => window.removeEventListener("moodforge:nav", go);
+  }, []);
   // The server state in the top bar; checked again whenever a preparation screen opens.
   useEffect(() => { if (screen !== "live") void health().then(setSrv); }, [screen]);
 
@@ -59,7 +64,7 @@ function App() {
   if (screen === "prep")
     return <PrepScreen lib={lib} setup={setup} save={save} nav={nav} onManual={() => setScreen("setup")}
       onLive={(sceneId?: string) => { if (sceneId) void ctrl.setScene(sceneId); toLive(); }} />;
-  if (screen === "setup") return <SetupScreen lib={lib} setup={setup} save={save} nav={nav} srv={srv ?? null} />;
+  if (screen === "setup") return <ScenesScreen lib={lib} setup={setup} save={save} nav={nav} srv={srv ?? null} />;
   if (screen === "settings")
     return <>{nav()}<SettingsScreen lib={lib} setup={setup} save={save} persisted={persisted} onServer={setSrv} /></>;
   return <LiveScreen c={ctrl} setupName={setup.name} onSetup={() => setScreen("prep")} />;

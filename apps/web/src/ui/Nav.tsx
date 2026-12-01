@@ -19,7 +19,7 @@ export function Nav({ screen, title, srv, onNav, onLive, children }: {
   /** Screen-specific actions, shown before the server state. */
   children?: ComponentChildren;
 }) {
-  const state = srv === undefined ? ["warn", "Checking server…"] : srv === null ? ["bad", "Server offline"] : ["ok", "Server connected"];
+  const state = srv === undefined ? ["s-warn", "Checking server…"] : srv === null ? ["s-bad", "Server offline"] : ["s-ok", "Server connected"];
   return (
     <nav class="nav">
       <div class="ttl"><b>moodforge</b>{title}</div>

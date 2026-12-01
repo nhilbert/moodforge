@@ -54,9 +54,12 @@ First start opens the **prep view**:
 
 **Plan again** keeps the ids of everything that stays, your edited descriptions and statuses, and generated files.
 
-The **manual setup** (link at the top right) stays for building scenes from your own files, and has the test-tone
-demo (three scenes rendered in the browser, about 20 MB): **Build test-tone demo**, then **Live screen**,
-**Start session**.
+The **Scenes** tab builds and edits scenes by hand: start from a type, a copy or empty, then add music, ambience
+parts and sounds from this browser's library, your own files, or the server (find or generate).
+
+**Settings** holds the server address and token, shows which keys the server has, the monthly budget and the
+defaults for new adventures, and has the test-tone demo (three scenes rendered in the browser, about 20 MB):
+**Build test-tone demo**, then **Play**, **Start session**.
 
 Try the whole flow without spending credits: `npm run dry-run -w @moodforge/server` instead of `npm run server` uses a
 fake generator (sine tones, own data folder `apps/server/data-dry-run`). With `PLANNER=recorded
@@ -128,7 +131,8 @@ apps/web/          browser app: Vite + Preact + TypeScript
   src/audio/       engine.ts (Web Audio graph), fade.ts, testtones.ts
   src/live/        controller.ts: taps -> transitions, LiveState, selection history
   src/store/       IndexedDB metadata + OPFS audio files, demo builder
-  src/ui/          PrepScreen (prep view v1), LiveScreen (Stage revision 4), SetupScreen (manual)
+  src/ui/          Nav (top bar), PrepScreen (Adventure tab), ScenesScreen (Scenes tab), SettingsScreen,
+                   LiveScreen (Stage revision 4), Problem (error banner)
   e2e/smoke.mjs    headless browser check of the engine through bus meters
 apps/server/        library server: API, generation queue, ElevenLabs adapter, storage (local, S3), adventures
   src/planner/     LLM port: prompt + JSON schema, Anthropic adapter, recorded adapter

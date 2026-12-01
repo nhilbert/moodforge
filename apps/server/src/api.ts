@@ -12,8 +12,8 @@ import {
 import type { Db } from "./db";
 import { BudgetError, type GenerationService } from "./generation";
 import type { LibraryService } from "./library";
-import { Conflict, NotFound, type AdventureService } from "./adventures";
-import { contentTypeOf } from "./store/types";
+import { Conflict, InvalidUpload, NotFound, type AdventureService } from "./adventures";
+import { contentTypeOf, StorageError } from "./store/types";
 import { SettingsError, type ServerSettings } from "./settings";
 
 export interface ApiDeps {
@@ -31,10 +31,31 @@ export interface ApiDeps {
 }
 
 class HttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  constructor(readonly status: number, message: string, readonly code?: ErrorCode) {
     super(message);
   }
 }
+
+/** Machine-readable reason in every error answer, so the app can offer the right way out. */
+export type ErrorCode =
+  | "bad_request" | "auth" | "budget" | "not_found" | "conflict" | "invalid_file" | "too_large"
+  | "generator_off" | "storage" | "internal";
+
+const CODE_BY_STATUS: Record<number, ErrorCode> = { 400: "bad_request", 401: "auth", 402: "budget", 403: "auth", 404: "not_found", 409: "conflict", 413: "too_large", 422: "invalid_file", 503: "generator_off" };
+
+/** Status, code and message for any error thrown while handling a request. */
+export function describeError(e: unknown): { status: number; body: { error: string; code: ErrorCode; needed?: number; left?: number } } {
+  if (e instanceof HttpError) return { status: e.status, body: { error: e.message, code: e.code ?? CODE_BY_STATUS[e.status] ?? "bad_request" } };
+  if (e instanceof SettingsError) return { status: 400, body: { error: e.message, code: "bad_request" } };
+  if (e instanceof BudgetError) return { status: 402, body: { error: e.message, code: "budget", needed: e.needed, left: Math.max(0, e.left) } };
+  if (e instanceof NotFound) return { status: 404, body: { error: e.message, code: "not_found" } };
+  if (e instanceof InvalidUpload) return { status: 422, body: { error: e.message, code: "invalid_file" } };
+  if (e instanceof Conflict) return { status: 409, body: { error: e.message, code: "conflict" } };
+  if (e instanceof StorageError) return { status: 503, body: { error: e.message, code: "storage" } };
+  return { status: 500, body: { error: "The server hit an unexpected error. The details are in the server log.", code: "internal" } };
+}
+
+const GENERATOR_OFF = "Sound generation is off on the server: ELEVENLABS_API_KEY is not set. Sounds already in the library can still be used.";
 
 const KINDS: AssetKind[] = ["music", "stinger", "ambience_bed", "ambience_spot", "fx"];
 const VOCALS: Vocals[] = ["none", "wordless", "lyrics"];
@@ -45,9 +66,9 @@ const MAX_UPLOAD = 200 * 1024 * 1024;
 export function createApi(d: ApiDeps): Server {
   return createServer((req, res) => {
     handle(d, req, res).catch((e: unknown) => {
-      const status = e instanceof HttpError ? e.status : e instanceof SettingsError ? 400 : e instanceof BudgetError ? 402 : e instanceof NotFound ? 404 : e instanceof Conflict ? 409 : 500;
-      if (status === 500) console.error(e);
-      if (!res.headersSent) json(res, status, { error: status === 500 ? "internal error" : (e as Error).message });
+      const { status, body } = describeError(e);
+      if (status === 500 || status === 503) console.error(e);
+      if (!res.headersSent) json(res, status, body);
       else res.end();
     });
   });
@@ -76,7 +97,7 @@ async function handle(d: ApiDeps, req: IncomingMessage, res: ServerResponse) {
     return json(res, 200, { ok: true, storage: d.storageName, generator: d.generatorReady, auth: !!d.token, planner: d.adventures.plannerInfo });
   }
   if (path.startsWith("/api/")) {
-    if (d.token && !authorised(req, d.token)) throw new HttpError(401, "missing or wrong token");
+    if (d.token && !authorised(req, d.token)) throw new HttpError(401, d.token && req.headers.authorization ? "The server refuses this token. Check it in Settings." : "The server needs a token. Enter it in Settings.", "auth");
     return route(d, m, path, url, req, res);
   }
   if (d.webDist && m === "GET") return serveStatic(d.webDist, path, res);
@@ -171,7 +192,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     const items = Array.isArray(b?.items) ? b!.items.filter((x): x is string => typeof x === "string") : undefined;
     const view = d.adventures.view(p[1]);
     const needs = (items?.length ? items : Object.keys(view.extras)).some((i) => (view.extras[i]?.credits ?? 0) > 0);
-    if (!d.generatorReady && needs) throw new HttpError(503, "generation is not configured: set ELEVENLABS_API_KEY");
+    if (!d.generatorReady && needs) throw new HttpError(503, GENERATOR_OFF, "generator_off");
     return json(res, 202, { adventure: d.adventures.generate(p[1], items, d.settings.budgetCreditsMonth) });
   }
   if ((p = path.match(/^\/api\/adventures\/([\w-]+)\/items\/([\w-]+)$/)) && m === "PATCH") {
@@ -188,7 +209,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     });
   }
   if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/items\/([\w-]+)\/takes$/))) {
-    if (!d.generatorReady) throw new HttpError(503, "generation is not configured: set ELEVENLABS_API_KEY");
+    if (!d.generatorReady) throw new HttpError(503, GENERATOR_OFF, "generator_off");
     return json(res, 202, { adventure: d.adventures.anotherTake(p[1], p[2]) });
   }
   if ((p = path.match(/^\/api\/adventures\/([\w-]+)\/places\/([\w-]+)$/)) && m === "PATCH") {
@@ -209,7 +230,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     const choices = parseChoices(b);
     if (!d.generatorReady && input.policy !== "match_only") {
       const pre = d.gen.preview(input, choices);
-      if (pre.specs.some((s) => s.plan.generate > 0)) throw new HttpError(503, "generation is not configured: set ELEVENLABS_API_KEY");
+      if (pre.specs.some((s) => s.plan.generate > 0)) throw new HttpError(503, GENERATOR_OFF, "generator_off");
     }
     return json(res, 202, d.gen.submit(input, choices));
   }
@@ -236,7 +257,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   }
   if (m === "GET" && (p = path.match(/^\/api\/requests\/([\w-]+)$/))) return json(res, 200, { request: need(d.gen.view(p[1])) });
   if (m === "POST" && (p = path.match(/^\/api\/requests\/([\w-]+)\/takes$/))) {
-    if (!d.generatorReady) throw new HttpError(503, "generation is not configured: set ELEVENLABS_API_KEY");
+    if (!d.generatorReady) throw new HttpError(503, GENERATOR_OFF, "generator_off");
     return json(res, 202, { request: need(d.gen.addTake(p[1])) });
   }
   if (m === "GET" && (p = path.match(/^\/api\/groups\/([\w-]+)$/))) {
@@ -361,7 +382,7 @@ function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
     req.on("data", (c: Buffer) => {
       n += c.length;
       if (n > limit) {
-        rej(new HttpError(413, "too large"));
+        rej(new HttpError(413, `The file is too large (limit ${Math.round(limit / 1024 / 1024)} MB).`));
         req.destroy();
         return;
       }

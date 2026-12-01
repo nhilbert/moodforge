@@ -66,7 +66,18 @@ describe("adventures", () => {
 
   it("refuses files without text", async () => {
     const r = await api("/api/adventures?filename=empty.txt", { body: "   " });
-    expect(r.status).toBe(409);
+    expect(r.status).toBe(422);
+    expect(r.body.code).toBe("invalid_file");
+  });
+
+  it("explains files it cannot read", async () => {
+    const docx = Buffer.concat([Buffer.from("PK\x03\x04"), Buffer.alloc(400, 7)]);
+    const w = await api("/api/adventures?filename=adventure.docx", { body: docx });
+    expect(w.status).toBe(422);
+    expect(w.body.error).toMatch(/Save the adventure as PDF/);
+    const pdf = await api("/api/adventures?filename=broken.pdf", { body: Buffer.from("%PDF-1.7 garbage") });
+    expect(pdf.status).toBe(422);
+    expect(pdf.body.error).toMatch(/could not be read/);
   });
 
   it("plans with the setting and keeps ids on a second run", async () => {
