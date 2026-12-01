@@ -165,6 +165,8 @@ export async function shareWithServer(lib: Library, a: Asset): Promise<Asset> {
   if (a.vocals) q.set("vocals", a.vocals);
   if (a.category) q.set("category", a.category);
   if (a.intensity) q.set("intensity", a.intensity);
+  // Uploaded as "ambience background (loops)": marked as a loop, or it is never offered as a background.
+  if (a.loop || a.kind === "ambience_bed") q.set("loop", "true");
   const res = await send(`/api/assets?${q}`, { method: "POST", body: blob }, 180_000);
   let server = ((await res.json()) as { asset: Asset }).asset;
   if (server.status !== "active" && server.sha256) server = (await labelServerCopy(server.sha256, { status: "active" })) ?? server;

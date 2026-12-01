@@ -69,7 +69,7 @@ export class LibraryService {
     return n;
   }
 
-  update(id: string, patch: Partial<Pick<Asset, "title" | "description" | "tags" | "status" | "vocals" | "moods" | "family_id" | "role" | "category" | "intensity" | "aliases">>): Asset | undefined {
+  update(id: string, patch: Partial<Pick<Asset, "title" | "description" | "tags" | "status" | "vocals" | "moods" | "family_id" | "role" | "category" | "intensity" | "aliases" | "loop">>): Asset | undefined {
     const a = this.db.asset(id);
     if (!a) return undefined;
     const next = { ...a, ...patch, id: a.id };

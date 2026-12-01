@@ -63,6 +63,18 @@ describe("library", () => {
     expect(bad.status).toBe(403);
   });
 
+  it("offers an uploaded background for background requests only when it is marked as a loop", async () => {
+    const q = "kind=ambience_bed&description=crickets%20chirping%20at%20night&category=animal-insect";
+    const plain = (await api(`/api/assets?${q}&filename=a.wav`, { method: "POST", body: wav(0.5, 500) })).body.asset;
+    const loop = (await api(`/api/assets?${q}&filename=b.wav&loop=true`, { method: "POST", body: wav(0.5, 510) })).body.asset;
+    expect([plain.loop, loop.loop]).toEqual([undefined, true]);
+    const offered = async () => (await api("/api/match", { method: "POST", json: { kind: "ambience_bed", description: "crickets chirping at night", category: "animal-insect" } }))
+      .body.specs[0].plan.matches.map((m: any) => m.asset.id);
+    expect(await offered()).toEqual([loop.id]);
+    await api(`/api/assets/${plain.id}`, { method: "PATCH", json: { loop: true } });
+    expect((await offered()).sort()).toEqual([loop.id, plain.id].sort());
+  });
+
   it("corrects mood and vocals of a file found by its content hash", async () => {
     const up = await api("/api/assets?kind=music&filename=m.wav&moods=Calm", { method: "POST", body: wav(0.5, 330) });
     const a = up.body.asset;

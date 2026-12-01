@@ -130,6 +130,8 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
       category: isSoundCategory(q.get("category")) ? q.get("category")! : undefined,
       moods: q.get("moods")?.split(",").filter(isMusicMood),
       intensity: isIntensity(q.get("intensity")) ? (q.get("intensity") as "low" | "mid" | "high") : undefined,
+      // A background is only offered for ambience-background requests when it is marked as a loop.
+      loop: q.get("loop") === "true" ? true : undefined,
       provenance: { original_filename: name || undefined, rights: "user-supplied" },
     });
     return json(res, duplicate ? 200 : 201, { asset, duplicate });
@@ -322,6 +324,7 @@ function assetPatch(body: unknown): Parameters<LibraryService["update"]>[1] {
     patch.category = b.category;
   }
   if (Array.isArray(b.moods)) patch.moods = b.moods.filter(isMusicMood);
+  if (typeof b.loop === "boolean") patch.loop = b.loop;
   if (b.intensity !== undefined) patch.intensity = isIntensity(b.intensity) ? b.intensity : undefined;
   if (Array.isArray(b.aliases)) patch.aliases = b.aliases.filter((t): t is string => typeof t === "string").slice(0, 12);
   return patch;
