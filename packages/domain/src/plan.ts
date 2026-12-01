@@ -564,7 +564,8 @@ export function buildScenes(plan: AdventurePlan, local: (serverId: string) => As
       })).filter((e) => e.assets.length),
     })).filter((s) => s.elements.length);
     const fx = items.filter((i) => i.layer === "fx").map((i) => ({ i, a: assetsOf(i)[0] })).filter((x) => x.a);
-    const pads: FxPad[] = Array.from({ length: 8 }, (_, k) => ({ key: k + 1, label: fx[k]?.i.label ?? "", asset_id: fx[k]?.a.id ?? null }));
+    // Keys 1 to 8 first, then any further sounds (played by click on the live screen).
+    const pads: FxPad[] = Array.from({ length: Math.max(8, fx.length) }, (_, k) => ({ key: k + 1, label: fx[k]?.i.label ?? "", asset_id: fx[k]?.a.id ?? null }));
     return {
       id: p.id, name: p.name, summary: p.summary, default_mood: p.mood, slots,
       soundscapes: soundscapes.length ? soundscapes : [{ id: `${p.id}-amb`, name: "Ambience", elements: [] }],

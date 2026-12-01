@@ -629,7 +629,7 @@ function PlanColumn(props: PlanColProps) {
         <h3>Sounds</h3>
         {fx.map((i) => <Row key={i.id} i={i} {...props} />)}
         {!fx.length && <div class="none">No sounds planned.</div>}
-        {fx.filter((i) => i.status !== "on_demand").length > 8 && <div class="note2">The first eight ready sounds become pads 1 to 8.</div>}
+        {fx.filter((i) => i.status !== "on_demand").length > 8 && <div class="note2">The first eight ready sounds get keys 1 to 8; the rest are played by click.</div>}
       </div>
     </div>
   );

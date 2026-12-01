@@ -6,7 +6,8 @@
 //   generated after a confirmation with the credit estimate);
 // - a field that searches this browser first, then offers "Find or generate" on the server, again
 //   asking before anything costs credits.
-// A chosen ambience part fades in; a chosen sound plays once and goes onto the first empty pad.
+// A chosen ambience part fades in; a chosen sound plays once and goes onto the first free key, else
+// to the end of the scene's sound list (or, with `replace`, into that sound's place).
 
 import { useEffect, useState } from "preact/hooks";
 import type { AmbienceElement, Asset, PlanItem, Scene } from "@moodforge/domain";
@@ -23,8 +24,11 @@ type Proposal =
 const MAX_PROPOSALS = 3;
 const fmtN = (n: number) => n.toLocaleString("en");
 
-export function Finder({ c, kind, adventureId, inputId, placeholder }: {
+export function Finder({ c, kind, adventureId, inputId, placeholder, replace, onPlaced }: {
   c: LiveController; kind: FinderKind; adventureId?: string; inputId: string; placeholder: string;
+  /** Sounds: the position whose sound the chosen one replaces. */
+  replace?: number;
+  onPlaced?: () => void;
 }) {
   const sc = c.current!;
   const [adv, setAdv] = useState<AdventureView | null>(null);
@@ -55,8 +59,8 @@ export function Finder({ c, kind, adventureId, inputId, placeholder }: {
       return;
     }
     await c.fx(assets[0]);
-    if (!(await c.assignPad(assets[0], label)) && !c.current?.pads.some((p) => p.asset_id === assets[0]))
-      c.toast(`All 8 pads are taken; “${label}” played once`);
+    if (!(await c.assignPad(assets[0], label, replace)) && !replace) c.toast(`“${label}” is in this scene's sounds already`);
+    onPlaced?.();
   };
 
   const proposals = kind === "ambience" ? ambienceProposals(c, sc, adv) : soundProposals(c, sc, adv);

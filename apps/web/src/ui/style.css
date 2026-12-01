@@ -54,7 +54,11 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 .moodmenu button{border:1px solid var(--b-line);background:var(--b-card);border-radius:999px;padding:6px 12px;font-size:.85rem}
 .moodmenu .mdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
 .moodgap{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;border:1px solid var(--mc);border-left-width:4px;border-radius:12px;padding:8px 12px;font-size:.88rem;background:color-mix(in oklab,var(--mc) 12%,transparent)}
-.moodgap span{flex:1 1 220px}
+.moodgap>span{flex:1 1 220px}
+.moodgap .working{display:flex;align-items:center;gap:10px}
+.spin{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid color-mix(in oklab,var(--mc,currentColor) 30%,transparent);border-top-color:var(--mc,currentColor);animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spin{animation-duration:3s}}
 .layer{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;align-items:center;background:var(--b-card);border-radius:12px;padding:9px 10px 9px 12px;border:1px solid var(--b-line);min-width:0}
 .layer .tag{grid-row:1/3;writing-mode:vertical-rl;transform:rotate(180deg);font-size:.62rem;letter-spacing:.14em;font-weight:800;text-transform:uppercase;color:var(--lc);border-left:3px solid var(--lc);padding-left:6px}
 .layer .t{font-weight:600;font-size:1.02rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -125,6 +129,20 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 .pad.empty .pi{background:transparent;border:1px dashed var(--b-line)}
 .pad.hit{background:var(--c-fx);color:#fff;border-color:var(--c-fx)}
 .pad.empty{border-style:dashed;color:var(--b-dim);font-weight:400}
+.padbar{display:flex;justify-content:space-between;align-items:baseline;gap:8px;min-height:1.4em;font-size:.8rem;margin-bottom:6px}
+.padbar .lnk.on{font-weight:700}
+.pads.editing{grid-template-columns:minmax(0,1fr);grid-auto-rows:minmax(52px,auto)}
+.pad.edit{cursor:grab;align-items:center;gap:8px;padding:6px 8px}
+.pad.edit .pi{width:30px;height:30px}
+.pad.edit .pctl{display:flex;gap:2px;flex:none}
+.pad.edit .ib.sm{width:26px;height:26px;padding:0;font-size:.85rem;display:grid;place-items:center;border-radius:8px}
+.pad.edit .ib.sm.del:hover{color:#c2412d}
+.pad.edit .ib.sm.on{background:var(--c-fx);color:#fff}
+.pad.edit.rep{border-color:var(--c-fx);box-shadow:inset 0 0 0 1px var(--c-fx)}
+.pad.edit.dragging{opacity:.45}
+.pads.editing .pad.empty:not(:disabled){cursor:pointer}
+.pad.empty.drop{border-color:var(--c-fx)}
+.padrep{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:8px 0 0;padding:6px 10px;border:1px solid var(--c-fx);border-radius:10px;font-size:.85rem}
 .srch{margin:auto 0 -12px;position:sticky;bottom:-12px;background:var(--b-card);padding:8px 0 12px}
 .srch input{width:100%;border:1px solid var(--b-line);background:var(--b-bg);color:var(--b-fg);border-radius:10px;padding:8px 12px;font:inherit;font-size:.9rem}
 .hits{display:grid}.hits button{border:0;background:transparent;text-align:left;padding:6px 4px;border-bottom:1px solid var(--b-line);font-size:.86rem}
@@ -312,5 +330,6 @@ dialog.ask::backdrop{background:color-mix(in oklab,var(--b-bg) 55%,transparent);
 /* New take (ui/NewTake.tsx): the button pulses while the take is generated */
 .ib.busy{animation:take-pulse 1.4s ease-in-out infinite}
 @keyframes take-pulse{50%{opacity:.35}}
-.layer .m .take{color:var(--c-music);font-weight:600}
+.layer .m .take{color:var(--c-music);font-weight:600;display:inline-flex;align-items:center;gap:6px}
+.layer .m .take .spin{width:12px;height:12px}
 @media (prefers-reduced-motion:reduce){.ib.busy{animation:none}}

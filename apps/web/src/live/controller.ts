@@ -4,7 +4,7 @@
 
 import {
   T, emptyHistory, layerGain, levels, newId, nextInSequence, pickNext,
-  type AmbienceElement, type Asset, type GameState, type History, type Scene, type SessionEvent,
+  type AmbienceElement, type Asset, type FxPad, type GameState, type History, type Scene, type SessionEvent,
   type Soundscape, type Verdict, type Weights,
 } from "@moodforge/domain";
 import { AudioEngine } from "../audio/engine";
@@ -50,6 +50,9 @@ export interface Transient {
   /** A mood picked in play that none of the music for this scene and state is tagged with. */
   moodGap?: { sceneId: string; state: GameState; mood: string } | null;
 }
+
+/** Sounds 1 to 8 have keys; further sounds in a scene's list are played by click. */
+export const PAD_KEYS = 8;
 
 const LS_KEY = "moodforge.live.v1";
 
@@ -453,22 +456,67 @@ export class LiveController {
   onSetupSaved: (() => void) | null = null;
 
   /**
-   * Puts a sound on the first empty pad of the current scene and saves the setup, so the pad is
-   * there next session too. Returns the pad key, or 0 when all eight are taken or it is on one already.
+   * The scene's sounds are an ordered list: positions 1 to 8 are the keys 1 to 8, the rest are
+   * played by click. Every change renumbers the list and saves it with the scene, so it is there
+   * next session too.
    */
-  async assignPad(assetId: string, label: string): Promise<number> {
+  private async editPads(change: (pads: FxPad[]) => FxPad[]) {
     const sc = this.current;
-    if (!sc || sc.pads.some((p) => p.asset_id === assetId)) return 0;
-    const taken = new Set(sc.pads.filter((p) => p.asset_id).map((p) => p.key));
-    const key = [1, 2, 3, 4, 5, 6, 7, 8].find((k) => !taken.has(k));
-    if (!key) return 0;
-    const pad = { key, label, asset_id: assetId };
-    sc.pads = [...sc.pads.filter((p) => p.key !== key), pad].sort((a, b) => a.key - b.key);
-    void this.engine?.preload([assetId]);
-    await this.saveScene(sc.id, (s) => { s.pads = sc.pads; });
-    this.toast(`${label} on pad ${key}`);
+    if (!sc) return;
+    const sorted = [...sc.pads].sort((a, b) => a.key - b.key);
+    const next = change(sorted).map((p, i) => ({ ...p, key: i + 1 }));
+    // Empty places after the eighth hold no key and no sound: drop them.
+    while (next.length > PAD_KEYS && !next[next.length - 1].asset_id) next.pop();
+    sc.pads = next;
+    await this.saveScene(sc.id, (s) => { s.pads = next; });
     this.changed();
-    return key;
+  }
+
+  /**
+   * Adds a sound to the current scene: into `at` (a position, replacing what is there), else onto the
+   * first empty key, else at the end of the list. Returns its position, or 0 when it is there already.
+   */
+  async assignPad(assetId: string, label: string, at?: number): Promise<number> {
+    const sc = this.current;
+    if (!sc) return 0;
+    const already = sc.pads.find((p) => p.asset_id === assetId);
+    if (already && already.key !== at) return 0;
+    let pos = 0;
+    await this.editPads((pads) => {
+      const pad: FxPad = { key: 0, label, asset_id: assetId };
+      const free = pads.findIndex((p, i) => i < PAD_KEYS && !p.asset_id);
+      const i = at ? at - 1 : free;
+      if (i >= 0 && i < pads.length) pads[i] = pad; else pads.push(pad);
+      pos = (i >= 0 && i < pads.length ? i : pads.length - 1) + 1;
+      return pads;
+    });
+    void this.engine?.preload([assetId]);
+    this.toast(pos <= PAD_KEYS ? `${label} on key ${pos}` : `${label} added (no key: click to play)`);
+    return pos;
+  }
+
+  /** Takes a sound off the scene. On keys 1 to 8 the place stays empty; further down the list closes up. */
+  async removePad(key: number) {
+    await this.editPads((pads) => {
+      const i = key - 1;
+      if (i < PAD_KEYS) pads[i] = { key: 0, label: "", asset_id: null };
+      else pads.splice(i, 1);
+      return pads;
+    });
+  }
+
+  /** Moves a sound to another position: into it when it is empty, else the sounds in between shift by one. */
+  async movePad(key: number, to: number) {
+    if (to < 1 || to === key) return;
+    await this.editPads((pads) => {
+      const dest = pads[to - 1];
+      if (dest && !dest.asset_id && pads[key - 1]) { pads[to - 1] = pads[key - 1]; pads[key - 1] = dest; return pads; }
+      const [p] = pads.splice(key - 1, 1);
+      if (!p) return pads;
+      while (pads.length < to - 1) pads.push({ key: 0, label: "", asset_id: null });
+      pads.splice(to - 1, 0, p);
+      return pads;
+    });
   }
 
   /** Changes one scene in the saved setup the same way as in memory, then lets the app reload it. */

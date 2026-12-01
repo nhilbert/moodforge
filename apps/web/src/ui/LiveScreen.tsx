@@ -3,7 +3,7 @@ import {
   DEFAULT_MOODS, PRESETS, gainToDisplay, TRIANGLE, everyText, toPoint, toWeights,
   type AmbienceElement, type GameState, type Weights,
 } from "@moodforge/domain";
-import type { LiveController } from "../live/controller";
+import { PAD_KEYS, type LiveController } from "../live/controller";
 import { padIcon } from "./icons";
 import { AmbienceCard } from "./AmbienceCard";
 import { Meter } from "./Meter";
@@ -127,9 +127,15 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
             )}
             {t.moodGap && t.moodGap.sceneId === s.sceneId && t.moodGap.mood === s.mood && (
               <div class="moodgap" role="status" style={{ "--mc": DEFAULT_MOODS[s.mood] ?? "var(--c-music)" }}>
-                <span><b>No {s.mood} music</b> for {sc.name} ({t.moodGap.state}). The closest fit plays meanwhile.</span>
-                <button class="btn pri" disabled={!!t.takeStatus} onClick={() => void newTake(c, adventureId)}>Generate a {s.mood} piece</button>
-                <button class="lnk" onClick={() => c.dismissMoodGap()}>Not now</button>
+                {t.takeStatus ? (
+                  <span class="working"><span class="spin" aria-hidden="true" /><b>Making a {s.mood} piece</b> · {t.takeStatus}. The closest fit plays meanwhile; the new piece crossfades in when it is ready.</span>
+                ) : (
+                  <>
+                    <span><b>No {s.mood} music</b> for {sc.name} ({t.moodGap.state}). The closest fit plays meanwhile.</span>
+                    <button class="btn pri" onClick={() => void newTake(c, adventureId)}>Generate a {s.mood} piece</button>
+                    <button class="lnk" onClick={() => c.dismissMoodGap()}>Not now</button>
+                  </>
+                )}
               </div>
             )}
             <div class="layer" style={{ "--lc": "var(--c-music)" }}>
@@ -144,7 +150,7 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
               <div class="m">
                 {np && <span class={`badge ${np.vocals && np.vocals !== "none" ? "voice" : ""}`}>{VOCALS[np.vocals ?? "none"]}</span>}
                 {np && <span>{fmt(t.position)} / {fmt(t.duration)}</span>}
-                {t.takeStatus && <span class="take">New take: {t.takeStatus}</span>}
+                {t.takeStatus && <span class="take"><span class="spin" aria-hidden="true" /> New take: {t.takeStatus}</span>}
                 {s.state !== "normal" && !sc.slots.find((x) => x.state === s.state)?.pins.length && <span>no {s.state} music, playing normal</span>}
               </div>
               <div class="prog"><i style={{ width: `${t.duration ? (100 * t.position) / t.duration : 0}%` }} /></div>
@@ -287,17 +293,66 @@ function Mixer({ c, levels }: { c: LiveController; levels: Weights }) {
 function Sounds({ c, adventureId }: { c: LiveController; adventureId?: string }) {
   const sc = c.current!;
   const flash = c.t.flash && Date.now() - c.t.flash.at < 600 ? c.t.flash.key : 0;
+  const [editing, setEditing] = useState(false);
+  const [replacing, setReplacing] = useState<number | null>(null);
+  const [drag, setDrag] = useState<number | null>(null);
+  useEffect(() => { setEditing(false); setReplacing(null); }, [sc.id]);
+  // Keys 1 to 8 always show (empty or not); sounds after them follow without a key.
+  const pads = [...sc.pads].sort((a, b) => a.key - b.key);
+  const n = Math.max(PAD_KEYS, pads.length);
+  const at = (pos: number) => pads.find((p) => p.key === pos);
+  const target = replacing ? at(replacing) : undefined;
+  const drop = (to: number) => { if (drag && drag !== to) void c.movePad(drag, to); setDrag(null); };
+  const hasSounds = pads.some((p) => p.asset_id);
   return (
     <>
-      <div class="pads">
-        {Array.from({ length: 8 }, (_, i) => {
-          const p = sc.pads.find((x) => x.key === i + 1);
-          return p?.asset_id
-            ? <PadButton key={i} label={p.label} icon={p.icon} k={i + 1} hit={flash === i + 1} onClick={() => void c.pad(i + 1)} />
-            : <button key={i} class="pad empty" disabled><span class="pi" /><span class="pl">empty</span><kbd>{i + 1}</kbd></button>;
+      <div class="padbar">
+        <span class="muted">{editing ? "Drag to reorder, or use the arrows." : pads.length > PAD_KEYS ? `Keys 1–${PAD_KEYS}, the rest by click` : ""}</span>
+        {(hasSounds || editing) && <button class={`lnk ${editing ? "on" : ""}`} onClick={() => { setEditing(!editing); setReplacing(null); }}>{editing ? "Done" : "Edit list"}</button>}
+      </div>
+      <div class={`pads ${editing ? "editing" : ""}`}>
+        {Array.from({ length: n }, (_, i) => {
+          const pos = i + 1;
+          const p = at(pos);
+          const k = pos <= PAD_KEYS ? pos : 0;
+          const dropProps = editing ? {
+            onDragOver: (e: DragEvent) => { if (drag) e.preventDefault(); },
+            onDrop: (e: DragEvent) => { e.preventDefault(); drop(pos); },
+          } : {};
+          if (!p?.asset_id) {
+            return (
+              <button key={pos} class={`pad empty ${drag ? "drop" : ""}`} disabled={!editing} {...dropProps}
+                onClick={() => editing && setReplacing(replacing === pos ? null : pos)}>
+                <span class="pi" /><span class="pl">{editing ? (replacing === pos ? "choose below" : "＋ add here") : "empty"}</span>{k ? <kbd>{k}</kbd> : null}
+              </button>
+            );
+          }
+          if (!editing) return <PadButton key={pos} label={p.label} icon={p.icon} k={k} hit={flash === pos} onClick={() => void c.pad(pos)} />;
+          const Ico = padIcon(p.label, p.icon);
+          return (
+            <div key={pos} class={`pad edit ${replacing === pos ? "rep" : ""} ${drag === pos ? "dragging" : ""}`} draggable
+              onDragStart={(e) => { setDrag(pos); e.dataTransfer?.setData("text/plain", String(pos)); }} onDragEnd={() => setDrag(null)} {...dropProps}>
+              <span class="pi" aria-hidden="true"><Ico size={20} strokeWidth={1.75} /></span>
+              <span class="pl" title={p.label}>{p.label}</span>
+              <span class="pctl">
+                <button class="ib sm" disabled={pos === 1} onClick={() => void c.movePad(pos, pos - 1)} aria-label={`Move ${p.label} up`} title="Move up">↑</button>
+                <button class="ib sm" disabled={pos === n} onClick={() => void c.movePad(pos, pos + 1)} aria-label={`Move ${p.label} down`} title="Move down">↓</button>
+                <button class={`ib sm ${replacing === pos ? "on" : ""}`} onClick={() => setReplacing(replacing === pos ? null : pos)} aria-label={`Replace ${p.label}`} title="Replace">⇄</button>
+                <button class="ib sm del" onClick={() => { setReplacing(null); void c.removePad(pos); }} aria-label={`Remove ${p.label}`} title="Remove">✕</button>
+              </span>
+              {k ? <kbd>{k}</kbd> : null}
+            </div>
+          );
         })}
       </div>
-      <Finder c={c} kind="fx" adventureId={adventureId} inputId="fx-find" placeholder="Find a sound" />
+      {replacing && (
+        <div class="padrep">
+          <span>{target?.asset_id ? <>Replacing <b>{target.label}</b>{replacing <= PAD_KEYS ? ` (key ${replacing})` : ""}: pick a sound below.</> : <>Adding at place {replacing}: pick a sound below.</>}</span>
+          <button class="lnk" onClick={() => setReplacing(null)}>Cancel</button>
+        </div>
+      )}
+      <Finder c={c} kind="fx" adventureId={adventureId} inputId="fx-find" placeholder={replacing ? "Find the new sound" : "Find a sound"}
+        replace={replacing ?? undefined} onPlaced={() => setReplacing(null)} />
     </>
   );
 }
@@ -305,8 +360,8 @@ function Sounds({ c, adventureId }: { c: LiveController; adventureId?: string })
 function PadButton({ label, icon, k, hit, onClick }: { label: string; icon?: string; k: number; hit: boolean; onClick: () => void }) {
   const Ico = padIcon(label, icon);
   return (
-    <button class={`pad ${hit ? "hit" : ""}`} onClick={onClick} title={`${label} (key ${k})`}>
-      <span class="pi"><Ico size={22} strokeWidth={1.75} aria-hidden /></span><span class="pl">{label}</span><kbd>{k}</kbd>
+    <button class={`pad ${hit ? "hit" : ""}`} onClick={onClick} title={k ? `${label} (key ${k})` : label}>
+      <span class="pi"><Ico size={22} strokeWidth={1.75} aria-hidden /></span><span class="pl">{label}</span>{k ? <kbd>{k}</kbd> : null}
     </button>
   );
 }
