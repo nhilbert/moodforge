@@ -9,7 +9,6 @@ import type { AssetKind, AssetRequestInput, GameState, RequestPolicy, Vocals } f
 import type { Db } from "./db";
 import { BudgetError, type GenerationService } from "./generation";
 import type { LibraryService } from "./library";
-import { LocalStore } from "./store/local";
 import { contentTypeOf } from "./store/types";
 
 export interface ApiDeps {
@@ -106,7 +105,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   if (m === "GET" && (p = path.match(/^\/api\/assets\/([\w-]+)\/url$/))) {
     const a = need(d.db.asset(p[1]));
     const expires_in = 3600;
-    return json(res, 200, { url: await d.lib.url(a, expires_in), expires_in, sha256: a.sha256, format: a.format });
+    return json(res, 200, { url: d.lib.url(a, expires_in), expires_in, sha256: a.sha256, format: a.format });
   }
 
   if (m === "POST" && path === "/api/match") {
@@ -183,11 +182,9 @@ function parseInput(b: unknown): AssetRequestInput {
 }
 
 async function serveFile(d: ApiDeps, url: URL, res: ServerResponse) {
-  const store = d.lib.store;
-  if (!(store instanceof LocalStore)) throw new HttpError(404, "not found");
   const key = decodeURIComponent(url.pathname.slice("/files/".length));
-  if (!store.verify(key, url.searchParams.get("exp"), url.searchParams.get("sig"))) throw new HttpError(403, "link expired or invalid");
-  const body = await store.get(key);
+  if (!d.lib.signer.verify(key, url.searchParams.get("exp"), url.searchParams.get("sig"))) throw new HttpError(403, "link expired or invalid");
+  const body = await d.lib.store.get(key);
   if (!body) throw new HttpError(404, "not found");
   res.writeHead(200, {
     "content-type": contentTypeOf(extname(key).slice(1)),

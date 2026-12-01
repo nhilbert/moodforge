@@ -58,8 +58,9 @@ Keys on the live screen: `1`–`8` sounds, `N` `F` `S` normal / fight / success,
   estimate. `GET /api/usage` sums the month; `BUDGET_CREDITS_MONTH` refuses requests that would pass the cap.
 - **Loudness.** Measured on ingest with the same BS.1770 code as the browser. Files are stored unchanged; playback
   levels them to -23 LUFS.
-- **Storage.** `STORAGE=local` keeps files in `apps/server/data/objects` (git-ignored) and serves them by signed,
-  expiring URLs. `STORAGE=s3` uses the same interface for AWS S3 (eu-central-1) at deployment.
+- **Storage.** `STORAGE=local` keeps files in `apps/server/data/objects` (git-ignored). `STORAGE=s3` keeps them in a
+  private S3 bucket (eu-central-1) and backs up the index there; setup, key rights and moving existing files:
+  [docs/s3-setup.md](docs/s3-setup.md). Either way the browser downloads through the server by signed, expiring links.
 
 API (JSON; `Authorization: Bearer $MOODFORGE_TOKEN` when a token is set):
 
@@ -101,3 +102,7 @@ npm test             # domain and server tests (vitest; no network, no credits)
 npm run typecheck
 npm run build && npm run e2e   # needs Playwright with Chromium installed
 ```
+
+S3 backend tests run against an S3-compatible test server when `S3_TEST_ENDPOINT` is set:
+`npx s3rver -d /tmp/s3 --configure-bucket moodforge-test` in one terminal, then
+`S3_TEST_ENDPOINT=http://127.0.0.1:4568 npm test`.

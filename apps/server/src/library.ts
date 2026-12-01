@@ -5,12 +5,16 @@ import { createHash } from "node:crypto";
 import { newId, type Asset } from "@moodforge/domain";
 import { analyse } from "./audio";
 import type { Db } from "./db";
+import type { UrlSigner } from "./signer";
 import { contentTypeOf, type ObjectStore } from "./store/types";
 
 export type IngestMeta = Omit<Partial<Asset>, "id" | "file" | "format" | "bytes" | "sha256" | "object_key"> & Pick<Asset, "kind" | "title" | "source">;
 
 export class LibraryService {
-  constructor(private readonly db: Db, readonly store: ObjectStore) {}
+  /** Called after the index changed (backups). */
+  onChange: () => void = () => undefined;
+
+  constructor(private readonly db: Db, readonly store: ObjectStore, readonly signer: UrlSigner) {}
 
   async ingest(body: Buffer, format: string, meta: IngestMeta): Promise<{ asset: Asset; duplicate: boolean }> {
     const ext = format.toLowerCase().replace(/^\./, "").replace("mpeg", "mp3");
@@ -36,6 +40,7 @@ export class LibraryService {
       loudness_lufs: m?.loudness_lufs ?? meta.loudness_lufs,
     };
     this.db.putAsset(asset);
+    this.onChange();
     return { asset, duplicate: false };
   }
 
@@ -44,10 +49,11 @@ export class LibraryService {
     if (!a) return undefined;
     const next = { ...a, ...patch, id: a.id };
     this.db.putAsset(next);
+    this.onChange();
     return next;
   }
 
-  url(a: Asset, expiresInS = 3600): Promise<string> {
-    return this.store.presignGet(a.object_key!, expiresInS);
+  url(a: Asset, expiresInS = 3600): string {
+    return this.signer.url(a.object_key!, expiresInS);
   }
 }

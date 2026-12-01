@@ -4,7 +4,7 @@ import { hasFfmpeg } from "./audio";
 
 loadEnvFile();
 const cfg = readConfig();
-const app = createApp(cfg);
+const app = await createApp(cfg);
 
 app.server.listen(cfg.port, cfg.host, async () => {
   const where = cfg.storage.kind === "local" ? cfg.storage.dir : `s3://${cfg.storage.bucket} (${cfg.storage.region})`;
