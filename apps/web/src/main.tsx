@@ -36,6 +36,8 @@ function App() {
       const s = (await db.setup.get()) ?? { id: "current", name: "My adventure", scenes: [] };
       ctrl.setScenes(s.scenes);
       setSetup(s);
+      // A pad filled on the live screen is saved by the controller; keep this copy in step.
+      ctrl.onSetupSaved = () => void db.setup.get().then((x) => x && setSetup(x));
       if (!s.scenes.length) setScreen("prep");
       setPersisted(await db.requestPersistence());
       void lib.measureMissing();

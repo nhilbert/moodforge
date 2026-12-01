@@ -427,6 +427,31 @@ export class LiveController {
     await this.engine?.setElement(part, true);
   }
 
+  /** Called after the controller saved the scene setup itself (a pad assignment); the app reloads its copy. */
+  onSetupSaved: (() => void) | null = null;
+
+  /**
+   * Puts a sound on the first empty pad of the current scene and saves the setup, so the pad is
+   * there next session too. Returns the pad key, or 0 when all eight are taken or it is on one already.
+   */
+  async assignPad(assetId: string, label: string): Promise<number> {
+    const sc = this.current;
+    if (!sc || sc.pads.some((p) => p.asset_id === assetId)) return 0;
+    const taken = new Set(sc.pads.filter((p) => p.asset_id).map((p) => p.key));
+    const key = [1, 2, 3, 4, 5, 6, 7, 8].find((k) => !taken.has(k));
+    if (!key) return 0;
+    const pad = { key, label, asset_id: assetId };
+    sc.pads = [...sc.pads.filter((p) => p.key !== key), pad].sort((a, b) => a.key - b.key);
+    void this.engine?.preload([assetId]);
+    const saved = await db.setup.get();
+    const s = saved?.scenes.find((x) => x.id === sc.id);
+    if (saved && s) { s.pads = sc.pads; await db.setup.put(saved); }
+    this.toast(`${label} on pad ${key}`);
+    this.changed();
+    this.onSetupSaved?.();
+    return key;
+  }
+
   /** Assets the running background already uses (to leave them out of proposals). */
   partAssets(): Set<string> {
     return new Set((this.soundscape()?.elements ?? []).flatMap((e) => e.assets));

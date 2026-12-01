@@ -7,6 +7,7 @@ import type { LiveController } from "../live/controller";
 import { padIcon } from "./icons";
 import { AmbienceCard } from "./AmbienceCard";
 import { Meter } from "./Meter";
+import { Finder } from "./Finder";
 
 const fmt = (s: number) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const fmtH = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
@@ -22,7 +23,6 @@ const I = {
 export function LiveScreen({ c, setupName, adventureId, onSetup }: { c: LiveController; setupName: string; adventureId?: string; onSetup: () => void }) {
   const [, force] = useState(0);
   const [moodOpen, setMoodOpen] = useState(false);
-  const [q, setQ] = useState("");
   const [sessionStart] = useState(Date.now());
   useEffect(() => c.subscribe(() => force((n) => n + 1)), [c]);
 
@@ -31,7 +31,7 @@ export function LiveScreen({ c, setupName, adventureId, onSetup }: { c: LiveCont
     const h = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.matches("input[type=search],input[type=text]")) {
-        if (e.key === "Escape") { setQ(""); t.blur(); }
+        if (e.key === "Escape") t.blur();
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey || t.id === "tri") return;
@@ -99,7 +99,8 @@ export function LiveScreen({ c, setupName, adventureId, onSetup }: { c: LiveCont
       </div>
 
       <div class="body">
-        <div class="left">
+        <AmbienceCard c={c} adventureId={adventureId} searchId="amb-add" />
+        <div class="center">
           <section class="hero">
             <div class="hrow"><span class="eye">{sc.summary}</span><button class="moodbtn" onClick={() => setMoodOpen(!moodOpen)}>{s.mood} ▾</button></div>
             <h2>{sc.name}</h2>
@@ -140,14 +141,12 @@ export function LiveScreen({ c, setupName, adventureId, onSetup }: { c: LiveCont
               </span>
             )}
           </div>
-          <AmbienceCard c={c} adventureId={adventureId} searchId="amb-add" />
+          <Mixer c={c} levels={lv} />
         </div>
-
-        <Mixer c={c} levels={lv} />
 
         <div class="card fill side">
           <div class="side-h">Sounds</div>
-          <div class="sbody"><Sounds c={c} q={q} setQ={setQ} /></div>
+          <div class="sbody"><Sounds c={c} adventureId={adventureId} /></div>
         </div>
       </div>
 
@@ -247,11 +246,9 @@ function Mixer({ c, levels }: { c: LiveController; levels: Weights }) {
   );
 }
 
-function Sounds({ c, q, setQ }: { c: LiveController; q: string; setQ: (v: string) => void }) {
+function Sounds({ c, adventureId }: { c: LiveController; adventureId?: string }) {
   const sc = c.current!;
   const flash = c.t.flash && Date.now() - c.t.flash.at < 600 ? c.t.flash.key : 0;
-  const ql = q.trim().toLowerCase();
-  const hits = ql ? c.lib.byKind("fx", "ambience_spot").filter((a) => a.title.toLowerCase().includes(ql)).slice(0, 5) : [];
   return (
     <>
       <div class="pads">
@@ -262,13 +259,7 @@ function Sounds({ c, q, setQ }: { c: LiveController; q: string; setQ: (v: string
             : <button key={i} class="pad empty" disabled><span class="pi" /><span class="pl">empty</span><kbd>{i + 1}</kbd></button>;
         })}
       </div>
-      <div class="srch">
-        <input type="search" placeholder="Find a sound" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} autocomplete="off" />
-        <div class="hits">
-          {hits.map((a) => <button key={a.id} onClick={() => { setQ(""); void c.fx(a.id); }}>▶ {a.title}</button>)}
-          {ql && !hits.length && <div class="none">Nothing local. Creating sounds comes with the ElevenLabs step.</div>}
-        </div>
-      </div>
+      <Finder c={c} kind="fx" adventureId={adventureId} inputId="fx-find" placeholder="Find a sound" />
     </>
   );
 }
