@@ -21,6 +21,8 @@ export interface LiveState {
   fxFixed: number; // sounds level in slider mode (before the three faders)
   /** Slider mode: music, ambience and sounds levels, one vertical fader each (0..1). */
   faders?: Weights;
+  /** Crossfade lengths in seconds (settings page): from one track to the next, and on a state change. */
+  fades?: { track: number; state: number };
   main: number;
   soundscapeId: string | null;
   /** Scene whose soundscape is playing; differs from sceneId after a manual switch to another place's bed. */
@@ -48,6 +50,9 @@ export interface Transient {
 }
 
 const LS_KEY = "moodforge.live.v1";
+
+export const FADE_DEFAULTS = { track: 8, state: T.stateCrossfade };
+export const FADE_RANGE = { track: [1, 20], state: [0.5, 10] } as const;
 
 const DEFAULT: LiveState = {
   sceneId: null, state: "normal", mood: "Mystery",
@@ -226,7 +231,8 @@ export class LiveController {
     const secs = (o.delay ?? 0) + o.fadeIn;
     if (prev && next) this.transition(label ?? `Music crossfading over the ambience from "${prev}"`, secs);
     this.changed();
-    await this.engine.playMusic(next?.id ?? null, this.playingOpener ? { ...o, leadOut: T.openerHandover } : o);
+    // The next track starts as long before this one's sound ends as the crossfade lasts, so they overlap fully.
+    await this.engine.playMusic(next?.id ?? null, { ...o, leadOut: this.playingOpener ? T.openerHandover : this.fade("track") });
   }
 
   private logPlayed() {
@@ -255,7 +261,7 @@ export class LiveController {
       if (!ended) return;
       if (!this.t.hold) return this.leaveSuccess();
     }
-    await this.playNext(ended ? { fadeOut: 0.2, fadeIn: 2 } : { fadeOut: T.nextTrackCrossfade, fadeIn: T.nextTrackCrossfade });
+    await this.playNext(ended ? { fadeOut: 0.2, fadeIn: 2 } : { fadeOut: this.fade("track"), fadeIn: this.fade("track") });
   }
 
   private async onTrackError(assetId: string) {
@@ -317,14 +323,14 @@ export class LiveController {
     this.t.hold = false;
     this.t.returnAt = st === "success" ? Date.now() + T.successReturn * 1000 : null;
     this.log({ type: "state", state: st });
-    if (from === "success" && st === "normal") { await this.playNext({ fadeOut: T.stateCrossfade, fadeIn: T.stateCrossfade }); return; }
+    if (from === "success" && st === "normal") { await this.playNext({ fadeOut: this.fade("state"), fadeIn: this.fade("state") }); return; }
     const opener = st === "fight" ? this.current?.slots.find((x) => x.state === "fight")?.opener : null;
     if (opener && this.lib.get(opener)?.status === "active") {
       this.pendingOpener = opener;
-      await this.playNext({ fadeOut: T.stateCrossfade, fadeIn: 0.3 }, "Fight: opener, then fight music");
+      await this.playNext({ fadeOut: this.fade("state"), fadeIn: 0.3 }, "Fight: opener, then fight music");
       return;
     }
-    await this.playNext({ fadeOut: T.stateCrossfade, fadeIn: T.stateCrossfade }, `${st[0].toUpperCase() + st.slice(1)}: music crossfading`);
+    await this.playNext({ fadeOut: this.fade("state"), fadeIn: this.fade("state") }, `${st[0].toUpperCase() + st.slice(1)}: music crossfading`);
   }
 
   private async leaveSuccess() {
@@ -333,7 +339,7 @@ export class LiveController {
     this.s.state = "normal";
     this.log({ type: "state", state: "normal" });
     this.toast("Back to Normal");
-    await this.playNext({ fadeOut: T.stateCrossfade, fadeIn: T.stateCrossfade });
+    await this.playNext({ fadeOut: this.fade("state"), fadeIn: this.fade("state") });
   }
 
   holdSuccess() { this.t.hold = true; this.t.returnAt = null; this.changed(false); }
@@ -467,6 +473,16 @@ export class LiveController {
     this.onSetupSaved?.();
   }
 
+  /** Crossfade length in seconds; tracks fade 8 s by default (was 4), state changes 2 s. */
+  fade(kind: "track" | "state"): number {
+    return this.s.fades?.[kind] ?? FADE_DEFAULTS[kind];
+  }
+  setFade(kind: "track" | "state", secs: number) {
+    const [lo, hi] = FADE_RANGE[kind];
+    this.s.fades = { ...FADE_DEFAULTS, ...this.s.fades, [kind]: Math.min(hi, Math.max(lo, Math.round(secs * 2) / 2)) };
+    this.changed();
+  }
+
   setTakeStatus(text: string | null) { this.t.takeStatus = text; this.changed(false); }
 
   /**
@@ -485,7 +501,7 @@ export class LiveController {
     put(sc);
     await this.saveScene(sc.id, put);
     this.forcedNext = assetId;
-    await this.playNext({ fadeOut: T.nextTrackCrossfade, fadeIn: T.nextTrackCrossfade }, "New take crossfading in");
+    await this.playNext({ fadeOut: this.fade("track"), fadeIn: this.fade("track") }, "New take crossfading in");
   }
 
   /** Assets the running background already uses (to leave them out of proposals). */

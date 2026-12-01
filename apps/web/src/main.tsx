@@ -70,7 +70,7 @@ function App() {
       onLive={(sceneId?: string) => { if (sceneId) void ctrl.setScene(sceneId); toLive(); }} />;
   if (screen === "setup") return <ScenesScreen lib={lib} setup={setup} save={save} nav={nav} srv={srv ?? null} />;
   if (screen === "settings")
-    return <>{nav()}<SettingsScreen lib={lib} setup={setup} save={save} persisted={persisted} onServer={setSrv} /></>;
+    return <>{nav()}<SettingsScreen lib={lib} setup={setup} save={save} persisted={persisted} onServer={setSrv} ctrl={ctrl} /></>;
   return <LiveScreen c={ctrl} nav={nav} adventureId={setup.adventure_id} onSetup={() => setScreen("prep")} />;
 }
 

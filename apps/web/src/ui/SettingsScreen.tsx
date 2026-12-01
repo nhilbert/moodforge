@@ -10,6 +10,8 @@ import type { Setup } from "../store/db";
 import { buildDemo } from "../store/demo";
 import { ApiError, health, serverUrl, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
 import { ask } from "./Confirm";
+import { Fragment } from "preact";
+import { FADE_DEFAULTS, FADE_RANGE, type LiveController } from "../live/controller";
 
 interface Props {
   lib: Library;
@@ -18,6 +20,8 @@ interface Props {
   persisted: boolean | null;
   /** Re-check the server after the address or token changed. */
   onServer: (h: Health | null) => void;
+  /** The live screen's controller: playback settings of this browser (crossfades). */
+  ctrl: LiveController;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -25,7 +29,7 @@ const mb = (b: number) => `${(b / 1024 / 1024).toFixed(b > 100 * 1024 * 1024 ? 0
 
 type Conn = { state: "idle" | "checking" | "ok" | "offline" | "auth" | "error"; h?: Health; msg?: string };
 
-export function SettingsScreen({ lib, setup, save, persisted, onServer }: Props) {
+export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl }: Props) {
   const [url, setUrl] = useState(serverUrl());
   const [tok, setTok] = useState(token());
   const [showTok, setShowTok] = useState(false);
@@ -206,6 +210,30 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer }: Props)
           </dl>
         </section>
       )}
+
+      <section class="card">
+        <h2>Crossfades</h2>
+        <p class="hint">How long music overlaps when the live screen changes it. Longer is smoother; the next track starts that long before the current one's sound ends. Stored in this browser; applies at once.</p>
+        <dl class="form">
+          {([["track", "Track to track", "When one track ends and the next begins, after Skip and for a new take."],
+             ["state", "State change", "Normal, Fight and Success; the fight opener still starts at once."]] as const).map(([k, label, note]) => {
+            const [lo, hi] = FADE_RANGE[k];
+            const v = ctrl.fade(k);
+            return (
+              <Fragment key={k}>
+                <dt><label for={`fade-${k}`}>{label}</label></dt>
+                <dd class="inl">
+                  <input id={`fade-${k}`} type="range" min={lo} max={hi} step="0.5" value={v} style={{ width: "12em" }}
+                    onInput={(e) => { ctrl.setFade(k, +(e.target as HTMLInputElement).value); force((n) => n + 1); }} />
+                  <b>{v} s</b>
+                  {v !== FADE_DEFAULTS[k] && <button class="lnk" onClick={() => { ctrl.setFade(k, FADE_DEFAULTS[k]); force((n) => n + 1); }}>back to {FADE_DEFAULTS[k]} s</button>}
+                  <span class="hint">{note}</span>
+                </dd>
+              </Fragment>
+            );
+          })}
+        </dl>
+      </section>
 
       <section class="card">
         <h2>This browser</h2>

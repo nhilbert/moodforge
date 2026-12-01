@@ -2,7 +2,8 @@
    cards, form rows, buttons, banners. Same tokens, radii and type as the live screen. */
 
 /* App bar (ui/Nav.tsx), the same on every screen */
-.nav{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:16px;align-items:center;padding:10px 16px;flex:none;border-bottom:1px solid var(--b-line)}
+/* Above the live screen's start overlay (.gate, z-index 10), so the tabs work before a session starts */
+.nav{position:relative;z-index:15;background:var(--b-bg);display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:16px;align-items:center;padding:10px 16px;flex:none;border-bottom:1px solid var(--b-line)}
 .nav .menu-btn{display:none;border:1px solid var(--b-line);background:var(--b-card);border-radius:10px;width:40px;height:38px;font-size:1.1rem;padding:0}
 .nav .ttl{font-size:.78rem;color:var(--b-dim);line-height:1.25;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nav .ttl b{display:block;color:var(--b-fg);font-size:.92rem;overflow:hidden;text-overflow:ellipsis}
