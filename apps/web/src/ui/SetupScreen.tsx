@@ -10,6 +10,7 @@ import {
 import { ACCEPT, type Library } from "../store/library";
 import type { Setup } from "../store/db";
 import { buildDemo } from "../store/demo";
+import { ICONS, padIcon } from "./icons";
 
 interface Props {
   lib: Library;
@@ -184,16 +185,26 @@ function SceneEditor({ lib, sc, index, count, edit }: {
             <div class="row">
               <FilePick label="File" multiple={false} onFiles={async (f) => {
                 const [a] = await importMany(lib, f, "fx");
-                if (a) await edit((s) => { s.pads[pi] = { key: p.key, label: a.title, asset_id: a.id }; });
+                if (a) await edit((s) => { s.pads[pi] = { ...s.pads[pi], key: p.key, label: a.title, asset_id: a.id }; });
               }} />
               <select value="" aria-label="Pick a stored sound" onChange={(e) => {
                 const a = lib.get((e.target as HTMLSelectElement).value);
-                if (a) void edit((s) => { s.pads[pi] = { key: p.key, label: a.title, asset_id: a.id }; });
+                if (a) void edit((s) => { s.pads[pi] = { ...s.pads[pi], key: p.key, label: a.title, asset_id: a.id }; });
               }}>
                 <option value="">stored…</option>
                 {lib.byKind("fx").map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
               </select>
               {p.asset_id && <button class="b del" aria-label="Clear" onClick={() => edit((s) => { s.pads[pi] = { key: p.key, label: "", asset_id: null }; })}>×</button>}
+            </div>
+            <div class="row">
+              <span class="padico">{(() => { const I = padIcon(p.label, p.icon); return <I size={18} aria-hidden />; })()}</span>
+              <select value={p.icon ?? ""} aria-label="Icon" onChange={(e) => {
+                const v = (e.target as HTMLSelectElement).value;
+                void edit((s) => { s.pads[pi].icon = v || undefined; });
+              }}>
+                <option value="">icon: from name</option>
+                {Object.keys(ICONS).map((k) => <option key={k} value={k}>{k}</option>)}
+              </select>
             </div>
           </div>
         ))}

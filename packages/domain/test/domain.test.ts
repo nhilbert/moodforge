@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  layerGain, gainToDisplay, LAYER_RANGE_DB,
   TRIANGLE, toPoint, toWeights, levels, faderToGain,
   pickNext, nextInSequence, emptyHistory, rating, score,
   nextSpotDelay, nextTake, everyText, newId,
@@ -33,6 +34,31 @@ describe("balance triangle", () => {
     expect(faderToGain(1)).toBeCloseTo(1);
     expect(faderToGain(0.5)).toBeLessThan(faderToGain(0.6));
     expect(faderToGain(0.5)).toBeCloseTo(Math.pow(10, -24 / 20));
+  });
+});
+
+describe("layer gain (gentle triangle)", () => {
+  const db = (g: number) => 20 * Math.log10(g);
+  it("full level is unity, zero is silent", () => {
+    expect(layerGain(1)).toBeCloseTo(1);
+    expect(layerGain(0)).toBe(0);
+  });
+  it("a layer at a third of the loudest is still clearly audible (> -15 dB)", () => {
+    expect(db(layerGain(1 / 3))).toBeGreaterThan(-15);
+  });
+  it("puck halfway from centre to the music corner keeps both other layers within 12 dB", () => {
+    // centre (1/3,1/3,1/3) to vertex (1,0,0), halfway: (2/3,1/6,1/6) -> rel 0.25
+    const w = [2 / 3, 1 / 6, 1 / 6] as const;
+    const rel = w.map((x) => x / Math.max(...w));
+    expect(db(layerGain(rel[1]))).toBeGreaterThan(-LAYER_RANGE_DB);
+  });
+  it("is monotone", () => {
+    for (let r = 0.01; r < 1; r += 0.01) expect(layerGain(r + 0.01)).toBeGreaterThan(layerGain(r));
+  });
+  it("display follows a 40 dB scale", () => {
+    expect(gainToDisplay(1)).toBe(100);
+    expect(gainToDisplay(0.1)).toBe(50);
+    expect(gainToDisplay(0)).toBe(0);
   });
 });
 
