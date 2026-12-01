@@ -49,6 +49,11 @@ function FilePick({ label, multiple = true, onFiles }: { label: string; multiple
   );
 }
 
+/** Measured loudness, shown so very quiet or loud files stand out; playback normalises it. */
+const lufs = (a?: Asset) =>
+  a?.loudness_lufs !== undefined && Number.isFinite(a.loudness_lufs)
+    ? <span class="muted" title="Measured loudness; playback evens it out"> {a.loudness_lufs} LUFS</span> : null;
+
 const emptyScene = (n: number): Scene => ({
   id: newId(), name: `Scene ${n}`, summary: "", default_mood: "Mystery",
   slots: GAME_STATES.map((state) => ({ state, pins: [], mode: "shuffle" as const })),
@@ -150,7 +155,7 @@ function SceneEditor({ lib, sc, index, count, edit }: {
                 {slot.pins.map((id) => {
                   const a = lib.get(id);
                   return (
-                    <li key={id}><span class="nm">{title(id)}</span>
+                    <li key={id}><span class="nm">{title(id)}</span>{lufs(a)}
                       {a && <select value={a.vocals ?? "none"} aria-label="Vocals" onChange={(e) => lib.update({ ...a, vocals: (e.target as HTMLSelectElement).value as Asset["vocals"] })}>
                         <option value="none">instrumental</option><option value="wordless">wordless</option><option value="lyrics">lyrics</option>
                       </select>}
@@ -227,7 +232,7 @@ function ScapeEditor({ lib, b, first, edit, remove }: {
         {b.elements.map((el, ei) => (
           <li key={el.id}>
             <input type="text" class="nm" value={el.label} aria-label="Part name" onChange={(e) => edit((x) => { x.elements[ei].label = (e.target as HTMLInputElement).value; })} />
-            <span class="muted">{el.type === "continuous" ? "continuous" : "spot"} · {el.assets.length} take{el.assets.length === 1 ? "" : "s"}</span>
+            <span class="muted">{el.type === "continuous" ? "continuous" : "spot"} · {el.assets.length} take{el.assets.length === 1 ? "" : "s"}{el.assets.map((id) => lufs(lib.get(id)))}</span>
             {el.type === "occasional" && (
               <span class="muted">every
                 <input type="number" min="0" value={el.interval_s?.[0] ?? 8} aria-label="Minimum seconds" onChange={(e) => edit((x) => { const v = +(e.target as HTMLInputElement).value; x.elements[ei].interval_s = [v, Math.max(v, x.elements[ei].interval_s?.[1] ?? v)]; })} />–

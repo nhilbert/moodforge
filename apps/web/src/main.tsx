@@ -6,11 +6,12 @@ import * as db from "./store/db";
 import { LiveController } from "./live/controller";
 import { LiveScreen } from "./ui/LiveScreen";
 import { SetupScreen } from "./ui/SetupScreen";
+import { encodeWav } from "./audio/testtones";
 
 const lib = new Library();
 const ctrl = new LiveController(lib);
 // Exposed for the browser smoke test and for poking at the engine from devtools.
-(window as unknown as { moodforge: unknown }).moodforge = { lib, ctrl };
+(window as unknown as { moodforge: unknown }).moodforge = { lib, ctrl, encodeWav };
 
 function App() {
   const [setup, setSetup] = useState<db.Setup | null>(null);
@@ -25,6 +26,7 @@ function App() {
       setSetup(s);
       if (!s.scenes.length) setScreen("setup");
       setPersisted(await db.requestPersistence());
+      void lib.measureMissing();
     })();
   }, []);
 

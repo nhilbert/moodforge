@@ -17,6 +17,8 @@ import { fade, glide } from "./fade";
 export interface AssetSource {
   /** Blob of a locally stored asset. */
   blob(assetId: string): Promise<Blob | undefined>;
+  /** Loudness normalisation gain for the asset (1 = unchanged). */
+  trim(assetId: string): number;
 }
 
 type Listener = (e: EngineEvent) => void;
@@ -37,7 +39,7 @@ class MusicVoice {
   endingSent = false;
   stopped = false;
 
-  constructor(private ctx: AudioContext, out: AudioNode, readonly assetId: string, blob: Blob) {
+  constructor(private ctx: AudioContext, out: AudioNode, readonly assetId: string, blob: Blob, private trim = 1) {
     this.url = URL.createObjectURL(blob);
     this.el = new Audio();
     this.el.preload = "auto";
@@ -54,7 +56,7 @@ class MusicVoice {
   async start(fadeIn: number, delay = 0) {
     if (delay > 0) await new Promise((r) => setTimeout(r, delay * 1000));
     if (this.stopped) return;
-    fade(this.ctx, this.gain.gain, 1, fadeIn);
+    fade(this.ctx, this.gain.gain, this.trim, fadeIn);
     await this.el.play();
   }
 
@@ -143,13 +145,14 @@ class ElementPlayer {
     if (this.el.assets.length === 1 && buf.duration < 4 * T.bedCrossfade) {
       // Very short single take: native looping is the only sensible option.
       src.loop = true;
-      g.gain.value = 1;
+      g.gain.value = this.eng.trim(id);
       src.start(0, offset);
       return;
     }
-    g.gain.value = first ? 1 : 0;
+    const trim = this.eng.trim(id);
+    g.gain.value = first ? trim : 0;
     src.start(0, offset);
-    if (!first) fade(ctx, g.gain, 1, xf);
+    if (!first) fade(ctx, g.gain, trim, xf);
     // Hand over to the next take `xf` seconds before this one ends.
     const handover = Math.max(0.5, remaining - xf);
     this.timer = setTimeout(() => {
@@ -181,7 +184,7 @@ class ElementPlayer {
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const g = ctx.createGain();
-    g.gain.value = spotGainJitter();
+    g.gain.value = spotGainJitter() * this.eng.trim(id);
     const pan = ctx.createStereoPanner();
     pan.pan.value = spotPan(this.el.pan_range ?? 0.7);
     src.connect(g).connect(pan).connect(this.out);
@@ -306,6 +309,8 @@ export class AudioEngine {
     return p;
   }
 
+  trim(id: string) { return this.source.trim(id); }
+
   preload(ids: string[]) { return Promise.all(ids.map((id) => this.buffer(id))); }
 
   // ---- levels
@@ -334,7 +339,7 @@ export class AudioEngine {
     if (!assetId) return;
     const blob = await this.source.blob(assetId);
     if (!blob) { this.emit({ type: "track-error", assetId }); return; }
-    const v = new MusicVoice(this.ctx, this.bus.music, assetId, blob);
+    const v = new MusicVoice(this.ctx, this.bus.music, assetId, blob, this.source.trim(assetId));
     v.el.onended = () => { if (!v.stopped) this.emit({ type: "track-ended", assetId }); };
     v.el.onerror = () => { if (!v.stopped) this.emit({ type: "track-error", assetId }); };
     this.music.push(v);
@@ -403,9 +408,11 @@ export class AudioEngine {
     if (!buf) return false;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
-    src.connect(this.bus.fx);
+    const g = this.ctx.createGain();
+    g.gain.value = this.source.trim(assetId);
+    src.connect(g).connect(this.bus.fx);
     this.fxVoices.add(src);
-    src.onended = () => { this.fxVoices.delete(src); src.disconnect(); };
+    src.onended = () => { this.fxVoices.delete(src); g.disconnect(); };
     src.start();
     return true;
   }

@@ -126,6 +126,34 @@ try {
   r = await rms();
   check("resume after hard stop", r.music > -50, `${r.music.toFixed(1)} dB`);
 
+  // Loudness: every demo file was measured on import.
+  const unmeasured = await page.evaluate(() => window.moodforge.lib.all().filter((a) => a.loudness_lufs === undefined).length);
+  check("all files have a loudness measurement", unmeasured === 0, `${unmeasured} unmeasured`);
+  // Two copies of one sound, 20 dB apart, should play at about the same level.
+  const levelsDb = await page.evaluate(async () => {
+    const { lib, ctrl, encodeWav } = window.moodforge;
+    const make = async (amp) => {
+      const c = new OfflineAudioContext(1, 44100 * 2, 44100);
+      const o = c.createOscillator(); o.frequency.value = 440;
+      const g = c.createGain(); g.gain.value = amp;
+      o.connect(g).connect(c.destination); o.start();
+      return lib.add(encodeWav(await c.startRendering()), "fx", `tone ${amp}`, "test_tone", { format: "wav" });
+    };
+    const loud = await make(0.5), quiet = await make(0.05);
+    const e = ctrl.engineRef;
+    e.unfade(0.01);
+    const peak = async (id) => {
+      await e.playFx(id);
+      let m = -Infinity;
+      for (let i = 0; i < 10; i++) { await new Promise((r) => setTimeout(r, 60)); m = Math.max(m, e.rms("fx")); }
+      await new Promise((r) => setTimeout(r, 2000));
+      return m;
+    };
+    return [loud.loudness_lufs, quiet.loudness_lufs, await peak(loud.id), await peak(quiet.id)];
+  });
+  check("normalisation evens out a 20 dB difference", Math.abs(levelsDb[2] - levelsDb[3]) < 1.5,
+    `measured ${levelsDb[0]} / ${levelsDb[1]} LUFS, played ${levelsDb[2].toFixed(1)} / ${levelsDb[3].toFixed(1)} dB`);
+
   // Reload resumes state
   const mood = await page.evaluate(() => window.moodforge.ctrl.s.mood);
   await page.reload();

@@ -121,7 +121,7 @@ export class LiveController {
   /** Must run from a user gesture (autoplay policy). */
   async start() {
     if (!this.engine) {
-      this.engine = new AudioEngine({ blob: (id) => this.lib.blob(id) });
+      this.engine = new AudioEngine({ blob: (id) => this.lib.blob(id), trim: (id) => this.lib.trim(id) });
       this.engine.on((e) => {
         if (e.type === "track-ending") void this.onTrackEnding(e.assetId);
         else if (e.type === "track-ended") void this.onTrackEnding(e.assetId, true);

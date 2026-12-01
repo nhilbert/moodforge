@@ -30,6 +30,8 @@ export interface Asset {
   vocals?: Vocals;
   moods?: string[];
   duration_ms?: number;
+  /** Integrated loudness (ITU-R BS.1770), measured on import. Playback normalises to a target. */
+  loudness_lufs?: number;
   /** Local file key (OPFS file name). Never a repository path. */
   file: string;
   format: string;
