@@ -1,0 +1,22 @@
+{
+  "name": "moodforge",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @moodforge/web",
+    "build": "npm run build -w @moodforge/web",
+    "test": "vitest run",
+    "typecheck": "tsc -p packages/domain && tsc -p apps/web --noEmit",
+    "e2e": "node apps/web/e2e/smoke.mjs"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

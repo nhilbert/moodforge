@@ -11,3 +11,7 @@ sources/
 .env
 .env.*
 node_modules/
+dist/
+*.tsbuildinfo
+test-results/
+apps/web/e2e/out/

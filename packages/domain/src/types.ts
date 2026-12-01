@@ -1,0 +1,108 @@
+// Subset of docs/domain-model.md needed by the browser audio core (build step 2).
+// Field names follow the domain model; entities not needed yet (Setting, Slot recipes,
+// AssetRequest, generation) are left out on purpose and added with their build step.
+
+export type Layer = "music" | "ambience" | "fx";
+export type GameState = "normal" | "fight" | "success";
+export const GAME_STATES: readonly GameState[] = ["normal", "fight", "success"];
+
+export type AssetKind = "music" | "stinger" | "ambience_bed" | "ambience_spot" | "fx";
+export type Vocals = "none" | "wordless" | "lyrics";
+
+export const layerOf = (kind: AssetKind): Layer =>
+  kind === "music" || kind === "stinger" ? "music" : kind === "fx" ? "fx" : "ambience";
+
+/** Default mood palette (extensible list, domain model glossary). */
+export const DEFAULT_MOODS: Record<string, string> = {
+  "Light-hearted": "#cc8f23",
+  Mystery: "#5168cf",
+  Horror: "#8f2f4c",
+  Danger: "#c9432c",
+  Melancholy: "#3a8586",
+  Epic: "#a8772a",
+};
+
+export interface Asset {
+  id: string;
+  kind: AssetKind;
+  title: string;
+  source: "generated" | "imported" | "test_tone";
+  vocals?: Vocals;
+  moods?: string[];
+  duration_ms?: number;
+  /** Integrated loudness (ITU-R BS.1770), measured on import. Playback normalises to a target. */
+  loudness_lufs?: number;
+  /** Local file key (OPFS file name). Never a repository path. */
+  file: string;
+  format: string;
+  bytes: number;
+  status: "active" | "rejected" | "archived";
+  created_at: string;
+}
+
+export interface AmbienceElement {
+  id: string;
+  label: string;
+  type: "continuous" | "occasional";
+  /** Pool of takes. Two or more beds avoid an audible loop. */
+  assets: string[];
+  default_on: boolean;
+  /** Level within the soundscape, 0..1 (UI slider). */
+  level: number;
+  /** Occasional only: seconds between sounds. */
+  interval_s?: [number, number];
+  /** Occasional only: random stereo position, 0..1 of full width. */
+  pan_range?: number;
+}
+
+export interface Soundscape {
+  id: string;
+  name: string;
+  elements: AmbienceElement[];
+}
+
+export interface FxPad {
+  key: number; // 1..8
+  label: string;
+  asset_id: string | null;
+}
+
+export interface MusicSlot {
+  state: GameState;
+  /** Pinned assets, always eligible. Query and recipe come with the library step. */
+  pins: string[];
+  mode: "sequence" | "shuffle";
+}
+
+export interface Scene {
+  id: string;
+  name: string;
+  summary: string;
+  default_mood: string;
+  slots: MusicSlot[];
+  soundscapes: Soundscape[]; // first = default
+  pads: FxPad[];
+}
+
+export interface Session {
+  id: string;
+  name: string;
+  scene_ids: string[];
+}
+
+export type Verdict = "up" | "down" | "skip";
+
+export type SessionEvent =
+  | { type: "feedback"; asset_id: string; scene_id: string; state: GameState; mood: string; verdict: Verdict; position_ms: number }
+  | { type: "play"; asset_id: string; scene_id: string; layer: Layer; played_ms: number }
+  | { type: "scene"; scene_id: string }
+  | { type: "state"; state: GameState }
+  | { type: "mood"; mood: string }
+  | { type: "soundscape"; soundscape_id: string };
+
+export interface LoggedEvent {
+  id: string;
+  session_id: string;
+  at: number; // epoch ms
+  event: SessionEvent;
+}
