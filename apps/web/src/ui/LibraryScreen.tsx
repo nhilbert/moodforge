@@ -10,10 +10,11 @@ import {
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
-import { assetsOfKind, deletedAssets, download, fileUrl, labelServerCopy, type Health } from "../store/server";
+import { assetsOfKind, deletedAssets, download, fileUrl, labelServerCopy, shareWithServer, type Health } from "../store/server";
 import { ask } from "./Confirm";
-import { Trash2, Undo2 } from "lucide-preact";
-import { mutateStored } from "./ScenesScreen";
+import { Trash2, Undo2, CloudUpload, Upload } from "lucide-preact";
+import { ACCEPT } from "../store/library";
+import { importMany, mutateStored } from "./ScenesScreen";
 import { Problem } from "./Problem";
 import { EditableTitle } from "./EditableTitle";
 
@@ -148,6 +149,8 @@ export function LibraryScreen({ lib, setup, save, srv }: {
   );
 
   const active = [q.trim(), mood, isMusicGroup(group) ? state : "", where, use].filter(Boolean).length;
+  // Own and generated files the server has no copy of; the demo's test tones stay out of the library.
+  const browserOnly = entries.filter((e) => e.local && !e.server && e.local.source !== "test_tone");
   const counts = { all: entries.length, browser: entries.filter((e) => e.local).length, serverOnly: entries.filter((e) => !e.local).length };
   const isMusic = group === "music" || group === "all";
 
@@ -204,6 +207,56 @@ export function LibraryScreen({ lib, setup, save, srv }: {
     } catch (x) { setErr(x); }
   };
 
+  // Upload: files into this browser, then a copy into the server library.
+  const [upOpen, setUpOpen] = useState(false);
+  const [upKind, setUpKind] = useState<AssetKind>("music");
+  const [upMood, setUpMood] = useState("");
+  const [upState, setUpState] = useState("");
+  const [upBusy, setUpBusy] = useState<string | null>(null);
+  const [upNote, setUpNote] = useState("");
+  const [sharing, setSharing] = useState<string | null>(null);
+  const upload = async (files: File[]) => {
+    if (!files.length) return;
+    setUpNote(""); setErr(null);
+    let problem: string | null = null;
+    try {
+      setUpBusy(`Adding ${files.length} file${files.length === 1 ? "" : "s"}…`);
+      const extra: Partial<Asset> = upKind === "music"
+        ? { ...(upMood ? { moods: [upMood] } : {}), ...(upState ? { tags: [`state:${upState}`] } : {}) }
+        : {};
+      const added = await importMany(lib, files, upKind, (m) => { problem = m; }, extra);
+      let shared = 0;
+      if (srv) {
+        for (const [i, a] of added.entries()) {
+          setUpBusy(`Uploading ${i + 1} of ${added.length}…`);
+          try {
+            const got = await shareWithServer(lib, a);
+            setServer((l) => (l ? [...l.filter((x) => x.id !== got.id), got] : l));
+            shared++;
+          } catch { /* stays in this browser; it can be uploaded later */ }
+        }
+      }
+      setGroup(groupOf(upKind)); setWhere(""); reset();
+      setUpNote([
+        added.length ? `Added ${added.length} file${added.length === 1 ? "" : "s"}${srv ? (shared === added.length ? " to this browser and the server library." : `; ${shared} reached the server library, the others stay in this browser for now.`) : " to this browser."}` : "",
+        problem ?? "",
+      ].filter(Boolean).join(" "));
+    } catch (x) { setErr(x); } finally { setUpBusy(null); }
+  };
+  /** Uploads files that only this browser has (own files from before) to the server library. */
+  const share = async (list: Entry[]) => {
+    let done = 0;
+    try {
+      for (const e of list) {
+        if (!e.local) continue;
+        setSharing(`uploading ${done + 1} of ${list.length}…`);
+        const got = await shareWithServer(lib, e.local);
+        setServer((l) => (l ? [...l.filter((x) => x.id !== got.id), got] : l));
+        done++;
+      }
+    } catch (x) { setErr(x); } finally { setSharing(null); }
+  };
+
   const label = async (e: Entry, patch: Partial<Pick<Asset, "vocals" | "moods" | "title">>) => {
     try {
       if (e.local) await lib.update({ ...e.local, ...patch });
@@ -222,8 +275,44 @@ export function LibraryScreen({ lib, setup, save, srv }: {
         <h1>Library</h1>
         <span class="muted">
           {counts.all} files · {counts.browser} in this browser{server ? ` · ${counts.serverOnly} only in the server library` : ""}
+          {server && browserOnly.length > 0 && <> · {browserOnly.length} only in this browser <button class="lnk" disabled={!!sharing} onClick={() => void share(browserOnly)}>{sharing ?? "upload them to the server library"}</button></>}
         </span>
+        <button class={`btn pri upbtn ${upOpen ? "on" : ""}`} aria-expanded={upOpen} onClick={() => setUpOpen(!upOpen)}><Upload size={16} aria-hidden /> Upload</button>
       </div>
+      {upOpen && (
+        <section class="lib-up">
+          <label><span class="hd5">What is it?</span>
+            <select value={upKind} onChange={(e) => setUpKind((e.target as HTMLSelectElement).value as AssetKind)}>
+              <option value="music">Music</option>
+              <option value="ambience_bed">Ambience background (loops)</option>
+              <option value="ambience_spot">Ambience spot (single sounds now and then)</option>
+              <option value="fx">Sound (for a key)</option>
+            </select>
+          </label>
+          {upKind === "music" && (
+            <>
+              <label><span class="hd5">Mood</span>
+                <select value={upMood} onChange={(e) => setUpMood((e.target as HTMLSelectElement).value)}>
+                  <option value="">set later</option>
+                  {MUSIC_MOODS.map((m) => <option key={m}>{m}</option>)}
+                </select>
+              </label>
+              <label><span class="hd5">Made for</span>
+                <select value={upState} onChange={(e) => setUpState((e.target as HTMLSelectElement).value)}>
+                  <option value="">any state</option>
+                  {GAME_STATES.map((x) => <option key={x} value={x}>{x}</option>)}
+                </select>
+              </label>
+            </>
+          )}
+          <span class={`filebtn btn pri ${upBusy ? "dis" : ""}`}>{upBusy ?? "Choose files…"}
+            <input type="file" accept={ACCEPT} multiple disabled={!!upBusy} aria-label="Choose audio files to upload"
+              onChange={(e) => { const i = e.target as HTMLInputElement; const f = Array.from(i.files ?? []); i.value = ""; void upload(f); }} />
+          </span>
+          <p class="muted small">MP3, WAV, OGG, FLAC or M4A. {srv ? "Files go into this browser and the server library, which measures length and loudness." : "The server cannot be reached: files go into this browser only."}</p>
+          {upNote && <p class="hint">{upNote}</p>}
+        </section>
+      )}
       {offline && <p class="hint">The library server cannot be reached: only this browser's files show.</p>}
       {!offline && server === null && <p class="hint">Loading the server library…</p>}
       <Problem err={err} onDismiss={() => setErr(null)} />
@@ -320,6 +409,9 @@ export function LibraryScreen({ lib, setup, save, srv }: {
                     <button class={`lnk ${isOpen === "labels" ? "on" : ""}`} onClick={() => setOpen(isOpen === "labels" ? null : { key: e.key, what: "labels" })}>Labels</button>
                   )}
                   <button class={`btn ${isOpen === "add" ? "on" : ""}`} onClick={() => setOpen(isOpen === "add" ? null : { key: e.key, what: "add" })}>Add to scene</button>
+                  {srv && server && e.local && !e.server && e.local.source !== "test_tone" && (
+                    <button class="ib del up" aria-label={`Upload ${a.title} to the server library`} title="Upload to the server library" disabled={!!sharing} onClick={() => void share([e])}><CloudUpload size={17} aria-hidden /></button>
+                  )}
                   <button class="ib del" aria-label={`Delete ${a.title}`} title="Delete" onClick={() => void remove(e)}><Trash2 size={17} aria-hidden /></button>
                   </>)}
                 </div>

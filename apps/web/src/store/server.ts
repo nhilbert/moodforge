@@ -150,6 +150,31 @@ export const assetsOfKind = async (kind: AssetKind) =>
 /** Files marked deleted in the server library (kept in storage, so they can be restored). */
 export const deletedAssets = async () => (await call<{ assets: Asset[] }>("/api/assets?status=archived")).assets;
 
+/**
+ * Shares a file of this browser with the server library: uploads it (the server measures length and
+ * loudness and keeps one copy per content), brings back a copy marked deleted there, and records the
+ * server's content hash on the local file so both count as one. Returns the server's copy.
+ */
+export async function shareWithServer(lib: Library, a: Asset): Promise<Asset> {
+  const blob = await lib.blob(a.id);
+  if (!blob) throw new ApiError(`“${a.title}” is missing from this browser's storage.`, "not_found");
+  const q = new URLSearchParams({ kind: a.kind, filename: `${a.title}.${a.format}`, title: a.title });
+  if (a.description) q.set("description", a.description);
+  if (a.tags?.length) q.set("tags", a.tags.join(","));
+  if (a.moods?.length) q.set("moods", a.moods.join(","));
+  if (a.vocals) q.set("vocals", a.vocals);
+  if (a.category) q.set("category", a.category);
+  if (a.intensity) q.set("intensity", a.intensity);
+  const res = await send(`/api/assets?${q}`, { method: "POST", body: blob }, 180_000);
+  let server = ((await res.json()) as { asset: Asset }).asset;
+  if (server.status !== "active" && server.sha256) server = (await labelServerCopy(server.sha256, { status: "active" })) ?? server;
+  await lib.update({
+    ...a, sha256: server.sha256,
+    duration_ms: a.duration_ms ?? server.duration_ms, loudness_lufs: a.loudness_lufs ?? server.loudness_lufs,
+  });
+  return server;
+}
+
 /** Time-limited URL of a library file on the server (for listening before choosing). */
 export const fileUrl = async (assetId: string) => at((await call<{ url: string }>(`/api/assets/${assetId}/url`)).url);
 

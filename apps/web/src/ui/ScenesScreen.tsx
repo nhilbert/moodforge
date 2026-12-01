@@ -14,7 +14,7 @@ import {
 import { ACCEPT, InvalidFile, type Library } from "../store/library";
 import * as db from "../store/db";
 import type { Setup } from "../store/db";
-import { labelServerCopy, syncPlays, type Health } from "../store/server";
+import { labelServerCopy, shareWithServer, syncPlays, type Health } from "../store/server";
 import type { NavSlot } from "../main";
 import { GenerateButton } from "./Generate";
 import { EditableTitle } from "./EditableTitle";
@@ -56,7 +56,8 @@ function audioDuration(f: Blob): Promise<number | undefined> {
 }
 
 /** Imports picked files; files the browser cannot play are skipped and named in `report`. */
-async function importMany(lib: Library, files: FileList | null, kind: AssetKind, report: (m: string | null) => void): Promise<Asset[]> {
+/** Imports files into this browser (checked and measured); `extra` adds labels such as moods or tags. */
+export async function importMany(lib: Library, files: FileList | File[] | null, kind: AssetKind, report: (m: string | null) => void, extra: Partial<Asset> = {}): Promise<Asset[]> {
   const out: Asset[] = [];
   const bad: string[] = [];
   report(null);
@@ -64,7 +65,9 @@ async function importMany(lib: Library, files: FileList | null, kind: AssetKind,
     try {
       const a = await lib.importFile(f, kind);
       const d = await audioDuration(f);
-      if (d) { a.duration_ms = Math.round(d); await lib.update(a); }
+      const next = { ...a, ...extra, ...(d ? { duration_ms: Math.round(d) } : {}) };
+      await lib.update(next);
+      Object.assign(a, next);
       out.push(a);
     } catch (e) {
       bad.push(e instanceof InvalidFile ? `“${e.filename}”` : `“${f.name}” (${(e as Error).message})`);
@@ -193,7 +196,13 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
     setSel(null);
     setCreating(false);
   };
-  const files = (f: FileList | null, kind: AssetKind) => importMany(lib, f, kind, setProblem);
+  // Own files go into this browser at once, and into the server library in the background.
+  const files = async (f: FileList | null, kind: AssetKind) => {
+    const added = await importMany(lib, f, kind, setProblem);
+    if (srv && added.length) void Promise.all(added.map((a) => shareWithServer(lib, a))).catch(() =>
+      setProblem("Added to this browser. The server library could not take a copy; upload it later from the Library page."));
+    return added;
+  };
 
   const listen = async (id: string) => {
     audio.current?.pause();
