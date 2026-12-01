@@ -315,8 +315,9 @@ export class AudioEngine {
 
   // ---- levels
 
-  setLayerLevels(levels: [number, number, number]) {
-    (["music", "ambience", "fx"] as Layer[]).forEach((l, i) => glide(this.ctx, this.bus[l].gain, faderToGain(levels[i])));
+  /** Linear bus gains for music, ambience and fx. */
+  setLayerGains(gains: [number, number, number]) {
+    (["music", "ambience", "fx"] as Layer[]).forEach((l, i) => glide(this.ctx, this.bus[l].gain, gains[i]));
   }
 
   setMaster(v: number) { glide(this.ctx, this.master.gain, faderToGain(v)); }

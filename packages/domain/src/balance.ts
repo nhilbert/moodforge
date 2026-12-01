@@ -43,6 +43,29 @@ export function levels(w: Weights): Weights {
 }
 
 /**
+ * Layer gain from a relative level (0..1, loudest layer = 1). Gentle on purpose: the
+ * first test at the table (2026-12-01) showed that a fader taper here made a layer vanish
+ * as soon as the puck left the centre. Now a layer loses at most RANGE_DB across most of
+ * the triangle and fades to silence only in the band next to the opposite edge
+ * (relative level below EDGE). Both values are starting points to tune by ear.
+ */
+export const LAYER_RANGE_DB = 18;
+export const LAYER_EDGE = 0.15;
+
+export function layerGain(rel: number): number {
+  const r = Math.max(0, Math.min(1, rel));
+  if (r <= 0) return 0;
+  const db = -LAYER_RANGE_DB * (1 - r);
+  return Math.pow(10, db / 20) * Math.min(1, r / LAYER_EDGE);
+}
+
+/** Display value 0..100 on a 40 dB scale, so the numbers follow what is heard. */
+export function gainToDisplay(g: number): number {
+  if (g <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round(100 * (1 + (20 * Math.log10(g)) / 40))));
+}
+
+/**
  * Fader position (0..1) to linear gain. A 0..1 slider maps to -48..0 dB with a
  * hard zero at the bottom; this is closer to how loudness is heard than a linear fader.
  * The range is a starting value to tune by ear.

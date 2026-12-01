@@ -3,7 +3,7 @@
 // feedback/play history used for selection.
 
 import {
-  T, emptyHistory, levels, newId, nextInSequence, pickNext,
+  T, emptyHistory, layerGain, levels, newId, nextInSequence, pickNext,
   type AmbienceElement, type Asset, type GameState, type History, type Scene, type SessionEvent,
   type Soundscape, type Verdict, type Weights,
 } from "@moodforge/domain";
@@ -408,7 +408,9 @@ export class LiveController {
 
   // ---- levels
 
-  applyLevels() { this.engine?.setLayerLevels(this.layerLevels()); }
+  /** Bus gains: gentle curve from relative levels (domain `layerGain`). */
+  layerGains(): Weights { return this.layerLevels().map(layerGain) as Weights; }
+  applyLevels() { this.engine?.setLayerGains(this.layerGains()); }
   setWeights(w: Weights) { this.s.weights = w; this.applyLevels(); this.changed(); }
   setMode(m: "tri" | "xf") { this.s.mode = m; this.applyLevels(); this.changed(); }
   setXf(v: number) { this.s.xf = v; this.applyLevels(); this.changed(); }

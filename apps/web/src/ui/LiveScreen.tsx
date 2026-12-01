@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
-  DEFAULT_MOODS, PRESETS, TRIANGLE, everyText, toPoint, toWeights,
+  DEFAULT_MOODS, PRESETS, gainToDisplay, TRIANGLE, everyText, toPoint, toWeights,
   type AmbienceElement, type GameState, type Weights,
 } from "@moodforge/domain";
 import type { LiveController } from "../live/controller";
+import { padIcon } from "./icons";
 
 const fmt = (s: number) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const fmtH = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
@@ -54,7 +55,7 @@ export function LiveScreen({ c, setupName, onSetup }: { c: LiveController; setup
   const np = c.lib.get(t.nowPlaying);
   const scape = c.soundscape();
   const scapeScene = c.scene(s.scapeSceneId);
-  const lv = c.layerLevels();
+  const lv = c.layerGains().map(gainToDisplay) as Weights;
   const now = Date.now();
 
   if (!sc) {
@@ -122,13 +123,8 @@ export function LiveScreen({ c, setupName, onSetup }: { c: LiveController; setup
             <div class="layer" style={{ "--lc": "var(--c-atmo)" }}>
               <span class="tag">Ambience</span>
               <div class="t">{scape?.name ?? "No ambience"}{scapeScene && scapeScene.id !== sc.id && <small> from {scapeScene.name}</small>}</div>
-              <div class="ctr"><button class="openamb" onClick={() => setTab("amb")}>Edit ▸</button></div>
-              <div class="achips">
-                {scape?.elements.map((el) => (
-                  <button key={el.id} class={`achip ${c.elementOn(el) ? "" : "off"} ${now - (t.pinged[el.id] ?? 0) < 700 ? "ping" : ""}`}
-                    onClick={() => void c.toggleElement(el.id)} title={c.elementOn(el) ? "Click to switch off" : "Click to switch on"}>{el.label}</button>
-                ))}
-              </div>
+              <div class="ctr"><button class="openamb" onClick={() => setTab("amb")} title="Switch background or add a part (A)">Change ▸</button></div>
+              <div class="m">{scape ? `${scape.elements.filter((e) => c.elementOn(e)).length} of ${scape.elements.length} parts on` : ""}</div>
             </div>
           </section>
           <div class="seg">
@@ -144,6 +140,11 @@ export function LiveScreen({ c, setupName, onSetup }: { c: LiveController; setup
                 {!t.hold && <button onClick={() => c.holdSuccess()}>Hold</button>}
               </span>
             )}
+          </div>
+          <div class="card parts">
+            <div class="sub"><span>Ambience parts</span></div>
+            <div class="els">{scape?.elements.map((e) => <PartRow key={e.id} c={c} e={e} />)}</div>
+            {!scape?.elements.length && <p class="foot">No parts in this background.</p>}
           </div>
         </div>
 
@@ -208,7 +209,7 @@ function Mixer({ c, levels }: { c: LiveController; levels: Weights }) {
       </div>
       {s.mode === "tri" ? (
         <svg class="tri" id="tri" ref={ref} viewBox="0 0 320 300" role="slider" aria-label="Balance of music, ambience and sounds" tabIndex={0}
-          aria-valuetext={`Music ${Math.round(levels[0] * 100)}, ambience ${Math.round(levels[1] * 100)}, sounds ${Math.round(levels[2] * 100)}`}
+          aria-valuetext={`Music ${levels[0]}, ambience ${levels[1]}, sounds ${levels[2]}`}
           onPointerDown={(ev) => {
             const pre = (ev.target as SVGElement).dataset?.pre;
             if (pre) { c.setWeights(PRESETS[pre]); return; }
@@ -236,7 +237,7 @@ function Mixer({ c, levels }: { c: LiveController; levels: Weights }) {
       )}
       <div class="read">
         {names.map(([n, col], i) => (
-          <div key={n} style={{ "--lc": col }}>{n}<b>{Math.round(levels[i] * 100)}</b><div class="bar"><i style={{ width: `${levels[i] * 100}%` }} /></div></div>
+          <div key={n} style={{ "--lc": col }}>{n}<b>{levels[i]}</b><div class="bar"><i style={{ width: `${levels[i]}%` }} /></div></div>
         ))}
       </div>
       <label class="main"><b>Main</b>
@@ -257,8 +258,8 @@ function Sounds({ c, q, setQ }: { c: LiveController; q: string; setQ: (v: string
         {Array.from({ length: 8 }, (_, i) => {
           const p = sc.pads.find((x) => x.key === i + 1);
           return p?.asset_id
-            ? <button key={i} class={`pad ${flash === i + 1 ? "hit" : ""}`} onClick={() => void c.pad(i + 1)}><kbd>{i + 1}</kbd><span>{p.label}</span></button>
-            : <button key={i} class="pad empty" disabled><kbd>{i + 1}</kbd><span>empty</span></button>;
+            ? <PadButton key={i} label={p.label} icon={p.icon} k={i + 1} hit={flash === i + 1} onClick={() => void c.pad(i + 1)} />
+            : <button key={i} class="pad empty" disabled><span class="pi" /><span class="pl">empty</span><kbd>{i + 1}</kbd></button>;
         })}
       </div>
       <div class="srch">
@@ -281,21 +282,6 @@ function Ambience({ c, eq, setEq, moreBeds, setMoreBeds }: {
   const now = Date.now();
   const engine = c.engineRef;
   const others = c.scenes.filter((x) => x.id !== sc.id).flatMap((x) => x.soundscapes.map((b) => ({ scene: x, bed: b })));
-  const el = (e: AmbienceElement) => {
-    const on = c.elementOn(e);
-    const next = engine?.spotNextAt(e.id) ?? 0;
-    const kd = e.type === "continuous" ? "continuous"
-      : `${everyText(e.interval_s ?? [8, 20])}${on && next > now ? ` · next ${Math.ceil((next - now) / 1000)} s` : ""}`;
-    return (
-      <div key={e.id} class={`el ${on ? "" : "off"}`}>
-        <button class={`sw ${on ? "on" : ""}`} onClick={() => void c.toggleElement(e.id)} aria-label={`${on ? "Switch off" : "Switch on"} ${e.label}`} />
-        <span class="nm">{e.label}</span>
-        <span class="kd">{kd}</span>
-        <input type="range" min="0" max="100" value={Math.round(c.elementLevel(e) * 100)} aria-label={`${e.label} level`}
-          onInput={(ev) => c.setElementLevel(e.id, +(ev.target as HTMLInputElement).value / 100)} />
-      </div>
-    );
-  };
   const ql = eq.trim().toLowerCase();
   const inUse = new Set(scape?.elements.flatMap((e) => e.assets));
   const hits = ql ? c.lib.byKind("ambience_bed", "ambience_spot").filter((a) => !inUse.has(a.id) && a.title.toLowerCase().includes(ql)).slice(0, 4) : [];
@@ -312,7 +298,7 @@ function Ambience({ c, eq, setEq, moreBeds, setMoreBeds }: {
             : others.length > 0 && <button class="more" onClick={() => setMoreBeds(true)}>Other places…</button>}
         </div>
       </div>
-      <div><h5>Parts</h5><div class="els">{scape?.elements.map(el)}</div></div>
+      <p class="foot">Parts are switched on the left. A new background replaces the parts; the next scene brings its own background.</p>
       <div class="srch">
         <input type="search" placeholder="Add a part, e.g. rain" value={eq} onInput={(e) => setEq((e.target as HTMLInputElement).value)} autocomplete="off" />
         <div class="hits">
@@ -321,5 +307,32 @@ function Ambience({ c, eq, setEq, moreBeds, setMoreBeds }: {
         </div>
       </div>
     </>
+  );
+}
+
+function PartRow({ c, e }: { c: LiveController; e: AmbienceElement }) {
+  const on = c.elementOn(e);
+  const now = Date.now();
+  const next = c.engineRef?.spotNextAt(e.id) ?? 0;
+  const pinged = now - (c.t.pinged[e.id] ?? 0) < 700;
+  const kd = e.type === "continuous" ? "continuous"
+    : `${everyText(e.interval_s ?? [8, 20])}${on && next > now ? ` · next ${Math.ceil((next - now) / 1000)} s` : ""}`;
+  return (
+    <div class={`el ${on ? "" : "off"} ${pinged ? "ping" : ""}`}>
+      <button class={`sw ${on ? "on" : ""}`} onClick={() => void c.toggleElement(e.id)} aria-label={`${on ? "Switch off" : "Switch on"} ${e.label}`} />
+      <span class="nm">{e.label}</span>
+      <span class="kd">{kd}</span>
+      <input type="range" min="0" max="100" value={Math.round(c.elementLevel(e) * 100)} aria-label={`${e.label} level`}
+        onInput={(ev) => c.setElementLevel(e.id, +(ev.target as HTMLInputElement).value / 100)} />
+    </div>
+  );
+}
+
+function PadButton({ label, icon, k, hit, onClick }: { label: string; icon?: string; k: number; hit: boolean; onClick: () => void }) {
+  const Ico = padIcon(label, icon);
+  return (
+    <button class={`pad ${hit ? "hit" : ""}`} onClick={onClick} title={`${label} (key ${k})`}>
+      <span class="pi"><Ico size={22} strokeWidth={1.75} aria-hidden /></span><span class="pl">{label}</span><kbd>{k}</kbd>
+    </button>
   );
 }

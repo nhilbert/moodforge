@@ -119,6 +119,11 @@ try {
   await sleep(300);
   const g = await page.evaluate(() => { const e = window.moodforge.ctrl.engineRef; return [e.bus.music.gain.value, e.bus.ambience.gain.value]; });
   check("triangle corner mutes music bus", g[0] === 0 && g[1] > 0.99, g.map((x) => x.toFixed(2)).join(" / "));
+  // Gentle curve: halfway from centre to the music corner, the other layers stay audible.
+  await page.evaluate(() => window.moodforge.ctrl.setWeights([2 / 3, 1 / 6, 1 / 6]));
+  await sleep(300);
+  const half = await page.evaluate(() => 20 * Math.log10(window.moodforge.ctrl.engineRef.bus.ambience.gain.value));
+  check("halfway to the music corner keeps ambience audible", half > -15, `ambience bus ${half.toFixed(1)} dB`);
   await page.evaluate(() => window.moodforge.ctrl.setWeights([0.36, 0.44, 0.2]));
 
   // Silence: Esc twice
@@ -168,6 +173,11 @@ try {
   const scene2 = await page.evaluate(() => window.moodforge.ctrl.current.name);
   check("reload keeps scene", scene2 === scene1, scene2);
   await page.screenshot({ path: path.join(out, "gate.png") });
+  // Wide laptop screen, as in the table test.
+  await page.setViewportSize({ width: 1900, height: 1050 });
+  await page.getByTestId("start").click();
+  await sleep(1500);
+  await page.screenshot({ path: path.join(out, "live-wide.png") });
 } catch (e) {
   check("no exception", false, String(e));
 } finally {

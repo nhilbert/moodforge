@@ -65,6 +65,8 @@ export interface FxPad {
   key: number; // 1..8
   label: string;
   asset_id: string | null;
+  /** Icon key (see apps/web icons); guessed from the label when empty. */
+  icon?: string;
 }
 
 export interface MusicSlot {
