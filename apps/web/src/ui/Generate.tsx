@@ -35,6 +35,8 @@ const KIND_NOTE: Partial<Record<AssetKind, string>> = {
 const SPEC_LABEL = (k: string) =>
   ({ "music:opener": "Fight opener", "music:bed": "Fight takes", music: "Music", stinger: "Stingers" })[k] ?? "Library matches";
 
+const mmss = (ms: number) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+
 const isMusicKind = (k: AssetKind) => k === "music" || k === "stinger";
 
 export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label = "✦ Generate", onDone }: Props) {
@@ -197,8 +199,10 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label
               <label key={m.asset.id} class="match">
                 <input type="checkbox" checked={picked?.[key]?.includes(m.asset.id) ?? false} disabled={!!busy} onChange={() => toggle(key, m.asset.id)} />
                 <button class="b play" type="button" aria-label={`Listen to ${m.asset.title}`} onClick={(e) => { e.preventDefault(); void listen(m.asset.id); }}>{playing === m.asset.id ? "■" : "▶"}</button>
-                <span class="nm" title={m.asset.title}>{m.asset.title}</span>
-                <span class="muted">{Math.round(m.score * 100)}%{x.plan.worn.includes(m.asset.id) ? " · heard often" : ""}</span>
+                <span class="nm" title={m.asset.description || m.asset.title}>
+                  <span class="t">{m.asset.title}</span>
+                  <small>{[m.asset.duration_ms ? mmss(m.asset.duration_ms) : "", m.asset.moods?.[0] ?? "", `${Math.round(m.score * 100)}% match`, x.plan.worn.includes(m.asset.id) ? "heard often" : ""].filter(Boolean).join(" · ")}</small>
+                </span>
               </label>
             ))}
             {!x.plan.matches.length && <div class="muted">Nothing similar in the library.</div>}
@@ -213,8 +217,8 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label
           ? <button class="b pri" disabled={!!busy || writing || (!srv.generator && total > 0)} onClick={go}>{total ? `Get it (${total} new)` : "Use selected"}</button>
           : <button class="b pri" disabled={!text.trim() || !!busy || writing} onClick={() => find(null)}>Check library and cost</button>}
         <button class="b" disabled={!!busy} onClick={() => { audio.current?.pause(); setOpen(false); reset(); setErr(null); }}>Cancel</button>
-        {busy && <b>{busy}</b>}
       </div>
+      {busy && <div class="gstat" role="status"><span class="spin" aria-hidden="true" />{busy}</div>}
       <Problem err={err} onDismiss={() => setErr(null)} />
     </div>
   );

@@ -517,8 +517,15 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
   onGenerated: (r: import("../store/server").Fetched[], desc: string) => Promise<void> | void;
 }) {
   const [q, setQ] = useState("");
-  const context = `${c.sc.name} ${c.sc.summary} ${title}`;
-  const hits = useMemo(() => rankLibrary(c.lib, kinds, q, context), [c.lib.size, q, kinds.join(), context]);
+  const [all, setAll] = useState(false);
+  // The scene's mood counts as context, so tracks tagged with it rank first.
+  const context = `${c.sc.name} ${c.sc.summary} ${title} ${c.sc.default_mood}`;
+  const ranked = useMemo(() => rankLibrary(c.lib, kinds, q, context), [c.lib.size, q, kinds.join(), context]);
+  // What is in the scene already is no choice here: counted, not listed.
+  const hits = ranked.filter((a) => !inScene.includes(a.id));
+  const there = ranked.length - hits.length;
+  const SHOWN = 6;
+  const shown = all ? hits.slice(0, 60) : hits.slice(0, SHOWN);
   const takes = useMemo(() => takeLabels(c.lib.byKind(...kinds)), [c.lib.size, kinds.join()]);
   return (
     <div class={`dt ${nested ? "nested" : ""}`}>
@@ -527,24 +534,32 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
       {before}
       <span class="hd5">Your sounds</span>
       <input type="search" placeholder={`Search ${kinds.includes("music") ? "your music" : "your sounds"} in this browser`} aria-label="Search your sounds" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
-      {hits.length > 0 && <span class="muted small">{q ? `${hits.length} found` : "Closest to the scene first"}{hits.length > 30 ? " · showing 30, search to narrow" : ""}</span>}
-      <div class="hits2">
-        {hits.slice(0, 30).map((a) => {
+      {(hits.length > 0 || there > 0) && (
+        <span class="muted small">
+          {[hits.length ? (q ? `${hits.length} found` : "Closest to the scene first") : "", there ? `${there} already in this scene` : ""].filter(Boolean).join(" · ")}
+        </span>
+      )}
+      <div class={`hits2 ${all ? "all" : ""}`}>
+        {shown.map((a) => {
           const meta = [
             kinds.length > 1 ? a.kind.replace("_", " ") : "", takes.get(a.id) ?? "", a.duration_ms ? dur(a.duration_ms) : "", a.moods?.[0] ?? "",
             a.source === "generated" ? "generated" : a.source === "test_tone" ? "test tone" : "own file",
           ].filter(Boolean).join(" · ");
-          const there = inScene.includes(a.id);
           return (
-            <div key={a.id} class={`hit ${there ? "in" : ""}`}>
+            <div key={a.id} class="hit">
               <button class="play" aria-label={`${c.playing === a.id ? "Stop" : "Listen to"} ${a.title}`} onClick={() => void c.listen(a.id)}>{c.playing === a.id ? "■" : "▶"}</button>
               <span class="nm" title={a.description || a.title}><b>{a.title}</b><small>{meta}</small></span>
-              {there ? <span class="st dem">In scene</span> : <button class="btn" aria-label={`Add ${a.title}`} onClick={() => void onAdd([a])}>Add</button>}
+              <button class="btn" aria-label={`Add ${a.title}`} onClick={() => void onAdd([a])}>Add</button>
             </div>
           );
         })}
-        {!hits.length && <p class="muted">{q ? "Nothing matches. Try fewer words, or make something new below." : "Nothing of this kind in this browser yet. Add your own files or make something new below."}</p>}
+        {!hits.length && <p class="muted">{q ? "Nothing matches. Try fewer words, or make something new below."
+          : there ? "Everything of this kind in this browser is in the scene already. Make something new below."
+          : "Nothing of this kind in this browser yet. Add your own files or make something new below."}</p>}
       </div>
+      {hits.length > SHOWN && (
+        <button class="lnk start" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${hits.length}${hits.length > 60 ? " (first 60; search to narrow)" : ""}`}</button>
+      )}
       <div class="newsrc">
         <span class="hd5">Or bring in something new</span>
         <div class="inl">
