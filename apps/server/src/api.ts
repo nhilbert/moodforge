@@ -134,25 +134,14 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     });
     return json(res, duplicate ? 200 : 201, { asset, duplicate });
   }
+  if (m === "PATCH" && (p = path.match(/^\/api\/assets\/sha256\/([0-9a-f]{64})$/))) {
+    // The browser keeps its own ids for downloaded files; it finds the library copy by content.
+    const a = need(d.db.assetBySha(p[1]));
+    return json(res, 200, { asset: need(d.lib.update(a.id, assetPatch(await readJson(req)))) });
+  }
   if ((p = path.match(/^\/api\/assets\/([\w-]+)$/))) {
     if (m === "GET") return json(res, 200, { asset: need(d.db.asset(p[1])) });
-    if (m === "PATCH") {
-      const b = (await readJson(req)) as Record<string, unknown>;
-      const patch: Parameters<LibraryService["update"]>[1] = {};
-      if (typeof b.title === "string") patch.title = b.title;
-      if (typeof b.description === "string") patch.description = b.description;
-      if (Array.isArray(b.tags)) patch.tags = b.tags.filter((t): t is string => typeof t === "string");
-      if (b.status === "active" || b.status === "rejected" || b.status === "archived") patch.status = b.status;
-      if (VOCALS.includes(b.vocals as Vocals)) patch.vocals = b.vocals as Vocals;
-      if (b.category !== undefined) {
-        if (!isSoundCategory(b.category)) throw new HttpError(400, "unknown category; see GET /api/vocabulary");
-        patch.category = b.category;
-      }
-      if (Array.isArray(b.moods)) patch.moods = b.moods.filter(isMusicMood);
-      if (b.intensity !== undefined) patch.intensity = isIntensity(b.intensity) ? b.intensity : undefined;
-      if (Array.isArray(b.aliases)) patch.aliases = b.aliases.filter((t): t is string => typeof t === "string").slice(0, 12);
-      return json(res, 200, { asset: need(d.lib.update(p[1], patch)) });
-    }
+    if (m === "PATCH") return json(res, 200, { asset: need(d.lib.update(p[1], assetPatch(await readJson(req)))) });
   }
   if (m === "GET" && (p = path.match(/^\/api\/assets\/([\w-]+)\/url$/))) {
     const a = need(d.db.asset(p[1]));
@@ -296,6 +285,25 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     return json(res, 200, { month, ...u, cap: d.settings.budgetCreditsMonth, left: d.settings.budgetCreditsMonth ? d.settings.budgetCreditsMonth - u.spent - u.reserved : null });
   }
   throw new HttpError(404, "not found");
+}
+
+/** The fields of an asset the API lets callers change; unknown or invalid values are dropped. */
+function assetPatch(body: unknown): Parameters<LibraryService["update"]>[1] {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const patch: Parameters<LibraryService["update"]>[1] = {};
+  if (typeof b.title === "string") patch.title = b.title;
+  if (typeof b.description === "string") patch.description = b.description;
+  if (Array.isArray(b.tags)) patch.tags = b.tags.filter((t): t is string => typeof t === "string");
+  if (b.status === "active" || b.status === "rejected" || b.status === "archived") patch.status = b.status;
+  if (VOCALS.includes(b.vocals as Vocals)) patch.vocals = b.vocals as Vocals;
+  if (b.category !== undefined) {
+    if (!isSoundCategory(b.category)) throw new HttpError(400, "unknown category; see GET /api/vocabulary");
+    patch.category = b.category;
+  }
+  if (Array.isArray(b.moods)) patch.moods = b.moods.filter(isMusicMood);
+  if (b.intensity !== undefined) patch.intensity = isIntensity(b.intensity) ? b.intensity : undefined;
+  if (Array.isArray(b.aliases)) patch.aliases = b.aliases.filter((t): t is string => typeof t === "string").slice(0, 12);
+  return patch;
 }
 
 function parseInput(b: unknown): AssetRequestInput {

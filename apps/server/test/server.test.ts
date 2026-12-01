@@ -62,6 +62,16 @@ describe("library", () => {
     const bad = await fetch(base + u.url.replace(/sig=.{4}/, "sig=AAAA"));
     expect(bad.status).toBe(403);
   });
+
+  it("corrects mood and vocals of a file found by its content hash", async () => {
+    const up = await api("/api/assets?kind=music&filename=m.wav&moods=Calm", { method: "POST", body: wav(0.5, 330) });
+    const a = up.body.asset;
+    const r = await api(`/api/assets/sha256/${a.sha256}`, { method: "PATCH", json: { moods: ["Mystery", "Sleepy"], vocals: "wordless" } });
+    expect(r.status).toBe(200);
+    expect(r.body.asset).toMatchObject({ id: a.id, moods: ["Mystery"], vocals: "wordless" });
+    expect((await api(`/api/assets/${a.id}`)).body.asset.moods).toEqual(["Mystery"]);
+    expect((await api(`/api/assets/sha256/${"0".repeat(64)}`, { method: "PATCH", json: { vocals: "none" } })).status).toBe(404);
+  });
 });
 
 describe("requests", () => {
