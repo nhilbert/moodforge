@@ -196,7 +196,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
   const openLive = async () => {
     if (!plan || !adv) return;
     if (setup.scenes.length && setup.adventure_id !== adv.id &&
-      !window.confirm("The live screen currently holds scenes from the manual setup or another adventure. Replace them with this adventure?")) return;
+      !window.confirm("The live screen currently holds scenes built by hand or from another adventure. Replace them with this adventure?")) return;
     const local = (serverId: string) => {
       const a = Object.values(adv.extras).flatMap((x) => x.assets).find((x) => x.id === serverId);
       return a?.sha256 ? localBySha.get(a.sha256) : undefined;
