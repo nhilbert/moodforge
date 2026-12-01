@@ -1,0 +1,346 @@
+# moodforge domain model (draft)
+
+Status: draft for review, 2026-12-01. Nothing here is implemented.
+
+## Summary
+
+moodforge separates three things that existing GM audio apps mix up:
+
+1. **What the adventure needs** (Setting, Scene, Slot): written once in prep, mostly by the LLM planner.
+2. **What audio exists** (Asset, in one shared Library): generated or imported, tagged, reused across adventures.
+3. **What is playing now** (LiveState): scene, state, mood and layer levels, changed with single taps.
+
+The link between 1 and 2 is a **Slot**: a rule that says "for this scene, in this state, play music like this". A slot is
+not a fixed playlist. It holds pinned assets, a library query and a generation recipe, so it can be filled from the
+library first and extended by generation when it runs dry. That is how playlists become endless without
+pre-generating everything.
+
+Research inputs: [foundations report](https://claude.ai/artifact/DVWYX1e14Vw7Lsgmn54MSn) (ElevenLabs API, cost,
+hosting) and [GM apps report](https://claude.ai/artifact/X849f9izjvUtru6gM5RiDw) (recommendations D1 to D6, U1 to U6).
+References like "D3" point to that second report.
+
+## Glossary
+
+| Term | Meaning |
+| --- | --- |
+| Layer | One of three output groups: **music**, **ambience**, **fx**. Each has a group fader. |
+| State | Game situation inside a scene: **normal**, **fight**, **success**. Fixed set. |
+| Mood | Tonal palette: light-hearted, mystery, horror, danger, epic, melancholic, ... Extensible list. |
+| Slot | The rule that decides what plays on one layer for one (scene, state). |
+| Asset | One audio file plus its metadata, in the library. |
+| AssetRequest | A described need for an asset ("barking dog, large, 2-3 barks, outdoors"). May never be generated. |
+| Proposal | An AssetRequest shown to the GM but not yet generated ("nearby" suggestion). |
+| Bed | A loopable ambience asset that runs continuously under a scene. |
+| Spot sound | A short ambience asset played at random intervals on top of the bed (a crow, a creaking beam). |
+| Stinger | A short music cue (5 to 20 s) played over or instead of the music, e.g. on success. |
+
+## Entity diagram
+
+```mermaid
+erDiagram
+    PROFILE ||--o{ SETTING : owns
+    PROFILE ||--|| PREFERENCES : has
+    SETTING ||--o{ SOURCE_DOCUMENT : "planned from"
+    SETTING ||--o{ SCENE : contains
+    SETTING ||--o{ SLOT : "default slots"
+    SETTING ||--o{ SESSION : "played in"
+    SESSION ||--o{ RUN_SHEET_ENTRY : "ordered scenes"
+    RUN_SHEET_ENTRY }o--|| SCENE : references
+    SCENE ||--o{ SLOT : "has (per layer x state)"
+    SCENE ||--o{ FX_PAD : "cart wall"
+    SCENE ||--o{ ASSET_REQUEST : "proposals"
+    SLOT ||--o{ SLOT_PIN : pins
+    SLOT_PIN }o--|| ASSET : "refers to"
+    SLOT ||--o| GENERATION_RECIPE : "extends via"
+    FX_PAD }o--o| ASSET : plays
+    FX_PAD }o--o| ASSET_REQUEST : "pending"
+    ASSET_REQUEST }o--o| ASSET : "resolved to"
+    ASSET_REQUEST ||--o{ GENERATION_JOB : "materialised by"
+    GENERATION_JOB }o--o| ASSET : produces
+    ASSET }o--o{ TAG : tagged
+    ASSET }o--o| ASSET_FAMILY : "variant of"
+    ASSET ||--o{ FEEDBACK : rated
+    ASSET ||--o{ PLAY_EVENT : played
+    SESSION ||--o{ PLAY_EVENT : logs
+    SESSION ||--o{ FEEDBACK : collects
+    SESSION ||--|| SESSION_MANIFEST : "prepared as"
+    GENERATION_JOB ||--o| USAGE_RECORD : costs
+```
+
+Profile is a single user for now. It exists so that a second GM with their own ElevenLabs key can be added without a
+schema change (see "Out of scope").
+
+## Entities
+
+Field lists are indicative, not final. IDs are ULIDs unless stated.
+
+### Library (shared across all adventures)
+
+**Asset**
+
+| Field | Notes |
+| --- | --- |
+| `id` | ULID |
+| `kind` | `music` \| `stinger` \| `ambience_bed` \| `ambience_spot` \| `fx` |
+| `source` | `generated` \| `imported` |
+| `title`, `description` | Human-readable; description is the canonical "what does this sound like" text used for matching |
+| `tags` | Faceted, see Tag |
+| `duration_ms` | |
+| `loop` | `null` or `{start_ms, end_ms, crossfade_ms}`. SFX generated with `loop=true` are loopable as a whole |
+| `loudness_lufs` | Measured on ingest; playback gain normalises to a target so levels match across sources |
+| `object_key` | `audio/<sha256>.<ext>` in object storage; content-addressed, so duplicates collapse |
+| `sha256`, `format`, `bytes` | |
+| `provenance` | For generated: provider, model id, prompt or composition plan, seed, params, job id. For imported: original filename, user note |
+| `rights` | `elevenlabs:<plan at creation>` or `user-supplied`. Never public |
+| `family_id` | Optional; links variants of one theme (normal and fight version of the same scene music, two takes of one prompt) |
+| `status` | `active` \| `rejected` \| `archived`. Rejected assets stay for provenance but are never selected |
+| `rating` | Derived from Feedback, see "Selection" |
+| `created_at` | |
+
+**Tag**: faceted, not free text only. Facets: `place` (tavern, forest, crypt, ship, city-street ...), `mood`, `state`,
+`intensity` (1 to 5), `instrumentation` (strings, choir, solo-flute, synth-drone ...), `genre/era`, `element` (rain,
+fire, wind, crowd, dog ...), plus free tags. The planner and the ingest step both write tags; the GM can edit them.
+
+**AssetFamily**: groups variants. Used to keep normal and fight music of a scene recognisably related, and to avoid
+playing two takes of the same prompt back to back.
+
+**Feedback**: `asset_id`, `session_id`, `scene_id`, `state`, `mood`, `verdict` (`up` \| `down` \| `skip`),
+`position_ms` (where in the track), `at`. A skip is recorded as weak negative feedback; thumbs down is strong.
+
+**PlayEvent**: `asset_id`, `session_id`, `scene_id`, `layer`, `started_at`, `played_ms`. Drives anti-repetition.
+
+### Preferences
+
+**Preferences** (one per profile): preferred and banned elements ("no vocals", "no choir in horror"), default track
+length (2 to 3 min, per the cost note in the foundations report), takes per request (default 1), crossfade defaults,
+budget caps (per month and per session, in credits and USD), LLM provider and model, generation provider and model
+ids (set explicitly; the API defaults are deprecated), language of the adventure text.
+
+Preferences are injected into every planner prompt and every generation prompt. Banned elements are also applied as a
+hard filter on library matching.
+
+### Planning (per adventure)
+
+**Setting**: one adventure or campaign world.
+
+| Field | Notes |
+| --- | --- |
+| `name` | |
+| `background` | Free text: world, era, tone. From the adventure text or written by the GM |
+| `music_direction` | Instructions for music ("sparse folk instruments, no epic orchestra") |
+| `music_type` | Genre and instrumentation, as tags |
+| `default_mood` | |
+| `avoid` | Setting-specific bans, added to Preferences bans |
+| default slots | One slot per (layer, state) used when a scene leaves that slot empty |
+
+**SourceDocument**: uploaded adventure text (PDF, Markdown, plain text). Stored privately next to the library, never in
+the repo: published adventures are copyrighted. Kept so the planner can be re-run.
+
+**Scene**: a place or situation in the adventure.
+
+| Field | Notes |
+| --- | --- |
+| `setting_id` | Scenes belong to a setting, not to a session (D6) |
+| `name`, `summary` | Summary written by the planner from the source text, editable |
+| `source_ref` | Page or section in the source document |
+| `default_mood` | Falls back to setting |
+| `place_tags` | Used for library matching |
+| slots | Up to one per (layer, state): music normal, music fight, music success, ambience normal, ambience fight. FX are pads, not slots |
+| fx pads | The scene's cart wall |
+| proposals | AssetRequests suggested for this scene but not generated |
+
+**Slot**: what plays on one layer for one (scene or setting, state).
+
+| Field | Notes |
+| --- | --- |
+| `owner` | Scene or Setting |
+| `layer`, `state` | |
+| `pins` | Ordered list of assets the GM chose. Always eligible |
+| `query` | Tag query for further library matches, e.g. `place:crypt mood:horror state:normal -element:choir` |
+| `recipe` | GenerationRecipe used to extend the slot when it runs dry, or `null` (then the slot only uses the library) |
+| `mode` | Music: `sequence` (play pins in order, then query) or `shuffle`. Ambience: `bed+spots` |
+| `spot_interval_s` | Ambience only: `[min, max]` seconds between spot sounds (D5) |
+| `auto_extend` | Whether background generation may add tracks during play (needs budget and network) |
+
+**GenerationRecipe**: prompt template (or composition plan template for music), model id, length, `force_instrumental`,
+variation strategy (new seed and a varied prompt line per extension), and the family to attach results to. The recipe
+is what makes a playlist endless.
+
+**FxPad**: label, icon/colour, launch mode (`trigger` \| `hold` \| `toggle`, from the foundations report section 2),
+asset reference, or a pending AssetRequest while generation runs. At most about eight pinned per scene (U3); the rest
+via search.
+
+**AssetRequest**: a need, independent of whether it is met.
+
+| Field | Notes |
+| --- | --- |
+| `kind`, `description`, `tags`, `duration_ms`, `loop` | What is needed |
+| `origin` | `planner` \| `gm` \| `slot_extension` |
+| `status` | `proposed` → `approved` → (`matched` \| `queued` → `generating` → `ready` \| `failed`) or `dismissed` |
+| `match_candidates` | Library assets with scores, shown before generating |
+| `asset_id` | Set when matched or ready |
+| `estimated_cost` | Credits and USD, shown before approval |
+
+**GenerationJob**: one call to a provider. `request_id`, provider, model, params, `status`, timings, error, cost.
+Music jobs share a concurrency limit of 2 on self-serve ElevenLabs plans (foundations report section 3).
+
+**UsageRecord**: credits and USD per job, aggregated per session and month against the budget caps.
+
+### Play (per evening)
+
+**Session**: one evening of play. `setting_id`, date, run-sheet, status (`draft` \| `prepared` \| `live` \| `done`),
+notes. A session references scenes; it does not own them, so a tavern prepared for session 1 is the same tavern in
+session 4.
+
+**RunSheetEntry**: `session_id`, `scene_id`, `position`, optional per-session note ("ambush here"). The "Next scene"
+button walks this list.
+
+**SessionManifest**: the list of asset ids, object keys and hashes the browser must hold locally for this session,
+computed when the GM presses "Prepare session". Includes all slot pins and query matches of run-sheet scenes, all fx
+pads, setting default slots, and a reserve per slot (see "Endless playlists").
+
+**LiveState** (runtime, persisted locally so a reload resumes): current scene, state, mood, per-layer gain and mute,
+master gain, now-playing per layer, music queue, lock flag. Hand-set faders survive scene and mood changes
+("recall-safe", foundations report section 2).
+
+## Rules
+
+### Slot resolution (inheritance, D3)
+
+When the engine needs music for (scene S, state X, mood M):
+
+1. S's slot for (music, X), if it exists and yields a candidate for mood M.
+2. The setting's default slot for (music, X), with mood M.
+3. The library, by query `state:X mood:M` plus the setting's `music_type`, minus bans.
+4. If nothing matches: for `fight` and `success`, fall back to the normal slot (raising intensity of the same track is
+   not possible without stems) and show a "no fight music, generate?" proposal. For `normal`, play ambience only and
+   show the proposal.
+
+The prep UI marks inherited slots visibly, so the GM knows what will play (D3 counterargument).
+
+### Selection and anti-repetition
+
+Candidates are scored; the engine picks by weighted random among the top few, never strictly the best (which would
+repeat).
+
+```
+score = tag_match            # 0..1, facet overlap with slot query + mood
+      + 0.3 * rating         # -1..1, from feedback, see below
+      - recency_penalty      # 1.0 if played in this session in the last 30 min, 0.5 if in the last 3 tracks of any session
+      - family_penalty       # 0.5 if the previous track was from the same family
+excluded if: status != active, banned element, thumbs down in this slot
+```
+
+`rating` = (ups − 2·downs − 0.5·skips) / (plays + 3), clipped to −1..1. The weights are starting values to tune by ear,
+not derived from data.
+
+### Feedback
+
+- Thumbs down: asset is excluded from this slot immediately, its rating drops, and if it was generated, the planner gets
+  its prompt as a negative example for this setting next time.
+- Thumbs up: rating rises; the prompt becomes a positive example for future recipes in this setting.
+- Skip: weak negative; the transition below runs.
+
+No machine learning. Feedback acts through the score and through examples in LLM prompts. That is enough for one GM and
+is inspectable.
+
+### Endless playlists
+
+A music slot keeps a queue of the next 2 tracks. When fewer than `reserve` unplayed-in-window candidates remain
+(default 2):
+
+1. Relax the query (drop the least important facet) and look in the library again.
+2. If `auto_extend` and budget and network allow: create an AssetRequest with origin `slot_extension` from the recipe,
+   generate in the background (about 8 to 10 s per minute of music per the foundations report), add the result to the
+   slot.
+3. Otherwise reuse the least recently played candidate.
+
+The SessionManifest adds `reserve` extra library matches per slot, so offline play has variety without generation.
+
+### Transitions
+
+| Event | Music | Ambience | FX |
+| --- | --- | --- | --- |
+| Next track in slot | Crossfade 4 s | unchanged | unchanged |
+| Skip | Fade out 2 s, gap 1 to 3 s, fade in 3 s | +3 dB during the gap, then back ("ambience bridge") | unchanged |
+| State normal ↔ fight | Crossfade 2 s | Crossfade to the state's ambience slot if different, 4 s | unchanged |
+| Success | Stinger over ducked music, then return to normal after the stinger (configurable: stay) | unchanged | unchanged |
+| Scene change | Fade out 3 s, then new scene music fades in 4 s | Crossfade 6 s | Playing fx finish |
+| Mood change | Next track chosen with new mood; crossfade 4 s now (default) or at track end | Unchanged unless the slot has a mood-specific bed | unchanged |
+| Silence (panic) | Press 1: fade all 2 s. Press 2: hard stop | same | same |
+
+All durations are defaults to tune; no source gives preferred crossfade lengths ([BELEG?], GM apps report U1). There
+is no beat-matched switching: generated tracks carry no tempo grid we can rely on.
+
+Ambience never stops on a music event. That is what makes a skip sound like the scene breathing instead of a cut.
+
+### Match before generate
+
+Every AssetRequest, from the planner or typed live, first runs a library match (tag facets plus text similarity on
+`description`). The GM sees matches with a "use this" button next to "generate new (~$0.xx, ~10 s)". In prep, approved
+requests with a match above a threshold are auto-linked; the GM can override.
+
+### FX on demand
+
+Live, the GM types "barking dog". The request is matched against the library first (instant). If no match, one SFX
+generation runs (generation time not published, [BELEG?]); the pad appears on the cart wall as "pending", then "ready".
+The asset lands in the library with tags, so the next adventure finds it. Pre-planned fx are generated in prep.
+
+## Key design choices
+
+Each with the strongest counterargument, what would refute it, and what is not known.
+
+**1. Scenes belong to a Setting; a Session is an ordered run-sheet that references scenes (D6).**
+Norman's brief describes session > setting > scenes; this model inverts it to setting > scenes, with sessions pointing
+in.
+- Counterargument: an extra indirection; for a one-shot adventure, session and setting are the same thing.
+- Refuted if: scenes are almost never reused across sessions. Then collapse Session and Setting.
+- Unknown: how Norman's campaigns reuse locations across evenings.
+
+**2. State (normal, fight, success) is a runtime axis of a scene with one slot per state (D1).**
+- Counterargument: a scene × state matrix multiplies prep; inheritance from setting slots softens this but hides what
+  plays.
+- Refuted if: in play, fight music is the same generic setting track in most scenes. Then fight should be a setting
+  slot only.
+- Unknown: whether success is used as a stinger or a sustained state; modelled as stinger with optional "stay".
+
+**3. Mood is a live selection parameter, not a separate scene or playlist (D2).**
+Norman asked to modify mood live, so mood sits in LiveState and in every query.
+- Counterargument: two axes (state and mood) are more to manage live than one playlist button.
+- Refuted if: mood is never changed during play. Then it becomes a prep-time scene attribute and the live control goes.
+- Unknown: how many moods per scene the library can cover without generating a mood × state × scene cube.
+
+**4. A playlist is a Slot rule (pins + query + recipe), not a stored list.**
+- Counterargument: less predictable than a fixed list; the GM cannot see exactly which five tracks will play.
+- Refuted if: Norman mostly pins tracks by hand and never relies on query or recipe.
+- Unknown: whether generated variants from one recipe sound like one score or like different songs (foundations
+  report, recommendation 2).
+
+**5. Proposals are AssetRequests without audio; generation needs approval or a slot's auto-extend flag.**
+- Counterargument: on-demand generation is slow (about 10 s for music), so a needed track may not be ready in time.
+- Refuted if: ElevenLabs streaming starts audio in 1 to 2 s, which would make live generation nearly instant
+  ([BELEG?]).
+- Unknown: actual SFX generation time.
+
+**6. Ambience is a loopable bed plus random spot sounds (D5), not one long file.**
+SFX generation is capped at 30 s per call, so a single bed would repeat every 30 s.
+- Counterargument: more generation calls and more fields per scene.
+- Refuted if: two alternating 30 s loopable beds sound continuous enough without spot sounds.
+- Unknown: whether ElevenLabs SFX "loop" output is seamless in practice.
+
+## Out of scope for this draft
+
+- Listening agent (parked). The model leaves room: it would create AssetRequests and state-change proposals with
+  origin `listener`.
+- Multiple users. Profile exists as an entity; sharing generated audio between users is not allowed by the ElevenLabs
+  terms anyway (foundations report section 4), so each user would bring their own key and library.
+- Online play output (U6). The model does not depend on the output path.
+- Ducking / talk button (decided against).
+- Stems and vertical intensity layering.
+
+## Open questions
+
+- Does Norman want success as a sustained state ("we won, celebrate") or only as a stinger?
+- How many moods per setting are realistic? A short list per setting (3 to 5) would keep the library manageable.
+- Should own imported music be eligible for auto-selection by query, or only when pinned?
+- Should rejected generated assets be deleted from storage after some time to save space, or kept for provenance?

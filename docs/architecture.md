@@ -1,0 +1,259 @@
+# moodforge architecture outline (draft)
+
+Status: draft for review, 2026-12-01. Companion to [domain-model.md](domain-model.md).
+
+## Summary
+
+Three parts:
+
+1. **Browser app** on the GM's laptop (desktop Chrome or Edge, installed as PWA), output over a Bluetooth speaker. It
+   plays everything from local storage, so live play works without network.
+2. **Small backend** on the existing Hetzner VPS. It holds the API keys, runs the planner and generation jobs, and keeps
+   the library index.
+3. **Object storage** (S3 API) for audio files and source documents. Recommended: Hetzner Object Storage; AWS S3 or a
+   local MinIO work the same, because all access goes through one storage interface.
+
+Decided earlier (2026-12-01): browser app, Bluetooth speaker, no Cast, no Railway, no ducking button, listening agent
+parked, generated audio never in the public repo.
+
+## Components
+
+```mermaid
+flowchart LR
+    subgraph Laptop["Laptop (browser PWA)"]
+        UI["Prep UI / Live UI"]
+        ENG["Audio engine<br/>(Web Audio: 3 layer buses,<br/>2 music decks, ambience scheduler,<br/>fx voices)"]
+        LOC[("Local store<br/>IndexedDB: metadata, LiveState, queued feedback<br/>OPFS: prepared audio")]
+        UI --> ENG
+        ENG --> LOC
+        UI --> LOC
+    end
+    SPK(["Bluetooth speaker"])
+    ENG --> SPK
+
+    subgraph VPS["Hetzner VPS"]
+        API["API service<br/>(auth, library, sessions)"]
+        PLAN["Planner<br/>(LLM port)"]
+        GEN["Generation worker<br/>(job queue, music concurrency 2)"]
+        DB[("SQLite<br/>library index, settings,<br/>scenes, jobs, usage")]
+        API --> DB
+        API --> PLAN
+        API --> GEN
+        GEN --> DB
+    end
+
+    S3[("Object storage (S3 API)<br/>audio/sha256.ext<br/>sources/...<br/>backups/db-*.sqlite")]
+    LLM["Claude or OpenAI API"]
+    XI["ElevenLabs API<br/>music + sound effects"]
+
+    UI <-->|HTTPS JSON| API
+    LOC <-->|presigned GET| S3
+    GEN -- "PUT" --> S3
+    API -- "presigned URLs" --> S3
+    PLAN --> LLM
+    GEN --> XI
+```
+
+### Browser app
+
+- **Two modes** (foundations report section 2): Prep mode holds all editing, generation and approval. Live mode shows
+  only scene, state, mood, fx pads, group faders, skip, thumbs, and Silence. No file pickers live.
+- **Audio engine** on the Web Audio API. One gain bus per layer (music, ambience, fx) into a master bus.
+  - Music: two decks (A/B) for crossfades; a queue of the next two tracks from the slot.
+  - Ambience: a bed player that alternates loopable takes with crossfades, and a spot scheduler that plays short
+    sounds at random intervals with random gain and pan.
+  - FX: decoded into memory at session start so a tap plays immediately (apart from Bluetooth delay, about 0.25 to
+    0.5 s per the foundations report section 10).
+  - Library choice: Tone.js was recommended in the foundations report for scheduling and crossfades. Plain Web Audio
+    covers gain ramps and buffer playback with less to learn; Tone.js earns its place only if the ambience scheduler
+    gets complex. Decide at implementation.
+- **Local store**: IndexedDB for metadata, LiveState and offline-queued feedback and play events; OPFS (Origin Private
+  File System) for audio files of prepared sessions. `navigator.storage.persist()` on first start, result visible in
+  settings.
+- **Prepare session**: downloads the SessionManifest's files via presigned URLs and shows "42/42 files local".
+  Precache, not runtime cache, because media byte-range requests bypass runtime caching (foundations report
+  section 9).
+- **Start session** tap unlocks audio (autoplay policy).
+
+### Backend (VPS)
+
+One service, one process, TypeScript on Node so domain types are shared with the browser. Behind a reverse proxy with
+TLS (e.g. Caddy). Single user: a long random token or passkey, no user management.
+
+- **API**: CRUD for settings, scenes, slots, sessions, preferences; library search; manifest computation; presigned
+  URLs; feedback and play-event sync.
+- **Planner**: wraps the LLM port (below). Runs adventure planning and live proposal requests.
+- **Generation worker**: a persistent job queue in SQLite. Music jobs limited to 2 concurrent (ElevenLabs self-serve
+  limit); SFX jobs separately. On completion: measure duration and loudness, compute sha256, upload to object storage,
+  insert Asset, link to the AssetRequest, record usage. Jobs survive a closed laptop, which matters for long prep
+  batches.
+- **Budget guard**: rejects or pauses jobs that would exceed the per-session or per-month cap from Preferences.
+- **Backups**: nightly copy of the SQLite file to object storage.
+
+### Object storage
+
+- Private bucket. Keys: `audio/<sha256>.<ext>` (content-addressed, so the same file imported twice is stored once),
+  `sources/<setting-id>/<file>` for adventure texts, `backups/`.
+- Access only through presigned URLs with short expiry. No public read.
+- Storage interface in code: `put`, `get`, `presignGet`, `delete`, `list`. Adapters: S3-compatible (covers Hetzner,
+  AWS, MinIO). Switching provider is a config change plus a bucket copy.
+
+## Ports and adapters
+
+The domain code depends on four interfaces. Each provider is one adapter.
+
+| Port | Operations | Adapters (first) |
+| --- | --- | --- |
+| `LlmPlanner` | `planAdventure(source, setting, prefs) → ScenePlan`; `proposeNearby(scene, liveContext) → AssetRequest[]`; `writeGenerationPrompt(request, setting, examples) → ProviderPrompt`; `suggestTags(asset) → Tag[]` | Anthropic, OpenAI |
+| `AudioGenerator` | `generateMusic(prompt \| plan, lengthMs, opts) → audio`; `generateSfx(text, durationS, loop, opts) → audio`; `estimateCost(request)` | ElevenLabs (model ids set explicitly) |
+| `ObjectStore` | see above | S3-compatible |
+| `Importer` | `import(file, userTags) → Asset` | Local upload (MP3, WAV, OGG, FLAC) |
+
+Rules for the LLM port:
+
+- Output is JSON validated against a schema (ScenePlan, AssetRequest). Invalid output is retried once, then shown as an
+  error. No free-text parsing.
+- The LLM never calls ElevenLabs and never decides cost. It proposes AssetRequests; deterministic code matches the
+  library, estimates cost, applies budget and waits for approval.
+- Prompts include Preferences (bans, style) and liked/disliked prompt examples from Feedback for the setting.
+- Provider and model are a Preferences setting. Keys live only on the VPS.
+
+## Main flows
+
+### 1. Prepare an adventure
+
+```mermaid
+sequenceDiagram
+    actor GM
+    participant UI as Browser (Prep)
+    participant API as Backend
+    participant LLM as LLM provider
+    participant XI as ElevenLabs
+    participant S3 as Object storage
+
+    GM->>UI: upload adventure text, pick setting options
+    UI->>API: create Setting + SourceDocument
+    API->>S3: store source
+    API->>LLM: planAdventure(text, setting, prefs)
+    LLM-->>API: ScenePlan (scenes, slots, fx, proposals, AssetRequests)
+    API->>API: match each AssetRequest against library
+    API-->>UI: plan with matches and cost estimate
+    GM->>UI: edit scenes, approve requests (or use matches)
+    UI->>API: approve
+    loop job queue (music max 2 at a time)
+        API->>XI: generate
+        XI-->>API: audio
+        API->>S3: put audio/sha256
+        API->>API: Asset + tags, link to slot or pad
+    end
+    API-->>UI: progress, assets ready for review
+    GM->>UI: listen, thumbs, regenerate single items
+```
+
+### 2. Prepare a session (before the evening)
+
+GM builds the run-sheet from the setting's scenes, presses **Prepare session**. Backend computes the SessionManifest
+(pins, query matches plus reserve, fx pads, setting defaults). Browser downloads missing files into OPFS and verifies
+hashes. Ready when every file is local.
+
+### 3. Live play
+
+All live controls act on local data only:
+
+- **Scene / Next scene**: resolve slots (domain model, "Slot resolution"), run the scene transition.
+- **State** normal / fight / success: switch music slot with the state transition; success plays the stinger and
+  returns.
+- **Mood**: change the mood parameter; the next pick uses it; crossfade now by default.
+- **Skip**: ambience bridge transition, Feedback `skip`.
+- **Thumbs up / down** on the playing track: Feedback, stored locally, synced when online. Down also skips.
+- **FX pad**: play from memory.
+- **Silence**: two-stage panic.
+
+Network-dependent actions, shown greyed out when offline:
+
+- **FX on demand**: text field → library match (local first, then backend) → else generate → pad shows pending, then
+  ready. The browser downloads the new file and adds it to the session's local set.
+- **Nearby proposals**: backend asks the planner for requests around the current scene; shown as a list with cost;
+  nothing generates until tapped.
+- **Endless extension**: when a slot's reserve runs low and `auto_extend` is on, the browser asks the backend to
+  generate the next track in the background.
+
+### 4. After the session
+
+Browser uploads queued feedback and play events. Library ratings update. Session status `done`.
+
+## Offline and failure behaviour
+
+| Situation | Behaviour |
+| --- | --- |
+| No network at the table | Live play works from local files. Generation, proposals and sync wait. Slots reuse least recently played candidates |
+| Prepared file missing (evicted) | Session screen shows red count before start; "Prepare session" again. If `persist()` is denied or eviction happens in practice, wrap the same app in Tauri (foundations report section 9) |
+| Generation fails or is slow | Pad or slot stays "pending" with retry; play continues with what exists |
+| Budget cap reached | Generation buttons disabled with a note; library-only play continues |
+| Backend down | Same as no network |
+
+## Repository layout (proposal)
+
+```
+moodforge/
+  apps/web/          browser PWA (UI + audio engine)
+  apps/server/       backend (API, planner, worker)
+  packages/domain/   shared types, slot resolution, selection scoring, transitions (pure, unit-tested)
+  packages/adapters/ llm-anthropic, llm-openai, gen-elevenlabs, store-s3
+  docs/
+```
+
+`.gitignore` excludes all audio formats and any local library folders. No generated audio, no source documents, no keys
+in the repo. Keys come from environment variables on the VPS.
+
+## Key design choices
+
+**A. A thin backend on the VPS, not a browser-only app.**
+- Counterargument: browser-only is less work for one user. The browser could call the LLM and ElevenLabs directly with
+  keys in local storage and write to S3 with stored credentials. No server to run.
+- Refuted if: Norman never runs prep batches long enough that closing the laptop matters, and is fine with keys in the
+  browser. Then drop the backend and keep the ports, so it can return.
+- Unknown: whether ElevenLabs allows browser calls (CORS) for music and SFX endpoints [BELEG?].
+
+**B. SQLite on the VPS as library index, S3 only for files.**
+- Counterargument: two stores to keep consistent; an S3-only design (JSON index file in the bucket) has one.
+- Refuted if: the library stays small (a few hundred assets) and matching is simple enough to run in the browser on a
+  JSON index.
+- Unknown: library size after a year of play.
+
+**C. OPFS for prepared audio, IndexedDB for metadata.**
+- Counterargument: browser storage can be evicted; a native app cannot lose files.
+- Refuted if: `persist()` is granted on Norman's laptop and a prepared session survives two weeks untouched. If not,
+  Tauri wrapper.
+- Unknown: Norman's laptop OS and browser.
+
+**D. LLM proposes, code decides.**
+- Counterargument: a capable model could do the library matching itself from a list, with less code.
+- Refuted if: deterministic matching repeatedly misses obvious reuse that the LLM would have found. Then add an LLM
+  re-ranking step over the top matches, still behind the budget guard.
+- Unknown: how good tag-plus-text matching is on generated descriptions.
+
+**E. TypeScript across browser and backend.**
+- Counterargument: the official ElevenLabs Python SDK is more widely used (3,200 vs 456 stars, foundations report
+  section 7); Python is also strong for audio analysis (loudness).
+- Refuted if: loudness measurement or audio processing on the server needs libraries only available in Python.
+- Unknown: whether ffmpeg via a Node wrapper is enough for loudness and duration (likely, not verified).
+
+## Build order (proposal)
+
+1. Domain package: types, slot resolution, scoring, transitions, with unit tests. No network.
+2. Browser audio engine with imported test files: three layers, crossfade, skip with ambience bridge, fx pads. This is
+   the part that decides whether the app feels right.
+3. Backend with ObjectStore and Importer; Prepare session.
+4. ElevenLabs adapter and job queue; match before generate.
+5. LLM planner.
+6. Endless extension, nearby proposals, feedback loop.
+
+Steps 1 and 2 need no API keys and no cost, and can be tested at the table with Norman's own music.
+
+## Open questions
+
+- Laptop OS and browser (decides how much the eviction risk matters).
+- Domain and TLS on the VPS: is there a domain name to use?
+- Hetzner Object Storage bucket region and whether a bucket already exists.
+- One ElevenLabs plan to start (Creator was recommended); confirms the music minutes question in the foundations report.
