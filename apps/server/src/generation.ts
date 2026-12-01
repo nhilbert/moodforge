@@ -10,6 +10,12 @@ import type { Db, JobRecord, Lane, RequestRecord, RequestStatus } from "./db";
 import { GenerationError, type AudioGenerator } from "./elevenlabs";
 import type { LibraryService } from "./library";
 
+/**
+ * How closely ElevenLabs follows a sound's description (0 to 1; its default is 0.3). Higher keeps
+ * words like "deep", "slow" or "rusty" from being treated as loose suggestions.
+ */
+export const SFX_PROMPT_INFLUENCE = 0.6;
+
 export interface GenerationOptions {
   rates: CreditRates;
   /** Monthly credit cap, 0 = none; a function when it can change at run time (settings page). */
@@ -175,7 +181,7 @@ export class GenerationService {
     const params =
       lane === "music"
         ? { prompt, length_ms: Math.round((spec.duration_s ?? 60) * 1000), force_instrumental: spec.vocals === "none" }
-        : { text: prompt, duration_s: spec.duration_s, loop: spec.loop };
+        : { text: prompt, duration_s: spec.duration_s, loop: spec.loop, prompt_influence: SFX_PROMPT_INFLUENCE };
     return {
       id: newId(),
       request_id: r.id,

@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
-  expandRequest, guessCategory, specKey, INTENSITIES, MUSIC_MOODS, SOUND_CATEGORIES, splitNegation,
+  expandRequest, guessCategory, lengthInText, specKey, INTENSITIES, MUSIC_MOODS, SFX_MAX_S, SFX_MIN_S, SOUND_CATEGORIES, splitNegation,
   type AssetKind, type AssetRequestInput, type GameState, type Intensity, type RequestChoices,
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
@@ -28,8 +28,8 @@ interface Props {
 
 const KIND_NOTE: Partial<Record<AssetKind, string>> = {
   ambience_bed: "Loopable, up to 30 s per take; takes alternate.",
-  ambience_spot: "Short single sounds, played at random intervals.",
-  fx: "One-shot sound for a pad.",
+  ambience_spot: "Short single sounds, played at random intervals. Without a length the generator picks one.",
+  fx: "One-shot sound for a pad. Without a length the generator picks one, often about a second.",
 };
 
 const SPEC_LABEL = (k: string) =>
@@ -43,6 +43,8 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [takes, setTakes] = useState<number | "">("");
+  /** Sounds: length in seconds; empty = from the text ("6 s") or chosen by the generator. */
+  const [len, setLen] = useState<number | "">("");
   const [category, setCategory] = useState("");
   const [mo, setMo] = useState(MUSIC_MOODS.includes(mood as never) ? mood! : "");
   const [intensity, setIntensity] = useState<Intensity | "">("");
@@ -65,6 +67,7 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label
   const input = (desc = text): AssetRequestInput => ({
     kind, state, description: desc.trim(),
     ...(takes ? { takes: Number(takes) } : {}),
+    ...(!music && kind !== "ambience_bed" && len ? { duration_s: Number(len) } : {}),
     ...(music ? { mood: mo || undefined, intensity: intensity || undefined } : { category: category || undefined }),
   });
   const choices = (p: Record<string, string[]> | null): RequestChoices | undefined =>
@@ -182,6 +185,13 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label
               <option value="">{guessed ? `auto: ${SOUND_CATEGORIES.find((c) => c.id === guessed)?.label}` : "auto"}</option>
               {SOUND_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
             </select>
+          </label>
+        )}
+        {!music && kind !== "ambience_bed" && (
+          <label><span>Length (s)</span>
+            <input type="number" min={SFX_MIN_S} max={SFX_MAX_S} step="0.5" value={len}
+              placeholder={lengthInText(text) ? String(lengthInText(text)) : "auto"} aria-label="Length in seconds"
+              onInput={(e) => { const v = (e.target as HTMLInputElement).value; setLen(v ? Number(v) : ""); reset(); }} />
           </label>
         )}
         <label><span>Takes</span>

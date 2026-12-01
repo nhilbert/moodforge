@@ -1,12 +1,30 @@
 import { describe, expect, it } from "vitest";
 import {
   expandRequest, generationPrompt, planRequest, matchAssets, textSimilarity, estimateTakeCredits,
-  guessCategory, splitNegation, MUSIC_MOODS, type Asset,
+  guessCategory, lengthInText, splitNegation, MUSIC_MOODS, type Asset,
 } from "../src";
 
 const asset = (p: Partial<Asset>): Asset => ({
   id: p.id ?? "A", kind: "fx", title: "x", source: "generated", file: "x.mp3", format: "mp3", bytes: 1,
   status: "active", created_at: "2026-12-01T00:00:00Z", ...p,
+});
+
+describe("lengthInText", () => {
+  it("reads a length in seconds from a sound's description", () => {
+    expect(lengthInText("rusty well chain, 6 s")).toBe(6);
+    expect(lengthInText("creak 4.5 sec")).toBe(4.5);
+    expect(lengthInText("Kette 3,5 Sekunden")).toBe(3.5);
+    expect(lengthInText("10 seconds of rain")).toBe(10);
+    expect(lengthInText("deep rusty chain")).toBeUndefined();
+    expect(lengthInText("2 swords clash")).toBeUndefined();
+  });
+  it("is used for sounds without a length, not for music, and clamped", () => {
+    expect(expandRequest({ kind: "fx", description: "chain down a well, 6 s" })[0].duration_s).toBe(6);
+    expect(expandRequest({ kind: "fx", description: "chain, 6 s", duration_s: 3 })[0].duration_s).toBe(3);
+    expect(expandRequest({ kind: "fx", description: "long chain, 90 s" })[0].duration_s).toBe(30);
+    expect(expandRequest({ kind: "music", description: "drone, 6 s" })[0].duration_s).toBe(240);
+    expect(expandRequest({ kind: "fx", description: "chain" })[0].duration_s).toBeUndefined();
+  });
 });
 
 describe("expandRequest", () => {

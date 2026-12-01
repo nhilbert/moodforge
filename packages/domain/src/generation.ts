@@ -102,7 +102,7 @@ export function expandRequest(input: AssetRequestInput, lengths: MusicLengths = 
     const spec: RequestSpec = {
       ...base,
       kind,
-      duration_s: input.duration_s ?? d.duration_s,
+      duration_s: input.duration_s ?? (isMusic(kind) ? undefined : lengthInText(input.description)) ?? d.duration_s,
       takes: clamp(Math.round(input.takes ?? d.takes), 1, MAX_TAKES),
       loop: kind === "ambience_bed" ? true : !!input.loop,
       prompt: "",
@@ -129,6 +129,17 @@ export function expandRequest(input: AssetRequestInput, lengths: MusicLengths = 
     return [make("music", { ...REQUEST_DEFAULTS.music, duration_s: lengths.normal_s }, input.state ? { tags: withState(input.state) } : {})];
   }
   return [make(input.kind, REQUEST_DEFAULTS[input.kind])];
+}
+
+/**
+ * A sound's length written in its description ("6 s", "4.5 sec", "10 seconds", "3 Sekunden"), so a
+ * length can be asked for where there is no length field (Find a sound on the live screen).
+ */
+export function lengthInText(text: string): number | undefined {
+  const m = text.match(/(\d+(?:[.,]\d+)?)\s*(?:s|sec|secs|second|seconds|sek|sekunde|sekunden)\b/i);
+  if (!m) return undefined;
+  const n = Number(m[1].replace(",", "."));
+  return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
 function clampDuration(kind: AssetKind, s: number): number {

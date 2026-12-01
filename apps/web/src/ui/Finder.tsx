@@ -10,7 +10,7 @@
 // to the end of the scene's sound list (or, with `replace`, into that sound's place).
 
 import { useEffect, useState } from "preact/hooks";
-import type { AmbienceElement, Asset, PlanItem, Scene } from "@moodforge/domain";
+import { lengthInText, type AmbienceElement, type Asset, type PlanItem, type Scene } from "@moodforge/domain";
 import type { LiveController } from "../live/controller";
 import { adventures as api, download, preview, requestAndFetch, type AdventureView } from "../store/server";
 import { ask } from "./Confirm";
@@ -102,7 +102,9 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
     const pre = await preview(input);
     if (pre.estimated_credits > 0 && !(await ask({
       title: `Generate “${text}”?`,
-      body: [`Nothing close enough in the library. About ${fmtN(pre.estimated_credits)} ElevenLabs credits (estimate).`, "Everything keeps playing; it is ready in a moment."],
+      body: [`Nothing close enough in the library. About ${fmtN(pre.estimated_credits)} ElevenLabs credits (estimate).`,
+        kind === "fx" ? (lengthInText(text) ? `Length: ${lengthInText(text)} s.` : "Length: chosen by the generator, often about a second. Add a length to the text, like “6 s”, to set one.") : "",
+        "Everything keeps playing; it is ready in a moment."].filter(Boolean),
       ok: "Generate",
     }))) return;
     const got = await requestAndFetch(c.lib, input, (t) => busy("search", t));

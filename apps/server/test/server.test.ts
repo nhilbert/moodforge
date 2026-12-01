@@ -117,6 +117,15 @@ describe("requests", () => {
     expect(group[0].jobs[0]).toMatchObject({ credits_source: "estimate" });
   });
 
+  it("asks for sounds at the length written in the text, following the description closely", async () => {
+    await api("/api/requests", { method: "POST", json: { kind: "fx", description: "rusty well chain going down, deep, 6 s", policy: "generate" } });
+    await api("/api/requests", { method: "POST", json: { kind: "fx", description: "door knock", policy: "generate", duration_s: 2.5 } });
+    await app.gen.whenIdle();
+    const sfx = fake.calls.filter((c) => c.kind === "sfx").map((c) => c.params as { duration_s?: number; prompt_influence?: number });
+    expect(sfx.map((x) => x.duration_s)).toEqual([6, 2.5]);
+    expect(sfx.every((x) => x.prompt_influence === 0.6)).toBe(true);
+  });
+
   it("retries rate limits and records failures that cannot be retried", async () => {
     fake.failures.push(new GenerationError("ElevenLabs 429: busy", true, 429));
     const ok = await api("/api/requests", { method: "POST", json: { kind: "fx", description: "bell toll", policy: "generate" } });
