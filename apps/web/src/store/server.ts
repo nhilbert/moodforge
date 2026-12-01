@@ -143,6 +143,10 @@ export async function tagMusicMoods(lib: Library): Promise<{ server: number; loc
   return { server: r.tagged, local, left: untagged().length };
 }
 
+/** The server library's assets of one kind (with their tags), for choosing what to download. */
+export const assetsOfKind = async (kind: AssetKind) =>
+  (await call<{ assets: Asset[] }>(`/api/assets?kind=${kind}&status=active`)).assets;
+
 /** Time-limited URL of a library file on the server (for listening before choosing). */
 export const fileUrl = async (assetId: string) => at((await call<{ url: string }>(`/api/assets/${assetId}/url`)).url);
 

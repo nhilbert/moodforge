@@ -55,6 +55,17 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 .moodmenu .mdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
 .moodgap{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;border:1px solid var(--mc);border-left-width:4px;border-radius:12px;padding:8px 12px;font-size:.88rem;background:color-mix(in oklab,var(--mc) 12%,transparent)}
 .moodgap>span{flex:1 1 220px}
+.moodgap .mg-h{flex:1 1 100%;display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.moodgap .mg-h .lnk{flex:none;white-space:nowrap}
+.moodgap .mg-list{flex:1 1 100%;display:grid;gap:4px}
+.moodgap .mg-l{font-size:.76rem;color:var(--b-dim)}
+.moodgap .mg-row{display:flex;align-items:center;gap:10px;border:1px solid var(--b-line);border-radius:10px;padding:5px 8px;background:var(--b-bg)}
+.moodgap .mg-row .nm{flex:1;min-width:0;display:grid}
+.moodgap .mg-row .nm b{font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.moodgap .mg-row .nm small{font-size:.72rem;color:var(--b-dim)}
+.moodgap .mg-row .btn{flex:none;padding:3px 12px}
+.moodgap .mg-gen{flex:1 1 100%;display:flex;align-items:center;gap:10px}
+.moodgap .err{flex:1 1 100%;color:#c2412d;font-size:.82rem}
 .moodgap .working{display:flex;align-items:center;gap:10px}
 .spin{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid color-mix(in oklab,var(--mc,currentColor) 30%,transparent);border-top-color:var(--mc,currentColor);animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
