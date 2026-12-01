@@ -10,7 +10,8 @@ import {
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
 import type { NavSlot } from "../main";
-import { adventures as api, assetUrl, download, health, type AdventureSummary, type AdventureView, type Health } from "../store/server";
+import { Problem } from "./Problem";
+import { adventures as api, assetUrl, download, health, poll, type AdventureSummary, type AdventureView, type Health } from "../store/server";
 
 interface Props {
   lib: Library;
@@ -43,7 +44,11 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
   const [sel, setSel] = useState<string | null>(null);
   const [section, setSection] = useState<PlanSection | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErrState] = useState<unknown>(null);
+  /** What "Try again" on the error banner repeats. */
+  const [retry, setRetry] = useState<(() => void) | null>(null);
+  const setErr = (e: unknown, again?: () => void) => { setErrState(e); setRetry(() => (e && again ? again : null)); };
+  const [lost, setLost] = useState(0);
   const [toastMsg, setToast] = useState<string | null>(null);
   const [, force] = useState(0);
   const toastT = useRef<number | undefined>(undefined);
@@ -66,7 +71,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
         const a = await api.get(pick.id);
         show(a, true);
       }
-    } catch (e) { setErr((e as Error).message); }
+    } catch (e) { setErr(e, () => void load(id)); }
   };
   useEffect(() => { void load(); }, []);
 
@@ -90,19 +95,23 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
         const a = await api.get(adv.id);
         const wasPlanning = adv.planning.status === "running";
         setAdv(a);
+        setLost(0);
         if (wasPlanning && a.planning.status !== "running") {
           if (a.plan) { show(a, true); toast(`Plan ready: ${a.plan.places.filter((p) => !p.removed).length} places`); }
           setList(await api.list());
         }
-      } catch { /* next tick */ }
+      } catch { setLost((n) => n + 1); /* next tick; shown after a few misses */ }
     }, 1500);
     return () => clearInterval(t);
   }, [running, adv?.id, adv?.planning.status]);
 
-  const act = async (label: string | null, f: () => Promise<AdventureView | void>) => {
+  /** Runs a server action; on failure shows why, with "Try again". Returns whether it worked. */
+  const act = async (label: string | null, f: () => Promise<AdventureView | void>): Promise<boolean> => {
     setErr(null);
     if (label) setBusy(label);
-    try { const a = await f(); if (a) setAdv(a); } catch (e) { setErr((e as Error).message); } finally { if (label) setBusy(null); }
+    try { const a = await f(); if (a) setAdv(a); return true; }
+    catch (e) { setErr(e, () => void act(label, f)); return false; }
+    finally { if (label) setBusy(null); }
   };
 
   // ---- local files ----
@@ -154,11 +163,13 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
     if (t.missing > 0) {
       const what = p ? `“${p.name}”` : "the whole adventure";
       if (!window.confirm(`Generate ${t.missing} missing items for ${what}?\nAbout ${fmt(t.credits)} ElevenLabs credits (estimate).`)) return;
-      await act("Starting generation…", () => api.generate(adv.id, items.filter((i) => !extra(i)?.assets.length).map((i) => i.id)));
+      const ok = await act("Starting generation…", () => api.generate(adv.id, items.filter((i) => !extra(i)?.assets.length).map((i) => i.id)));
+      if (!ok) return;
     }
     setBusy("Waiting for generation…");
     try {
-      let a = await api.get(adv.id);
+      const get = () => poll(() => api.get(adv.id), setBusy);
+      let a = await get();
       for (;;) {
         const busyItems = items.filter((i) => { const pr = a.extras[i.id]?.progress; return pr && (pr.state === "queued" || pr.state === "generating"); });
         setAdv(a);
@@ -166,7 +177,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
         const jobs = items.map((i) => a.extras[i.id]?.progress).filter(Boolean);
         setBusy(`Generating · ${jobs.reduce((s, j) => s + j!.done, 0)}/${jobs.reduce((s, j) => s + j!.total, 0)} takes done`);
         await new Promise((r) => setTimeout(r, 1500));
-        a = await api.get(adv.id);
+        a = await get();
       }
       const assets = items.flatMap((i) => a.extras[i.id]?.assets ?? []);
       const todo = assets.filter((x) => !x.sha256 || !localBySha.has(x.sha256));
@@ -176,9 +187,10 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
         await download(lib, x);
       }
       const failed = items.filter((i) => a.extras[i.id]?.progress?.state === "failed");
-      if (failed.length) setErr(`${failed.length} items failed: ${failed.map((i) => i.label).join(", ")}. ${a.extras[failed[0].id]?.progress?.error ?? ""}`);
+      if (failed.length)
+        setErr(new Error(`${failed.length === 1 ? "1 item" : `${failed.length} items`} could not be generated (${failed.map((i) => i.label).join(", ")}): ${a.extras[failed[0].id]?.progress?.error ?? "no reason given"}. Everything else is stored.`), () => void prepare(p));
       else toast(p ? `${p.name} is stored locally` : "All needed sounds are stored locally");
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
+    } catch (e) { setErr(e, () => void prepare(p)); } finally { setBusy(null); }
   };
 
   const openLive = async () => {
@@ -265,7 +277,9 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
         right={<>{right}{plan && (t.missing || t.toStore) && anyLocal
           ? <button class="btn" onClick={() => void openLive()} title="Open the live screen with the places that are stored locally">Play what is ready ▸</button> : null}</>}
       />
-      {(busy || err) && <div class={`bar ${err ? "err" : ""}`}>{err ?? busy}{err && <button class="lnk" onClick={() => setErr(null)}>Dismiss</button>}</div>}
+      {busy && !err && <div class="bar" role="status">{busy}</div>}
+      {lost >= 3 && !err && <div class="bar" role="status">Lost the connection to the server. Planning and generation go on there; this page catches up when it is back.</div>}
+      <Problem err={err} onRetry={retry ?? undefined} onDismiss={() => setErr(null)} />
       {step === 1 || !plan || !adv ? (
         <Intake
           srv={srv} adv={adv} list={list}
@@ -313,7 +327,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
               void act(null, () => api.generate(adv.id, [i.id]));
             }}
             onTake={(i) => void act(null, () => api.take(adv.id, i.id)).then(() => toast("Generating another take"))}
-            onListen={(i) => void listen(i)}
+            onListen={(i) => void listen(i).catch((e) => setErr(e))}
           />
           <SourceColumn adv={adv} place={place} section={section} sel={sel} onMark={(id) => setSel(id)} />
         </div>

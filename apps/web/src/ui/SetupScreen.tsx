@@ -6,7 +6,7 @@ import {
   DEFAULT_MOODS, GAME_STATES, newId,
   type AmbienceElement, type Asset, type AssetKind, type GameState, type Scene, type Soundscape,
 } from "@moodforge/domain";
-import { ACCEPT, type Library } from "../store/library";
+import { ACCEPT, InvalidFile, type Library } from "../store/library";
 import type { Setup } from "../store/db";
 import { ICONS, padIcon } from "./icons";
 import { GenerateButton } from "./Generate";
@@ -32,14 +32,25 @@ function audioDuration(f: Blob): Promise<number | undefined> {
   });
 }
 
+/** Where import problems are shown; set by the Scenes screen. */
+let report: (msg: string | null) => void = () => {};
+
 async function importMany(lib: Library, files: FileList | null, kind: AssetKind): Promise<Asset[]> {
   const out: Asset[] = [];
+  const bad: string[] = [];
+  report(null);
   for (const f of Array.from(files ?? [])) {
-    const a = await lib.importFile(f, kind);
-    const d = await audioDuration(f);
-    if (d) { a.duration_ms = Math.round(d); await lib.update(a); }
-    out.push(a);
+    try {
+      const a = await lib.importFile(f, kind);
+      const d = await audioDuration(f);
+      if (d) { a.duration_ms = Math.round(d); await lib.update(a); }
+      out.push(a);
+    } catch (e) {
+      bad.push(e instanceof InvalidFile ? `“${e.filename}”` : `“${f.name}” (${(e as Error).message})`);
+    }
   }
+  if (bad.length)
+    report(`Not added: ${bad.join(", ")}. ${bad.length === 1 ? "It is" : "These are"} not audio this browser can play. Use MP3, WAV, OGG, FLAC or M4A.${out.length ? ` ${out.length} other file${out.length === 1 ? " was" : "s were"} added.` : ""}`);
   return out;
 }
 
@@ -65,6 +76,8 @@ const emptyScene = (n: number): Scene => ({
 
 export function SetupScreen({ lib, setup, save, nav, srv }: Props) {
   const [, force] = useState(0);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { report = setProblem; return () => { report = () => {}; }; }, []);
   useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
   useEffect(() => {
     // Report plays of earlier sessions so the server can count exposure across evenings.
@@ -94,6 +107,7 @@ export function SetupScreen({ lib, setup, save, nav, srv }: Props) {
           {setup.adventure_id ? " These scenes were built from a planned adventure; changes here stay in this browser." : ""}
           {srv ? " ✦ finds matching sounds in the library first and generates only what is missing." : " Your own files work without the server; ✦ needs it."}
         </p>
+        {problem && <div class="banner err" role="alert">{problem}<span class="sp" /><button class="lnk" onClick={() => setProblem(null)}>Dismiss</button></div>}
         {!setup.scenes.length && (
           <section class="card empty">
             <h2>No scenes yet</h2>

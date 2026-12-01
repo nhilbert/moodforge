@@ -8,6 +8,7 @@ import {
   type AssetKind, type AssetRequestInput, type GameState, type Intensity, type RequestChoices,
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
+import { Problem } from "./Problem";
 import { fileUrl, preview, requestAndFetch, type Fetched, type Health, type Preview } from "../store/server";
 
 interface Props {
@@ -45,7 +46,7 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, label = "✦
   /** Ticked library assets per spec; undefined = not decided yet (server's pre-selection). */
   const [picked, setPicked] = useState<Record<string, string[]> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [playing, setPlaying] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
 
@@ -68,7 +69,7 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, label = "✦
       const r = await preview(input(), choices(p));
       setPre(r);
       setPicked(Object.fromEntries(r.specs.map((x) => [specKey(x.spec), p?.[specKey(x.spec)] ?? x.plan.reuse])));
-    } catch (e) { setErr((e as Error).message); }
+    } catch (e) { setErr(e); }
   };
   const toggle = (key: string, id: string) => {
     const cur = picked?.[key] ?? [];
@@ -84,7 +85,7 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, label = "✦
       audio.current = a;
       setPlaying(id);
       await a.play();
-    } catch (e) { setErr((e as Error).message); setPlaying(null); }
+    } catch (e) { setErr(e); setPlaying(null); }
   };
   const go = async () => {
     setErr(null);
@@ -95,10 +96,10 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, label = "✦
       const r = await requestAndFetch(lib, input(), setBusy, choices(picked));
       const errors = r.map((x) => x.error).filter(Boolean);
       await onDone(r, text.trim());
-      if (errors.length) setErr(errors.join("; "));
+      if (errors.length) setErr(new Error(`Not everything could be generated: ${errors.join("; ")}`));
       else { setOpen(false); reset(); }
     } catch (e) {
-      setErr((e as Error).message);
+      setErr(e);
     } finally {
       setBusy(null);
     }
@@ -169,7 +170,7 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, label = "✦
         <button class="b" disabled={!!busy} onClick={() => { audio.current?.pause(); setOpen(false); reset(); setErr(null); }}>Cancel</button>
         {busy && <b>{busy}</b>}
       </div>
-      {err && <div class="err">{err}</div>}
+      <Problem err={err} onDismiss={() => setErr(null)} />
     </div>
   );
 }

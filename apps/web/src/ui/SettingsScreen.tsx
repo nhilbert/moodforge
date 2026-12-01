@@ -5,9 +5,10 @@
 import { useEffect, useState } from "preact/hooks";
 import type { AdventureSetting } from "@moodforge/domain";
 import type { Library } from "../store/library";
+import { Problem } from "./Problem";
 import type { Setup } from "../store/db";
 import { buildDemo } from "../store/demo";
-import { health, serverUrl, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
+import { ApiError, health, serverUrl, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
 
 interface Props {
   lib: Library;
@@ -31,7 +32,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer }: Props)
   const [cfg, setCfg] = useState<ServerSettings | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [cap, setCap] = useState("");
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [estimate, setEstimate] = useState<{ usage?: number; quota?: number } | null>(null);
   const [, force] = useState(0);
@@ -54,9 +55,8 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer }: Props)
       setCap(String(c.budget.credits_month));
       setConn({ state: "ok", h });
     } catch (e) {
-      const m = (e as Error).message;
       setCfg(null);
-      setConn(/token/i.test(m) ? { state: "auth", msg: tok ? "The server refuses this token." : "The server needs a token." } : { state: "error", msg: m });
+      setConn({ state: e instanceof ApiError && e.code === "auth" ? "auth" : "error", msg: (e as Error).message });
     }
   };
   useEffect(() => {
@@ -65,7 +65,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer }: Props)
   }, []);
 
   const applyServer = () => { setServerUrl(url); setToken(tok); void check(); };
-  const run = async (f: () => Promise<void>) => { setErr(null); try { await f(); } catch (e) { setErr((e as Error).message); } };
+  const run = async (f: () => Promise<void>) => { setErr(null); try { await f(); } catch (e) { setErr(e); } };
   const saveCap = (v: number | null) => run(async () => {
     const c = await api.update({ budget_credits_month: v });
     setCfg(c);
@@ -95,7 +95,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer }: Props)
   return (
     <div class="page settings">
       <h1>Settings</h1>
-      {err && <div class="banner err" role="alert">{err}<button class="lnk" onClick={() => setErr(null)}>Dismiss</button></div>}
+      <Problem err={err} onDismiss={() => setErr(null)} />
 
       <section class="card">
         <h2>Library server</h2>

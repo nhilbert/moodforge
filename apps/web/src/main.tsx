@@ -40,6 +40,11 @@ function App() {
       void lib.measureMissing();
     })();
   }, []);
+  useEffect(() => {
+    const go = (e: Event) => setScreen((e as CustomEvent<Screen>).detail);
+    window.addEventListener("moodforge:nav", go);
+    return () => window.removeEventListener("moodforge:nav", go);
+  }, []);
   // The server state in the top bar; checked again whenever a preparation screen opens.
   useEffect(() => { if (screen !== "live") void health().then(setSrv); }, [screen]);
 

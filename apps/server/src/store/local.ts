@@ -2,7 +2,7 @@
 
 import { mkdir, readFile, readdir, rm, stat, writeFile, rename } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import type { ObjectStore } from "./types";
+import { storageError, type ObjectStore } from "./types";
 
 export class LocalStore implements ObjectStore {
   readonly name = "local";
@@ -17,10 +17,14 @@ export class LocalStore implements ObjectStore {
 
   async put(key: string, body: Buffer): Promise<void> {
     const p = this.path(key);
-    await mkdir(dirname(p), { recursive: true });
-    const tmp = `${p}.${process.pid}.tmp`;
-    await writeFile(tmp, body);
-    await rename(tmp, p);
+    try {
+      await mkdir(dirname(p), { recursive: true });
+      const tmp = `${p}.${process.pid}.tmp`;
+      await writeFile(tmp, body);
+      await rename(tmp, p);
+    } catch (e) {
+      throw storageError("local", e);
+    }
   }
 
   async get(key: string): Promise<Buffer | undefined> {
@@ -28,7 +32,7 @@ export class LocalStore implements ObjectStore {
       return await readFile(this.path(key));
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw e;
+      throw storageError("local", e);
     }
   }
 

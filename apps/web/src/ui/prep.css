@@ -116,3 +116,4 @@ select.mchip{appearance:none;cursor:pointer;padding-right:11px}
 @media (max-width:1100px){.pv{height:auto}.cols{grid-template-columns:1fr 1fr}.cols .places{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}.pv .col{max-height:620px}.intake{grid-template-columns:1fr}}
 @media (max-width:700px){.cols{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.pv *{transition:none!important;animation:none!important}}
+.pv>.banner{margin:0 16px 10px}

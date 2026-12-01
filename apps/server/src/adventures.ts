@@ -30,6 +30,8 @@ export interface AdventureView extends AdventureRecord {
 
 export class NotFound extends Error {}
 export class Conflict extends Error {}
+/** The uploaded adventure cannot be used (not PDF or text, damaged, no text layer). */
+export class InvalidUpload extends Error {}
 
 const DONE = new Set(["matched", "ready", "failed", "proposed"]);
 const PAGE_CHARS = 3000;
@@ -39,12 +41,18 @@ export async function extractPages(body: Buffer, filename: string): Promise<{ ki
   const isPdf = body.subarray(0, 5).toString("latin1") === "%PDF-" || /\.pdf$/i.test(filename);
   if (isPdf) {
     const { extractText, getDocumentProxy, getMeta } = await import("unpdf");
-    const pdf = await getDocumentProxy(new Uint8Array(body));
+    const pdf = await getDocumentProxy(new Uint8Array(body)).catch((e: Error) => {
+      throw new InvalidUpload(/password/i.test(e.message) ? "This PDF is password-protected. Remove the protection and upload it again." : "This PDF could not be read; it may be damaged. Try exporting it again, or paste the text.");
+    });
     const { text } = await extractText(pdf, { mergePages: false });
     const meta = await getMeta(pdf).catch(() => null);
     const title = (meta?.info as { Title?: string } | undefined)?.Title?.trim();
     return { kind: "pdf", pages: stripRunningLines(text.map((t) => t.replace(/\u0000/g, "").trim())), title: title || undefined };
   }
+  if (looksBinary(body))
+    throw new InvalidUpload(/\.(docx?|odt|rtf|epub)$/i.test(filename)
+      ? "Word, OpenDocument and e-book files cannot be read. Save the adventure as PDF or plain text first."
+      : "This is not a PDF or text file. Use PDF, Markdown or plain text.");
   const text = body.toString("utf8").replace(/\r\n/g, "\n");
   if (text.includes("\f")) return { kind: "text", pages: text.split("\f").map((p) => p.trim()).filter(Boolean) };
   const pages: string[] = [];
@@ -55,6 +63,15 @@ export async function extractPages(body: Buffer, filename: string): Promise<{ ki
   }
   if (cur.trim()) pages.push(cur.trim());
   return { kind: "text", pages };
+}
+
+/** Zip containers (docx, odt, epub) and other binaries: NUL bytes or many control characters. */
+function looksBinary(b: Buffer): boolean {
+  const head = b.subarray(0, 4096);
+  if (head.subarray(0, 2).toString("latin1") === "PK") return true;
+  let ctrl = 0;
+  for (const c of head) { if (c === 0) return true; if (c < 9 || (c > 13 && c < 32)) ctrl++; }
+  return ctrl > head.length * 0.05;
 }
 
 /** Removes running headers and footers: lines (digits ignored) that repeat on at least half the pages. */
@@ -99,7 +116,7 @@ export class AdventureService {
   async create(body: Buffer, filename: string, name?: string): Promise<AdventureRecord> {
     const src = await extractPages(body, filename);
     const chars = src.pages.reduce((s, p) => s + p.length, 0);
-    if (chars < 200) throw new Conflict("No text found in this file. A scanned PDF needs OCR first; or paste the text instead.");
+    if (chars < 200) throw new InvalidUpload("No text found in this file. A scanned PDF needs OCR first; or paste the text instead.");
     const now = new Date().toISOString();
     const rec: AdventureRecord = {
       id: newId(),

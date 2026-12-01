@@ -52,15 +52,41 @@ export function setServerUrl(u: string) {
 /** Absolute or same-origin URL for a server path (also for the /files links the server returns). */
 export const at = (path: string) => (/^https?:/.test(path) ? path : serverUrl() + path);
 
-async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+export type ErrorCode =
+  | "offline" | "bad_request" | "auth" | "budget" | "not_found" | "conflict" | "invalid_file" | "too_large"
+  | "generator_off" | "storage" | "internal";
+
+/** A failed server call: the server's message and a code that says which way out to offer. */
+export class ApiError extends Error {
+  constructor(message: string, readonly code: ErrorCode, readonly status = 0) {
+    super(message);
+  }
+}
+
+const OFFLINE = "The library server cannot be reached. Is it running, and are the address and network right?";
+
+/** fetch with the token, turning network failures and error answers into ApiError. */
+async function send(path: string, init: RequestInit = {}, timeoutMs = 30_000): Promise<Response> {
   const t = token();
-  const res = await fetch(at(path), {
-    ...init,
-    headers: { ...(init.body ? { "content-type": "application/json" } : {}), ...(t ? { authorization: `Bearer ${t}` } : {}) },
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((body as { error?: string }).error ?? `server answered ${res.status}`);
-  return body as T;
+  let res: Response;
+  try {
+    res = await fetch(at(path), {
+      ...init,
+      signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+      headers: { ...(typeof init.body === "string" ? { "content-type": "application/json" } : {}), ...(t ? { authorization: `Bearer ${t}` } : {}) },
+    });
+  } catch (e) {
+    throw new ApiError((e as Error).name === "TimeoutError" ? "The library server did not answer in time." : OFFLINE, "offline");
+  }
+  if (res.ok) return res;
+  const body = (await res.json().catch(() => null)) as { error?: string; code?: ErrorCode } | null;
+  // No JSON: a proxy answered (dev server while the library server is down, or a gateway on the VPS).
+  if (!body?.error) throw new ApiError(res.status >= 500 ? OFFLINE : `The server answered ${res.status}.`, res.status >= 500 ? "offline" : "internal", res.status);
+  throw new ApiError(body.error, body.code ?? "internal", res.status);
+}
+
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return (await (await send(path, init)).json()) as T;
 }
 
 export async function health(): Promise<Health | null> {
@@ -98,7 +124,7 @@ export async function requestAndFetch(
     const done = jobs.filter((j) => j.status === "done").length;
     progress(`Generating ${done}/${jobs.length} · ${Math.round((Date.now() - t0) / 1000)} s`);
     await new Promise((r) => setTimeout(r, 1000));
-    reqs = (await call<{ requests: ServerRequest[] }>(`/api/groups/${sub.group_id}`)).requests;
+    reqs = (await poll(() => call<{ requests: ServerRequest[] }>(`/api/groups/${sub.group_id}`), progress)).requests;
   }
   const out: Fetched[] = [];
   for (const r of reqs) {
@@ -112,13 +138,28 @@ export async function requestAndFetch(
   return out;
 }
 
+/**
+ * One polling step that survives short outages: generation goes on on the server, so a few
+ * failed polls only pause the progress display. Gives up after about a minute.
+ */
+export async function poll<T>(f: () => Promise<T>, progress?: (text: string) => void): Promise<T> {
+  for (let i = 0; ; i++) {
+    try { return await f(); } catch (e) {
+      if (!(e instanceof ApiError) || e.code !== "offline" || i >= 20) throw e;
+      progress?.(`Lost the server; generation continues there. Reconnecting (${i + 1})…`);
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+  }
+}
+
 /** Copy one server asset into the browser library; returns the local asset. */
 export async function download(lib: Library, a: Asset): Promise<Asset> {
   const local = lib.all().find((x) => x.sha256 && x.sha256 === a.sha256);
   if (local) return local;
   const { url } = await call<{ url: string }>(`/api/assets/${a.id}/url`);
-  const res = await fetch(at(url));
-  if (!res.ok) throw new Error(`download failed (${res.status})`);
+  let res: Response;
+  try { res = await fetch(at(url)); } catch { throw new ApiError(`Downloading “${a.title}” failed: the server cannot be reached.`, "offline"); }
+  if (!res.ok) throw new ApiError(`Downloading “${a.title}” failed (${res.status}${res.status === 403 ? ": link expired, try again" : ""}).`, res.status === 503 ? "storage" : "internal", res.status);
   const blob = await res.blob();
   return lib.add(blob, a.kind as AssetKind, a.title, a.source, {
     format: a.format, description: a.description, tags: a.tags, loop: a.loop, role: a.role,
@@ -156,13 +197,9 @@ export const adventures = {
   list: () => call<{ adventures: AdventureSummary[] }>("/api/adventures").then((r) => r.adventures),
   get: (id: string) => call<One>(`/api/adventures/${id}`).then((r) => r.adventure),
   async create(body: Blob | string, filename: string): Promise<AdventureView> {
-    const t = token();
-    const res = await fetch(at(`/api/adventures?filename=${encodeURIComponent(filename)}`), {
-      method: "POST", body, headers: t ? { authorization: `Bearer ${t}` } : {},
-    });
-    const b = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error((b as { error?: string }).error ?? `server answered ${res.status}`);
-    return (b as One).adventure;
+    // Sent as a file (Blob), not JSON, so a pasted text is not mistaken for a JSON body.
+    const res = await send(`/api/adventures?filename=${encodeURIComponent(filename)}`, { method: "POST", body: typeof body === "string" ? new Blob([body], { type: "text/plain" }) : body }, 120_000);
+    return ((await res.json()) as One).adventure;
   },
   update: (id: string, patch: { name?: string; setting?: Partial<AdventureSetting> }) =>
     call<One>(`/api/adventures/${id}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),

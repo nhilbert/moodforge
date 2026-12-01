@@ -5,7 +5,7 @@
 import {
   S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
-import type { ObjectStore } from "./types";
+import { storageError, type ObjectStore } from "./types";
 
 export class S3Store implements ObjectStore {
   readonly name = "s3";
@@ -14,43 +14,55 @@ export class S3Store implements ObjectStore {
     this.s3 = new S3Client({ region, endpoint, forcePathStyle: !!endpoint });
   }
 
+  /** Every S3 call: failures become StorageError with a message the GM can act on. */
+  private async send<T, F = never>(call: () => Promise<T>, ok?: (e: { name?: string }) => F | undefined): Promise<T | F> {
+    try {
+      return await call();
+    } catch (e) {
+      const v = ok?.(e as { name?: string });
+      if (v !== undefined) return v;
+      throw storageError("s3", e);
+    }
+  }
+
   private k(key: string) {
     return this.prefix + key;
   }
 
   async put(key: string, body: Buffer, contentType: string) {
-    await this.s3.send(new PutObjectCommand({ Bucket: this.bucket, Key: this.k(key), Body: body, ContentType: contentType }));
+    await this.send(() => this.s3.send(new PutObjectCommand({ Bucket: this.bucket, Key: this.k(key), Body: body, ContentType: contentType })));
   }
 
   async get(key: string) {
+    const r = await this.send(
+      () => this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: this.k(key) })),
+      (e) => (e.name === "NoSuchKey" ? null : undefined),
+    );
+    if (!r?.Body) return undefined;
     try {
-      const r = await this.s3.send(new GetObjectCommand({ Bucket: this.bucket, Key: this.k(key) }));
-      return Buffer.from(await r.Body!.transformToByteArray());
+      return Buffer.from(await r.Body.transformToByteArray());
     } catch (e) {
-      if ((e as { name?: string }).name === "NoSuchKey") return undefined;
-      throw e;
+      throw storageError("s3", e);
     }
   }
 
   async exists(key: string) {
-    try {
-      await this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: this.k(key) }));
-      return true;
-    } catch (e) {
-      if ((e as { name?: string }).name === "NotFound") return false;
-      throw e;
-    }
+    const r = await this.send<unknown, boolean>(
+      () => this.s3.send(new HeadObjectCommand({ Bucket: this.bucket, Key: this.k(key) })),
+      (e) => (e.name === "NotFound" ? false : undefined),
+    );
+    return r !== false;
   }
 
   async delete(key: string) {
-    await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: this.k(key) }));
+    await this.send(() => this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: this.k(key) })));
   }
 
   async list(prefix: string) {
     const out: string[] = [];
     let token: string | undefined;
     do {
-      const r = await this.s3.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: this.k(prefix), ContinuationToken: token }));
+      const r = await this.send(() => this.s3.send(new ListObjectsV2Command({ Bucket: this.bucket, Prefix: this.k(prefix), ContinuationToken: token })));
       for (const o of r.Contents ?? []) if (o.Key) out.push(o.Key.slice(this.prefix.length));
       token = r.IsTruncated ? r.NextContinuationToken : undefined;
     } while (token);
