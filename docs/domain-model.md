@@ -44,7 +44,7 @@ apps report.
 
 | Term | Meaning |
 | --- | --- |
-| Layer | One of three output groups: **music**, **ambience**, **fx**. Each has a group fader. |
+| Layer | One of three output groups: **music**, **ambience**, **fx**. Their relative levels are set with one balance triangle plus a master volume. |
 | State | Game situation inside a scene: **normal**, **fight**, **success**. Fixed set. |
 | Mood | Tonal palette: light-hearted, mystery, horror, danger, epic, melancholic, ... Extensible list. |
 | Slot | The rule that decides what plays on one layer for one (scene, state). |
@@ -176,7 +176,7 @@ the repo: published adventures are copyrighted. Kept so the planner can be re-ru
 | music slots | Up to one per state: normal, fight, success |
 | soundscapes | Default soundscape for normal; optional override for fight (e.g. same tavern, crowd element louder, extra "brawl" element). References, so one soundscape serves many scenes |
 | fx pads | The scene's cart wall |
-| proposals | AssetRequests suggested for this scene but not generated |
+| proposals | AssetRequests suggested for this scene but not generated, grouped by kind (music, ambience element, fx) as the live screen shows them |
 
 **Slot**: what music plays for one (scene or setting, state). Ambience uses Soundscapes instead (below).
 
@@ -212,8 +212,9 @@ adventure is found by matching in the next one.
 | `request` | Optional AssetRequest if the element is planned but not yet generated |
 
 **FxPad**: label, icon/colour, launch mode (`trigger` \| `hold` \| `toggle`, from the foundations report section 2),
-asset reference, or a pending AssetRequest while generation runs. At most about eight pinned per scene (U3); the rest
-via search.
+asset reference, or a pending AssetRequest while generation runs. Exactly eight pinned positions per scene, `key`
+1 to 8, so each pad fires from the keyboard (U3; accepted live-screen mockup v4). Further sounds are reached via search
+or on-demand generation and can replace a pinned position.
 
 **AssetRequest**: a need, independent of whether it is met.
 
@@ -244,16 +245,19 @@ button walks this list.
 computed when the GM presses "Prepare session". Includes all slot pins and query matches of run-sheet scenes, all
 elements of their soundscapes, all fx pads, setting default slots, and a reserve per slot (see "Endless playlists").
 
-**LiveState** (runtime, persisted locally so a reload resumes): current scene, state, mood, per-layer gain and mute,
-master gain, now-playing music, music queue, lock flag, and the ambience state:
+**LiveState** (runtime, persisted locally so a reload resumes): current scene, state, mood, `balance` (a point in the
+music/ambience/fx triangle, stored as three barycentric weights summing to 1), `master` volume, per-layer mute, now-playing music, music queue, lock flag, and the ambience state:
 
 - `soundscape_id`: the active soundscape. Follows the scene by default; set it by hand and it is **held** until the GM
   releases it or changes scene with "take scene ambience".
 - `elements`: per element on/off and gain offset, as the GM set them.
 - `extra_elements`: elements added live from other soundscapes or the library ("rain on").
 
-Each element is an independent audio stream in the engine; a typical scene runs two to four at once. Hand-set faders survive scene and mood changes
+Each element is an independent audio stream in the engine; a typical scene runs two to four at once. Balance and master survive scene and mood changes
 ("recall-safe", foundations report section 2).
+
+Layer gain = master × weight × group headroom. The mapping from weight to gain (linear or equal-power) is an
+implementation detail to tune by ear; the live screen (mockup v4) shows only the triangle and the master slider.
 
 ## Rules
 
@@ -401,9 +405,6 @@ alone would repeat every 30 s; several elements and takes mask that.
 - Vocals: when does music with voices help at the table, and when does it compete with speech? Wordless choir likely
   competes less than lyrics, but no source was found [BELEG?]. ElevenLabs Music Terms forbid prompts with substantial
   existing lyrics (s.2.1); whether generated original lyrics are usable is not checked. Candidate research task.
-- Level control: the UI thread proposes a balance triangle (one point between music, ambience and fx) instead of three
-  faders. The model stores per-layer gains either way; the triangle maps a point to three gains (barycentric
-  weights) times master. Which control the live UI uses is a UI decision.
 
 - Does Norman want success as a sustained state ("we won, celebrate") or only as a stinger?
 - How many moods per setting are realistic? A short list per setting (3 to 5) would keep the library manageable.

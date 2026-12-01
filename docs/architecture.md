@@ -57,7 +57,7 @@ flowchart LR
 ### Browser app
 
 - **Two modes** (foundations report section 2): Prep mode holds all editing, generation and approval. Live mode shows
-  only scene, state, mood, fx pads, group faders, skip, thumbs, and Silence. No file pickers live.
+  only scene, state, mood, ambience panel, fx pads (keys 1 to 8), the balance triangle and master volume, skip, thumbs, per-kind suggestions, and Silence. No file pickers live.
 - **Audio engine** on the Web Audio API. One gain bus per layer (music, ambience, fx) into a master bus.
   - Music: two decks (A/B) for crossfades; a queue of the next two tracks from the slot.
   - Ambience: one stream per active soundscape element (typically two to four at once), each with its own gain node so
