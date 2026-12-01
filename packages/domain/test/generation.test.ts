@@ -145,6 +145,22 @@ describe("research cases (asset-reuse report, 2026-12-01)", () => {
     expect(guessCategory("forest ambience at night, no birds", "ambience_bed")).toBe("amb-forest");
     expect(guessCategory("something indescribable")).toBe("other");
   });
+  it("lets an animal named before any place or time decide, also for backgrounds", () => {
+    expect(guessCategory("crickets chirping at night", "ambience_bed")).toBe("animal-insect");
+    expect(guessCategory("horses grazing in a meadow", "ambience_bed")).toBe("animal-horse");
+    expect(guessCategory("horses walking steadily, hoofbeats on a forest path", "ambience_bed")).toBe("animal-horse");
+    expect(guessCategory("horses walking past on a forest path", "fx")).toBe("animal-horse");
+    expect(guessCategory("husky barking and howling", "ambience_spot")).toBe("animal-dog");
+    expect(guessCategory("riders arriving on horseback", "fx")).toBe("animal-horse");
+    expect(guessCategory("travelling on horseback, steady hoofbeats", "ambience_bed")).toBe("animal-horse");
+    expect(guessCategory("a fox calls in the woods", "ambience_spot")).toBe("animal-dog");
+    expect(guessCategory("wolves howling in the wind", "ambience_spot")).toBe("animal-wolf");
+    // A place or time named first stays the subject; animals are detail.
+    expect(guessCategory("forest at night with owls and crickets", "ambience_bed")).toBe("amb-forest");
+    expect(guessCategory("calm waves lapping on a shore with distant gulls", "ambience_bed")).toBe("amb-sea");
+    expect(guessCategory("night camp, horses snorting nearby", "ambience_bed")).toBe("amb-night");
+    expect(guessCategory("several people walking through crunching snow", "fx")).toBe("footsteps");
+  });
   it("no longer reuses the wrong sound", () => {
     expect(ids("fx", "sword unsheathed", [fx("clash", "sword clash")])).toEqual([]);
     expect(ids("fx", "wooden door slam", [fx("metal", "heavy metal door slam")])).toEqual([]);

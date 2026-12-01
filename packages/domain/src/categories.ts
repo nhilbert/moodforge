@@ -71,9 +71,9 @@ export const SOUND_CATEGORIES: readonly SoundCategory[] = [
   c("ghost", "Ghost, spirit, whispers", "CREATURES-ETHEREAL", "ghost spirit spectral wraith whisper whispers whispering haunting moan"),
   c("monster", "Monster: roar, growl", "CREATURES-MONSTER", "monster roar roaring growl beast troll dragon ogre creature"),
   // Animals
-  c("animal-dog", "Dog, hound", "DOGS-BARK", "dog dogs bark barking hound hounds baying yelp"),
+  c("animal-dog", "Dog, hound, fox", "DOGS-BARK", "dog dogs bark barking hound hounds baying yelp husky huskies fox foxes vixen"),
   c("animal-wolf", "Wolf", "ANIMALS-WOLF", "wolf wolves howl howling"),
-  c("animal-horse", "Horse", "HORSE-GENERAL", "horse horses hooves whinny neigh gallop galloping"),
+  c("animal-horse", "Horse", "HORSE-GENERAL", "horse horses hooves hoof hoofbeat hoofbeats horseback rider riders whinny neigh gallop galloping trot trotting"),
   c("animal-bird", "Birds", "BIRDS-GENERAL", "bird birds birdsong crow crows raven owl songbird gull gulls"),
   c("animal-cat", "Cat", "CATS-GENERAL", "cat cats meow purr hiss"),
   c("animal-rodent", "Rats, bats", "ANIMALS-RODENT", "rat rats mouse mice bat bats squeak"),
@@ -93,22 +93,33 @@ export const soundCategory = (id: string | undefined) => (id ? BY_ID.get(id) : u
 
 /**
  * First guess of a category from a description: the category with most word hits; ties go
- * to an ambience category for beds and to a non-ambience category otherwise. "other" when
- * nothing fits. The planner or the GM may override it.
+ * to an ambience category for beds and to a non-ambience category otherwise, and among those to
+ * an animal. "other" when nothing fits. The planner or the GM may override it.
+ *
+ * An animal named before any place or time word is the subject and decides: "crickets chirping
+ * at night" is insects, "horses grazing in a meadow" is horse, also for beds. A place named first
+ * keeps the place: "forest at night with owls and crickets" stays forest.
  */
 export function guessCategory(text: string, kind?: string): string {
   // Negated words ("no birds") say what the sound is not, so they do not count.
   const words = [...new Set(splitNegation(text).positive.split(" ").filter(Boolean))];
   const preferAmb = kind === "ambience_bed";
   let best = "other", bestScore = 0;
+  let animal = "", animalScore = 0, animalAt = Infinity, placeAt = Infinity;
   for (const cat of SOUND_CATEGORIES) {
-    let hits = 0;
-    for (const w of words) if (cat.words.includes(w) || (w.length > 3 && w.endsWith("s") && cat.words.includes(w.slice(0, -1)))) hits++;
+    let hits = 0, first = Infinity;
+    words.forEach((w, i) => {
+      if (cat.words.includes(w) || (w.length > 3 && w.endsWith("s") && cat.words.includes(w.slice(0, -1)))) { hits++; if (i < first) first = i; }
+    });
     if (!hits) continue;
-    const score = hits + (cat.id.startsWith("amb-") === preferAmb ? 0.5 : 0);
+    const isAmb = cat.id.startsWith("amb-"), isAnimal = cat.id.startsWith("animal-");
+    const score = hits + (isAmb === preferAmb ? 0.5 : 0) + (isAnimal ? 0.25 : 0);
     if (score > bestScore) (best = cat.id), (bestScore = score);
+    if (isAmb && first < placeAt) placeAt = first;
+    // The animal named first leads; among animals named at the same word, the better score.
+    if (isAnimal && (first < animalAt || (first === animalAt && score > animalScore))) (animal = cat.id), (animalScore = score), (animalAt = first);
   }
-  return best;
+  return animal && placeAt < Infinity && animalAt < placeAt ? animal : best;
 }
 
 /** Fixed music mood list (research R1: no published standard fits scene use better). */
