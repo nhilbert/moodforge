@@ -43,6 +43,8 @@ export interface Transient {
   toast: { text: string; at: number } | null;
   pinged: Record<string, number>; // element id -> epoch ms of last spot
   flash: { key: number; at: number } | null;
+  /** Progress of a new music take being generated from the live screen. */
+  takeStatus?: string | null;
 }
 
 const LS_KEY = "moodforge.live.v1";
@@ -186,7 +188,15 @@ export class LiveController {
     return { state: "normal", ids: ok(normal?.pins ?? []), mode: normal?.mode ?? "shuffle" };
   }
 
+  /** A track to play next regardless of the slot's order (a new take that just arrived). */
+  private forcedNext: string | null = null;
+
   private choose(): Asset | undefined {
+    if (this.forcedNext) {
+      const f = this.lib.get(this.forcedNext);
+      this.forcedNext = null;
+      if (f?.status === "active") { this.playingOpener = false; return f; }
+    }
     const op = this.pendingOpener;
     this.pendingOpener = null;
     this.playingOpener = false;
@@ -443,13 +453,39 @@ export class LiveController {
     const pad = { key, label, asset_id: assetId };
     sc.pads = [...sc.pads.filter((p) => p.key !== key), pad].sort((a, b) => a.key - b.key);
     void this.engine?.preload([assetId]);
-    const saved = await db.setup.get();
-    const s = saved?.scenes.find((x) => x.id === sc.id);
-    if (saved && s) { s.pads = sc.pads; await db.setup.put(saved); }
+    await this.saveScene(sc.id, (s) => { s.pads = sc.pads; });
     this.toast(`${label} on pad ${key}`);
     this.changed();
-    this.onSetupSaved?.();
     return key;
+  }
+
+  /** Changes one scene in the saved setup the same way as in memory, then lets the app reload it. */
+  private async saveScene(sceneId: string, change: (s: Scene) => void) {
+    const saved = await db.setup.get();
+    const s = saved?.scenes.find((x) => x.id === sceneId);
+    if (saved && s) { change(s); await db.setup.put(saved); }
+    this.onSetupSaved?.();
+  }
+
+  setTakeStatus(text: string | null) { this.t.takeStatus = text; this.changed(false); }
+
+  /**
+   * A new take for the music that plays now: joins the current state's slot of this scene (saved,
+   * so it stays) and crossfades in at once.
+   */
+  async addTake(assetId: string) {
+    const sc = this.current;
+    if (!sc) return;
+    const state = this.s.state === "fight" || this.s.state === "success" ? this.s.state : "normal";
+    const put = (s: Scene) => {
+      let slot = s.slots.find((x) => x.state === state);
+      if (!slot) { slot = { state, pins: [], mode: "shuffle" }; s.slots.push(slot); }
+      if (!slot.pins.includes(assetId)) slot.pins = [...slot.pins, assetId];
+    };
+    put(sc);
+    await this.saveScene(sc.id, put);
+    this.forcedNext = assetId;
+    await this.playNext({ fadeOut: T.nextTrackCrossfade, fadeIn: T.nextTrackCrossfade }, "New take crossfading in");
   }
 
   /** Assets the running background already uses (to leave them out of proposals). */

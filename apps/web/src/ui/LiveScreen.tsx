@@ -9,6 +9,7 @@ import { AmbienceCard } from "./AmbienceCard";
 import { Meter } from "./Meter";
 import { Finder } from "./Finder";
 import { PlaceBar } from "./PlaceBar";
+import { NewTakeButton } from "./NewTake";
 import type { NavSlot } from "../main";
 
 const fmt = (s: number) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
@@ -128,12 +129,14 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
               <div class="t" data-testid="now-playing">{np ? np.title : t.started ? "No music in this slot" : "Not started"}</div>
               <div class="ctr">
                 <button class="ib" onClick={() => void c.skip()} title="Skip (K): fades out, ambience bridges the gap" aria-label="Skip">{I.skip}</button>
+                <NewTakeButton c={c} adventureId={adventureId} />
                 <button class={`ib ${rated > 0 ? "rated" : ""}`} onClick={() => void c.rate(1)} aria-label="More like this" title="More like this">{I.up}</button>
                 <button class={`ib ${rated < 0 ? "rated neg" : ""}`} onClick={() => void c.rate(-1)} aria-label="Less like this" title="Not in this scene again (also skips)">{I.down}</button>
               </div>
               <div class="m">
                 {np && <span class={`badge ${np.vocals && np.vocals !== "none" ? "voice" : ""}`}>{VOCALS[np.vocals ?? "none"]}</span>}
                 {np && <span>{fmt(t.position)} / {fmt(t.duration)}</span>}
+                {t.takeStatus && <span class="take">New take: {t.takeStatus}</span>}
                 {s.state !== "normal" && !sc.slots.find((x) => x.state === s.state)?.pins.length && <span>no {s.state} music, playing normal</span>}
               </div>
               <div class="prog"><i style={{ width: `${t.duration ? (100 * t.position) / t.duration : 0}%` }} /></div>

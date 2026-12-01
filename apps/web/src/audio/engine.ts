@@ -372,7 +372,8 @@ export class AudioEngine {
       if (v.stopped || v.endingSent || !v.duration) continue;
       // Count from where the sound ends, not the file: generated music often ends in silence.
       const end = v.endAt && v.endAt < v.duration ? v.endAt : v.duration;
-      if (end - v.position <= v.leadOut) {
+      // A track shorter than the lead-out would hand over the moment it starts: play half of it first.
+      if (end - v.position <= v.leadOut && v.position >= Math.min(v.leadOut, end / 2)) {
         v.endingSent = true;
         this.emit({ type: "track-ending", assetId: v.assetId });
       }

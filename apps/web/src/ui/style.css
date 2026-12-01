@@ -306,3 +306,9 @@ dialog.ask::backdrop{background:color-mix(in oklab,var(--b-bg) 55%,transparent);
 @media (pointer:coarse){
   .pad kbd,.keys{display:none}
 }
+
+/* New take (ui/NewTake.tsx): the button pulses while the take is generated */
+.ib.busy{animation:take-pulse 1.4s ease-in-out infinite}
+@keyframes take-pulse{50%{opacity:.35}}
+.layer .m .take{color:var(--c-music);font-weight:600}
+@media (prefers-reduced-motion:reduce){.ib.busy{animation:none}}
