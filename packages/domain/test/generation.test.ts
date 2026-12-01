@@ -13,12 +13,21 @@ describe("expandRequest", () => {
   it("splits fight music into one opener and several bed takes", () => {
     const [op, bed] = expandRequest({ kind: "music", state: "fight", description: "Fight in a collapsing mine" });
     expect(op).toMatchObject({ kind: "music", role: "opener", takes: 1, duration_s: 15, vocals: "none" });
-    expect(bed).toMatchObject({ kind: "music", role: "bed", takes: 3, duration_s: 60 });
+    expect(bed).toMatchObject({ kind: "music", role: "bed", takes: 3, duration_s: 240 });
     expect(bed.tags).toContain("state:fight");
   });
-  it("turns success into stingers and keeps normal music as shorter takes", () => {
-    expect(expandRequest({ kind: "music", state: "success", description: "Victory" })[0]).toMatchObject({ kind: "stinger", takes: 2 });
-    expect(expandRequest({ kind: "music", description: "Mine" })[0]).toMatchObject({ kind: "music", takes: 3, duration_s: 60 });
+  it("turns success into stingers; normal and fight takes are 4 minutes by default", () => {
+    expect(expandRequest({ kind: "music", state: "success", description: "Victory" })[0]).toMatchObject({ kind: "stinger", takes: 2, duration_s: 30 });
+    expect(expandRequest({ kind: "music", description: "Mine" })[0]).toMatchObject({ kind: "music", takes: 3, duration_s: 240 });
+  });
+  it("takes the music length per state from the settings, the opener stays 15 s", () => {
+    const lengths = { normal_s: 180, fight_s: 120, success_s: 20 };
+    expect(expandRequest({ kind: "music", description: "Mine" }, lengths)[0].duration_s).toBe(180);
+    const [op, bed] = expandRequest({ kind: "music", state: "fight", description: "Fight" }, lengths);
+    expect([op.duration_s, bed.duration_s]).toEqual([15, 120]);
+    expect(expandRequest({ kind: "music", state: "success", description: "Win" }, lengths)[0].duration_s).toBe(20);
+    // An explicit length on the request still wins
+    expect(expandRequest({ kind: "music", description: "Mine", duration_s: 90 }, lengths)[0].duration_s).toBe(90);
   });
   it("ambience beds always loop and stay within the 30 s limit", () => {
     const [b] = expandRequest({ kind: "ambience_bed", description: "rain", duration_s: 90 });

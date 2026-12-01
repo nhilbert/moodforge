@@ -82,6 +82,7 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
   const gen = new GenerationService(db, lib, generator, {
     rates: cfg.rates,
     budgetCreditsMonth: () => settings.budgetCreditsMonth,
+    musicLengths: () => settings.musicLengths,
     musicConcurrency: cfg.elevenlabs.musicConcurrency,
     sfxConcurrency: cfg.elevenlabs.sfxConcurrency,
     log,

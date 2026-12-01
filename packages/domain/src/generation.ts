@@ -58,11 +58,12 @@ export interface RequestSpec {
 
 /** Starting values; tune by ear. Lengths in seconds. */
 export const REQUEST_DEFAULTS = {
-  music: { duration_s: 60, takes: 3 },
+  /** Music lengths here are the fallback; the GM sets them per state (MusicLengths, settings page). */
+  music: { duration_s: 240, takes: 3 },
   fight_opener: { duration_s: 15, takes: 1 },
-  fight_bed: { duration_s: 60, takes: 3 },
+  fight_bed: { duration_s: 240, takes: 3 },
   stinger: { duration_s: 8, takes: 1 },
-  success_stinger: { duration_s: 8, takes: 2 },
+  success_stinger: { duration_s: 30, takes: 2 },
   /** ElevenLabs sound effects are capped at 30 s; two beds alternate so the loop is not heard. */
   ambience_bed: { duration_s: 30, takes: 2 },
   ambience_spot: { duration_s: 3, takes: 3 },
@@ -78,7 +79,15 @@ export const MUSIC_MAX_S = 300;
 
 const isMusic = (k: AssetKind) => k === "music" || k === "stinger";
 
-export function expandRequest(input: AssetRequestInput): RequestSpec[] {
+/** Length of one music take per state, in seconds (settings page). The fight opener stays 15 s. */
+export interface MusicLengths { normal_s: number; fight_s: number; success_s: number }
+export const DEFAULT_MUSIC_LENGTHS: MusicLengths = {
+  normal_s: REQUEST_DEFAULTS.music.duration_s,
+  fight_s: REQUEST_DEFAULTS.fight_bed.duration_s,
+  success_s: REQUEST_DEFAULTS.success_stinger.duration_s,
+};
+
+export function expandRequest(input: AssetRequestInput, lengths: MusicLengths = DEFAULT_MUSIC_LENGTHS): RequestSpec[] {
   const base = {
     description: input.description.trim(),
     tags: dedupe(input.tags ?? []),
@@ -110,14 +119,14 @@ export function expandRequest(input: AssetRequestInput): RequestSpec[] {
     return [
       // The opener is one take; the takes count applies to the bed that carries the fight.
       make("music", REQUEST_DEFAULTS.fight_opener, { role: "opener", tags, takes: 1, duration_s: REQUEST_DEFAULTS.fight_opener.duration_s, intensity: "high" }),
-      make("music", REQUEST_DEFAULTS.fight_bed, { role: "bed", tags, intensity: isIntensity(input.intensity) ? input.intensity : "mid" }),
+      make("music", { ...REQUEST_DEFAULTS.fight_bed, duration_s: lengths.fight_s }, { role: "bed", tags, intensity: isIntensity(input.intensity) ? input.intensity : "mid" }),
     ];
   }
   if (input.kind === "music" && input.state === "success") {
-    return [make("stinger", REQUEST_DEFAULTS.success_stinger, { tags: withState("success") })];
+    return [make("stinger", { ...REQUEST_DEFAULTS.success_stinger, duration_s: lengths.success_s }, { tags: withState("success") })];
   }
   if (input.kind === "music") {
-    return [make("music", REQUEST_DEFAULTS.music, input.state ? { tags: withState(input.state) } : {})];
+    return [make("music", { ...REQUEST_DEFAULTS.music, duration_s: lengths.normal_s }, input.state ? { tags: withState(input.state) } : {})];
   }
   return [make(input.kind, REQUEST_DEFAULTS[input.kind])];
 }

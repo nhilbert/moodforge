@@ -274,6 +274,20 @@ describe("settings page", () => {
     expect((await api("/api/settings", { method: "PATCH", json: { budget_credits_month: -5 } })).status).toBe(400);
   });
 
+  it("generates music at the lengths set per state", async () => {
+    let s = await api("/api/settings");
+    expect(s.body.music_lengths).toEqual({ normal_s: 240, fight_s: 240, success_s: 30, min_s: 10, max_s: 300 });
+    s = await api("/api/settings", { method: "PATCH", json: { music_lengths: { normal_s: 180, fight_s: 120 } } });
+    expect(s.body.music_lengths).toMatchObject({ normal_s: 180, fight_s: 120, success_s: 30 });
+    expect((await api("/api/settings", { method: "PATCH", json: { music_lengths: { normal_s: 600 } } })).status).toBe(400);
+    const res = await api("/api/requests", { method: "POST", json: { kind: "music", state: "fight", description: "Fight in a mine" } });
+    const [op, bed] = res.body.requests;
+    expect([op.spec.duration_s, bed.spec.duration_s]).toEqual([15, 120]);
+    await app.gen.whenIdle();
+    const lens = fake.calls.filter((c) => c.kind === "music").map((c) => (c.params as { length_ms: number }).length_ms);
+    expect(lens.sort()).toEqual([120000, 120000, 120000, 15000]);
+  });
+
   it("gives new adventures the default setting", async () => {
     await api("/api/settings", { method: "PATCH", json: { defaults: { vocals_default: "wordless", sound: "sparse, northern" } } });
     const text = "The party reaches the old mill by the river. ".repeat(10);

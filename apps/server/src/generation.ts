@@ -4,7 +4,7 @@
 
 import {
   expandRequest, generationPrompt, planRequest, estimateTakeCredits, newId, specKey,
-  type Asset, type AssetRequestInput, type CreditRates, type RequestChoices, type RequestSpec, type RequestPlan,
+  type Asset, type AssetRequestInput, type CreditRates, type MusicLengths, type RequestChoices, type RequestSpec, type RequestPlan,
 } from "@moodforge/domain";
 import type { Db, JobRecord, Lane, RequestRecord, RequestStatus } from "./db";
 import { GenerationError, type AudioGenerator } from "./elevenlabs";
@@ -16,6 +16,8 @@ export interface GenerationOptions {
   budgetCreditsMonth: number | (() => number);
   musicConcurrency: number;
   sfxConcurrency: number;
+  /** Length of one music take per state (settings page); defaults when absent. */
+  musicLengths?: () => MusicLengths;
   maxAttempts?: number;
   /** Backoff in ms before retry n (1-based). */
   backoffMs?: (attempt: number, status?: number) => number;
@@ -85,7 +87,7 @@ export class GenerationService {
   preview(input: AssetRequestInput, choices?: RequestChoices): Preview {
     const library = this.db.assets({ status: "active" });
     const exposure = this.db.exposure(new Date(Date.now() - EXPOSURE_WINDOW_DAYS * 86_400_000).toISOString());
-    const specs = expandRequest(input).map((spec) => ({
+    const specs = expandRequest(input, this.o.musicLengths?.()).map((spec) => ({
       spec,
       plan: planRequest(spec, library, { rates: this.o.rates, exposure, choice: choices?.[specKey(spec)] }),
     }));

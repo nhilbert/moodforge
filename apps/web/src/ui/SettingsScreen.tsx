@@ -67,6 +67,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer }: Props)
 
   const applyServer = () => { setServerUrl(url); setToken(tok); void check(); };
   const run = async (f: () => Promise<void>) => { setErr(null); try { await f(); } catch (e) { setErr(e); } };
+  const saveLength = (k: "normal_s" | "fight_s" | "success_s", secs: number) => run(async () => setCfg(await api.update({ music_lengths: { [k]: secs } })));
   const saveCap = (v: number | null) => run(async () => {
     const c = await api.update({ budget_credits_month: v });
     setCfg(c);
@@ -167,6 +168,19 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer }: Props)
         </section>
       )}
 
+      {cfg && (
+        <section class="card">
+          <h2>Music length</h2>
+          <p class="hint">Length of one generated take, per state. Longer takes repeat less at the table but cost more: music is billed by the minute. The fight opener stays a 15 s crescendo. Applies to music generated from now on.</p>
+          <dl class="form">
+            {([["normal_s", "Normal"], ["fight_s", "Fight"], ["success_s", "Success"]] as const).map(([k, label]) => (
+              <LengthRow key={k} id={`len-${k}`} label={label} secs={cfg.music_lengths[k]} min={cfg.music_lengths.min_s} max={cfg.music_lengths.max_s}
+                perMin={cfg.server.rates.music_per_min} onSave={(v) => void saveLength(k, v)} />
+            ))}
+          </dl>
+        </section>
+      )}
+
       {d && (
         <section class="card">
           <h2>New adventures start with</h2>
@@ -221,4 +235,30 @@ function ConnState({ c }: { c: Conn }) {
   if (c.state === "ok")
     return <span class="ok-text"><Dot ok />Connected{c.h?.auth ? " with token" : ""}</span>;
   return <span class="err-text" role="alert"><Dot ok={false} />{c.msg}{c.state === "offline" ? " Is the server running (npm run server), and is the address right?" : ""}</span>;
+}
+
+/** One music length, typed as m:ss or seconds; saved when it changes and is in range. */
+function LengthRow({ id, label, secs, min, max, perMin, onSave }: { id: string; label: string; secs: number; min: number; max: number; perMin: number; onSave: (s: number) => void }) {
+  const show = (v: number) => `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`;
+  const [text, setText] = useState(show(secs));
+  useEffect(() => setText(show(secs)), [secs]);
+  const parse = (t: string): number | null => {
+    const m = t.trim().match(/^(\d+):([0-5]?\d)$/);
+    const v = m ? +m[1] * 60 + +m[2] : /^\d+$/.test(t.trim()) ? +t.trim() : NaN;
+    return Number.isFinite(v) ? v : null;
+  };
+  const v = parse(text);
+  const ok = v !== null && v >= min && v <= max;
+  return (
+    <>
+      <dt><label for={id}>{label}</label></dt>
+      <dd class="inl">
+        <input id={id} type="text" inputMode="numeric" value={text} style={{ width: "5.5em" }} aria-invalid={!ok}
+          onInput={(e) => setText((e.target as HTMLInputElement).value)}
+          onChange={() => { if (ok && v !== secs) onSave(v!); }} />
+        <span>min:s</span>
+        <span class="hint">{ok ? `≈ ${Math.round((v! / 60) * perMin).toLocaleString("en")} credits per take` : `between ${show(min)} and ${show(max)}`}</span>
+      </dd>
+    </>
+  );
 }

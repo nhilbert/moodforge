@@ -240,6 +240,7 @@ export async function syncPlays(lib: Library): Promise<number> {
 export interface ServerSettings {
   budget: { credits_month: number; source: "app" | "env"; env_credits_month: number };
   defaults: AdventureSetting;
+  music_lengths: { normal_s: number; fight_s: number; success_s: number; min_s: number; max_s: number };
   server: {
     storage: { kind: "local" | "s3"; where: string };
     elevenlabs: { key: boolean; music_model: string; sfx_model: string };
@@ -251,7 +252,7 @@ export interface Usage { month: string; spent: number; reserved: number; cap: nu
 
 export const settings = {
   get: () => call<ServerSettings>("/api/settings"),
-  update: (patch: { budget_credits_month?: number | null; defaults?: Partial<AdventureSetting> }) =>
+  update: (patch: { budget_credits_month?: number | null; defaults?: Partial<AdventureSetting>; music_lengths?: { normal_s?: number; fight_s?: number; success_s?: number } }) =>
     call<ServerSettings>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
   usage: () => call<Usage>("/api/usage"),
 };
