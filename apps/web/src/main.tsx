@@ -22,7 +22,8 @@ const ctrl = new LiveController(lib);
 (window as unknown as { moodforge: unknown }).moodforge = { lib, ctrl, encodeWav };
 
 /** Renders the shared top bar; a screen adds its own actions as children. */
-export type NavSlot = (actions?: ComponentChildren) => preact.JSX.Element;
+/** The app bar with the screen's own actions; `sub` replaces its second line (session time on the live screen). */
+export type NavSlot = (actions?: ComponentChildren, sub?: string) => preact.JSX.Element;
 
 function App() {
   const [setup, setSetup] = useState<db.Setup | null>(null);
@@ -49,7 +50,7 @@ function App() {
     return () => window.removeEventListener("moodforge:nav", go);
   }, []);
   // The server state in the top bar; checked again whenever a preparation screen opens.
-  useEffect(() => { if (screen !== "live") void health().then(setSrv); }, [screen]);
+  useEffect(() => { void health().then(setSrv); }, [screen]);
 
   const save = async (s: db.Setup) => {
     await db.setup.put(s);
@@ -59,9 +60,10 @@ function App() {
 
   if (!setup) return null;
   const toLive = () => { setScreen("live"); void ctrl.reloadAmbience(); };
-  const title = setup.scenes.length ? `Live: ${setup.name}, ${setup.scenes.length} scene${setup.scenes.length === 1 ? "" : "s"}` : "No scenes loaded";
-  const nav: NavSlot = (actions) => (
-    <Nav screen={screen as Screen} title={title} srv={srv} onNav={setScreen} onLive={toLive}>{actions}</Nav>
+  const loaded = setup.scenes.length ? `${setup.scenes.length} scene${setup.scenes.length === 1 ? "" : "s"} loaded` : "No scenes loaded";
+  const nav: NavSlot = (actions, sub) => (
+    <Nav screen={screen} title={setup.scenes.length ? setup.name : "moodforge"} sub={sub ?? loaded} srv={srv}
+      onNav={(s) => (s === "live" ? toLive() : setScreen(s))}>{actions}</Nav>
   );
   if (screen === "prep")
     return <PrepScreen lib={lib} setup={setup} save={save} nav={nav} onManual={() => setScreen("setup")}
@@ -69,7 +71,7 @@ function App() {
   if (screen === "setup") return <ScenesScreen lib={lib} setup={setup} save={save} nav={nav} srv={srv ?? null} />;
   if (screen === "settings")
     return <>{nav()}<SettingsScreen lib={lib} setup={setup} save={save} persisted={persisted} onServer={setSrv} /></>;
-  return <LiveScreen c={ctrl} setupName={setup.name} adventureId={setup.adventure_id} onSetup={() => setScreen("prep")} />;
+  return <LiveScreen c={ctrl} nav={nav} adventureId={setup.adventure_id} onSetup={() => setScreen("prep")} />;
 }
 
 render(<><App /><ConfirmHost /></>, document.getElementById("app")!);

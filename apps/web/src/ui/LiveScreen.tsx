@@ -8,11 +8,14 @@ import { padIcon } from "./icons";
 import { AmbienceCard } from "./AmbienceCard";
 import { Meter } from "./Meter";
 import { Finder } from "./Finder";
+import { PlaceBar } from "./PlaceBar";
+import type { NavSlot } from "../main";
 
 const fmt = (s: number) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const fmtH = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
 const VOCALS: Record<string, string> = { none: "Instrumental", wordless: "Wordless choir", lyrics: "Lyrics" };
 const STATES: GameState[] = ["normal", "fight", "success"];
+const PAGES = ["Ambience", "Balance", "Sounds"];
 
 const I = {
   skip: <svg class="ico fill" viewBox="0 0 24 24"><path d="M5 5l9 7-9 7zM16 5h3v14h-3z" /></svg>,
@@ -20,10 +23,36 @@ const I = {
   down: <svg class="ico" viewBox="0 0 24 24" style="transform:rotate(180deg)"><path d="M7 10v12" /><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" /></svg>,
 };
 
-export function LiveScreen({ c, setupName, adventureId, onSetup }: { c: LiveController; setupName: string; adventureId?: string; onSetup: () => void }) {
+export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController; nav: NavSlot; adventureId?: string; onSetup: () => void }) {
   const [, force] = useState(0);
   const [moodOpen, setMoodOpen] = useState(false);
   const [sessionStart] = useState(Date.now());
+  // Phone and tablet: which of the three pages shows (0 ambience, 1 balance, 2 sounds); starts on balance.
+  const [page, setPage] = useState(1);
+  const pagesRef = useRef<HTMLDivElement>(null);
+  const showPage = (i: number) => {
+    const el = pagesRef.current;
+    if (el && el.scrollWidth > el.clientWidth + 4) el.scrollTo({ left: i * el.clientWidth, behavior: "smooth" });
+    else if (i === 0) document.getElementById("amb-add")?.closest(".amb")?.scrollIntoView({ block: "nearest" });
+    setPage(i);
+  };
+  const onPagesScroll = () => {
+    const el = pagesRef.current;
+    if (el && el.clientWidth) setPage(Math.round(el.scrollLeft / el.clientWidth));
+  };
+  useEffect(() => {
+    const el = pagesRef.current;
+    if (el && el.scrollWidth > el.clientWidth + 4) el.scrollLeft = el.clientWidth; // start on balance
+  }, [c.current?.id]);
+  // Keep the screen on during a session: a locked phone stops the browser's audio.
+  useEffect(() => {
+    if (!c.t.started || !("wakeLock" in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    const take = () => { if (document.visibilityState === "visible") navigator.wakeLock.request("screen").then((l) => { lock = l; }, () => undefined); };
+    take();
+    document.addEventListener("visibilitychange", take);
+    return () => { document.removeEventListener("visibilitychange", take); void lock?.release(); };
+  }, [c.t.started]);
   useEffect(() => c.subscribe(() => force((n) => n + 1)), [c]);
 
   // Keyboard: 1-8 pads, N/F/S state, K skip, A add an ambience part, Space next scene, Esc silence.
@@ -39,7 +68,7 @@ export function LiveScreen({ c, setupName, adventureId, onSetup }: { c: LiveCont
       if (k >= "1" && k <= "8") void c.pad(+k);
       else if (k === "n" || k === "f" || k === "s") void c.setState(({ n: "normal", f: "fight", s: "success" } as const)[k]);
       else if (k === "k") void c.skip();
-      else if (k === "a") { e.preventDefault(); document.getElementById("amb-add")?.focus(); }
+      else if (k === "a") { e.preventDefault(); showPage(0); document.getElementById("amb-add")?.focus(); }
       else if (k === "escape") c.silence();
       else if (k === " " && !t.closest("button") && (t as HTMLInputElement).type !== "range") { e.preventDefault(); void c.nextScene(); }
     };
@@ -60,6 +89,7 @@ export function LiveScreen({ c, setupName, adventureId, onSetup }: { c: LiveCont
   if (!sc) {
     return (
       <div class="vB" style={{ "--mood": mood }}>
+        {nav()}
         <div class="gate"><div class="box">
           <h3>No scenes yet</h3>
           <p>Import your own music and sounds in Setup, or build the test-tone demo there.</p>
@@ -74,33 +104,15 @@ export function LiveScreen({ c, setupName, adventureId, onSetup }: { c: LiveCont
 
   return (
     <div class="vB" style={{ "--mood": mood }}>
-      <div class="topbar">
-        <div class="ttl"><b>{setupName}</b>Session · {fmtH(now - sessionStart)}</div>
-        <div class="scenes" style={{ "--n": Math.max(1, c.scenes.length) }}>
-          {c.scenes.map((x, i) => {
-            // Planned adventures are places with routes, not a sequence: mark the ways from here.
-            const routes = c.scenes[idx]?.routes;
-            const way = !!routes?.length && routes.includes(x.id);
-            const next = !routes?.length && i === idx + 1;
-            return (
-              <button key={x.id} class={`sc ${i === idx ? "on" : ""} ${next || way ? "next" : ""}`} onClick={() => void c.setScene(x.id)}>
-                <span>{i === idx ? "Now" : way ? "Way from here" : next ? "Next · Space" : routes?.length ? "Place" : `Scene ${i + 1}`}</span><b>{x.name}</b>
-              </button>
-            );
-          })}
-        </div>
-        <div class="topright">
-          <span class="pill" title="Files stored in this browser"><span class="dot" />{c.lib.size} files local</span>
-          {t.silenced
-            ? <button class="pill silence on btn" onClick={() => void c.resumeFromSilence()} title="Bring sound back">{t.silenced === 1 ? "Fading · Resume" : "Stopped · Resume"}</button>
-            : <button class="pill silence btn" onClick={() => c.silence()} title="Fade everything out (Esc). Press twice to stop.">Silence</button>}
-          <button class="pill btn" onClick={onSetup}>Prep</button>
-        </div>
-      </div>
+      {nav(
+        t.silenced
+          ? <button class="pill silence on btn" onClick={() => void c.resumeFromSilence()} title="Bring sound back">{t.silenced === 1 ? "Fading · Resume" : "Stopped · Resume"}</button>
+          : <button class="pill silence btn" onClick={() => c.silence()} title="Fade everything out (Esc). Press twice to stop.">Silence</button>,
+        `${sc.name} · ${fmtH(now - sessionStart)}`,
+      )}
 
       <div class="body">
-        <AmbienceCard c={c} adventureId={adventureId} searchId="amb-add" />
-        <div class="center">
+        <div class="pin">
           <section class="hero">
             <div class="hrow"><span class="eye">{sc.summary}</span><button class="moodbtn" onClick={() => setMoodOpen(!moodOpen)}>{s.mood} ▾</button></div>
             <h2>{sc.name}</h2>
@@ -141,21 +153,36 @@ export function LiveScreen({ c, setupName, adventureId, onSetup }: { c: LiveCont
               </span>
             )}
           </div>
-          <Mixer c={c} levels={lv} />
         </div>
 
-        <div class="card fill side">
-          <div class="side-h">Sounds</div>
-          <div class="sbody"><Sounds c={c} adventureId={adventureId} /></div>
+        {/* Phone and tablet: three pages to swipe; desktop: the pages are the side columns and the balance */}
+        <div class="pagetabs" role="tablist">
+          {PAGES.map((name, i) => (
+            <button key={name} role="tab" aria-selected={page === i} class={page === i ? "on" : ""} onClick={() => showPage(i)}>
+              {name}{i === 0 && scape ? <small> {scape.elements.filter((e) => c.elementOn(e)).length}/{scape.elements.length}</small> : null}
+            </button>
+          ))}
+        </div>
+        <div class="pages" ref={pagesRef} onScroll={onPagesScroll}>
+          <section class="lpage p-amb"><AmbienceCard c={c} adventureId={adventureId} searchId="amb-add" /></section>
+          <section class="lpage p-bal"><Mixer c={c} levels={lv} /></section>
+          <section class="lpage p-fx">
+            <div class="card fill side">
+              <div class="side-h">Sounds</div>
+              <div class="sbody"><Sounds c={c} adventureId={adventureId} /></div>
+            </div>
+          </section>
         </div>
       </div>
+
+      <PlaceBar c={c} />
 
       {!t.started && (
         <div class="gate"><div class="box">
           <h3>{sc.name}</h3>
           <p>The browser plays sound only after a click. Starting fades in the scene's music and ambience.</p>
           <button class="big" data-testid="start" onClick={() => void c.start()}>Start session</button>
-          <p>Keys: <kbd>1</kbd>–<kbd>8</kbd> sounds · <kbd>N</kbd> <kbd>F</kbd> <kbd>S</kbd> state · <kbd>K</kbd> skip · <kbd>A</kbd> add ambience · <kbd>Space</kbd> next scene · <kbd>Esc</kbd> silence</p>
+          <p class="keys">Keys: <kbd>1</kbd>–<kbd>8</kbd> sounds · <kbd>N</kbd> <kbd>F</kbd> <kbd>S</kbd> state · <kbd>K</kbd> skip · <kbd>A</kbd> add ambience · <kbd>Space</kbd> next scene · <kbd>Esc</kbd> silence</p>
         </div></div>
       )}
       <div class={`toast ${t.toast && now - t.toast.at < 1800 ? "on" : ""}`}>{t.toast?.text}</div>

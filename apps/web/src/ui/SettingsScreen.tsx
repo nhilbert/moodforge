@@ -107,7 +107,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer }: Props)
           <dd>
             <input id="srv-url" type="url" placeholder={`same as this page (${location.origin})`} value={url}
               onInput={(e) => setUrl((e.target as HTMLInputElement).value)} />
-            <span class="hint">Leave empty when the server also serves this app (mood.nhilbert.de, or npm run dev with npm run server).</span>
+            <span class="hint">Leave empty when the server also serves this app (moodforge.nhilbert.de, or npm run dev with npm run server).</span>
           </dd>
           <dt><label for="srv-tok">Token</label></dt>
           <dd>

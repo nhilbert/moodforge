@@ -29,7 +29,7 @@ export function AmbienceCard({ c, adventureId, searchId }: { c: LiveController; 
         {!scape?.elements.length && <p class="foot">No parts in this background. Add one below.</p>}
       </div>
 
-      <Finder c={c} kind="ambience" adventureId={adventureId} inputId={searchId} placeholder="Add a part, e.g. rain (A)" />
+      <Finder c={c} kind="ambience" adventureId={adventureId} inputId={searchId} placeholder={matchMedia("(pointer: coarse)").matches ? "Add a part, e.g. rain" : "Add a part, e.g. rain (A)"} />
     </div>
   );
 }

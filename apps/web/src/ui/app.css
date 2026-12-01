@@ -1,13 +1,20 @@
 /* Shared parts of the preparation screens (Adventure, Scenes, Settings): top bar, page,
    cards, form rows, buttons, banners. Same tokens, radii and type as the live screen. */
 
-.nav{display:grid;grid-template-columns:minmax(0,auto) auto minmax(0,1fr);gap:16px;align-items:center;padding:10px 16px;flex:none}
-.nav .ttl{font-size:.78rem;color:var(--b-dim);line-height:1.25;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:32ch}
-.nav .ttl b{display:block;color:var(--b-fg);font-size:.9rem}
+/* App bar (ui/Nav.tsx), the same on every screen */
+.nav{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:16px;align-items:center;padding:10px 16px;flex:none;border-bottom:1px solid var(--b-line)}
+.nav .menu-btn{display:none;border:1px solid var(--b-line);background:var(--b-card);border-radius:10px;width:40px;height:38px;font-size:1.1rem;padding:0}
+.nav .ttl{font-size:.78rem;color:var(--b-dim);line-height:1.25;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav .ttl b{display:block;color:var(--b-fg);font-size:.92rem;overflow:hidden;text-overflow:ellipsis}
 .nav .tabs{display:inline-flex;border:1px solid var(--b-line);background:var(--b-card);border-radius:999px;padding:3px;gap:2px}
-.nav .tabs button{border:0;background:transparent;border-radius:999px;padding:5px 14px;font-weight:700;font-size:.86rem;color:var(--b-dim)}
+.nav .tabs button{border:0;background:transparent;border-radius:999px;padding:6px 15px;font-weight:700;font-size:.88rem;color:var(--b-dim);white-space:nowrap}
 .nav .tabs button.on{background:var(--b-fg);color:var(--b-bg)}
-.nav .topright{justify-content:flex-end;flex-wrap:wrap}
+.nav .tabs button.play:not(.on){color:var(--b-fg)}
+.nav .topright{display:flex;gap:8px;align-items:center;justify-content:flex-end}
+.nav-menu{position:absolute;z-index:40;top:calc(100% + 4px);left:10px;right:10px;background:var(--b-card);border:1px solid var(--b-line);border-radius:14px;padding:10px;display:grid;gap:10px;box-shadow:0 14px 36px rgb(0 0 0 / .35)}
+.nav-menu .tabs{display:grid;border:0;padding:0;background:transparent;gap:4px}
+.nav-menu .tabs button{text-align:left;border-radius:10px;padding:11px 14px;font-size:1rem}
+.nav-menu .pill{justify-self:start}
 .pill.s-ok .dot{background:#3aa66b}.pill.s-bad .dot{background:#c2412d}.pill.s-bad{color:#c2412d;border-color:color-mix(in oklab,#c2412d 50%,var(--b-line))}
 .pill.play{background:var(--b-fg);color:var(--b-bg);border-color:var(--b-fg);font-weight:800}
 
@@ -58,7 +65,7 @@
 .banner.err{border-color:#c2412d;color:#c2412d;background:color-mix(in oklab,#c2412d 6%,var(--b-card))}
 .banner .sp{flex:1}
 
-@media (max-width:800px){.nav{grid-template-columns:1fr}.nav .topright{justify-content:flex-start}.form{grid-template-columns:1fr;gap:4px 0}.form dt{margin-top:8px}}
+@media (max-width:800px){.form{grid-template-columns:1fr;gap:4px 0}.form dt{margin-top:8px}}
 .page .card.empty .hint{margin:0 auto 14px}
 .form dd>select{justify-self:start}.form textarea{max-width:640px}
 
@@ -149,3 +156,11 @@
 @media (max-width:1100px){.sv .cols{grid-template-columns:1fr 1fr}.sv .sleft{grid-column:1/-1}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:700px){.sv .cols{grid-template-columns:1fr}}
 .dt.nested{border-top:1px solid var(--b-line);padding-top:10px;margin-top:4px}
+
+@media (max-width:860px){
+  .nav{grid-template-columns:auto minmax(0,1fr) auto;gap:10px;padding:8px 10px}
+  .nav .menu-btn{display:block}
+  .nav .nav-tabs{display:none}
+  .nav .srv .lbl{display:none}
+  .nav .srv{padding:6px 9px}
+}

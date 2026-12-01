@@ -34,7 +34,7 @@ try {
   await page.screenshot({ path: path.join(out, "setup.png"), fullPage: true });
   await page.getByRole("tab", { name: "Scenes" }).click();
   await page.screenshot({ path: path.join(out, "scenes.png"), fullPage: true });
-  await page.getByRole("button", { name: "Play ▸" }).click();
+  await page.getByRole("tab", { name: "▸ Play" }).click();
   await page.getByTestId("start").click();
   // Loudest of 8 readings over ~400 ms: one analyser window is only ~46 ms, and the test
   // tones (gated murmur, sparse spots) have quiet moments.

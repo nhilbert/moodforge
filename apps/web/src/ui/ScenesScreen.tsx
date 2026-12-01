@@ -233,7 +233,7 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
           </div>
         )}
 
-        <div class="col sdetail">{sc && !creating ? <Detail c={ctx} /> : <p class="muted">Pick how the new scene starts on the left.</p>}</div>
+        <div class="col sdetail">{sc && !creating ? <Detail c={ctx} /> : <p class="muted">Pick how the new scene starts: a type, a copy, or empty.</p>}</div>
       </div>
     </div>
   );
