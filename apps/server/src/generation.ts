@@ -12,7 +12,8 @@ import type { LibraryService } from "./library";
 
 export interface GenerationOptions {
   rates: CreditRates;
-  budgetCreditsMonth: number;
+  /** Monthly credit cap, 0 = none; a function when it can change at run time (settings page). */
+  budgetCreditsMonth: number | (() => number);
   musicConcurrency: number;
   sfxConcurrency: number;
   maxAttempts?: number;
@@ -58,6 +59,11 @@ export class GenerationService {
     private readonly o: GenerationOptions,
   ) {}
 
+  private get cap(): number {
+    const b = this.o.budgetCreditsMonth;
+    return typeof b === "function" ? b() : b;
+  }
+
   start() {
     const n = this.db.requeueRunning();
     if (n) this.o.log?.(`requeued ${n} interrupted job(s)`);
@@ -87,7 +93,7 @@ export class GenerationService {
     return {
       specs,
       estimated_credits: specs.reduce((s, x) => s + x.plan.estimated_credits, 0),
-      budget: { cap: this.o.budgetCreditsMonth, spent: u.spent, reserved: u.reserved },
+      budget: { cap: this.cap, spent: u.spent, reserved: u.reserved },
     };
   }
 
@@ -98,7 +104,7 @@ export class GenerationService {
    */
   submit(input: AssetRequestInput, choices?: RequestChoices): { group_id: string; requests: RequestView[]; estimated_credits: number } {
     const p = this.preview(input, choices);
-    const cap = this.o.budgetCreditsMonth;
+    const cap = this.cap;
     if (cap > 0 && p.estimated_credits > 0) {
       const left = cap - p.budget.spent - p.budget.reserved;
       if (p.estimated_credits > left) throw new BudgetError(p.estimated_credits, left);
@@ -147,7 +153,7 @@ export class GenerationService {
     const r = this.db.request(requestId);
     if (!r) return undefined;
     const cost = estimateTakeCredits(r.spec, this.o.rates);
-    const cap = this.o.budgetCreditsMonth;
+    const cap = this.cap;
     if (cap > 0) {
       const u = this.db.usage(month());
       if (cost > cap - u.spent - u.reserved) throw new BudgetError(cost, cap - u.spent - u.reserved);

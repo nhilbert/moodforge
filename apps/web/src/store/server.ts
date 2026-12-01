@@ -7,6 +7,7 @@ import type { Library } from "./library";
 import * as db from "./db";
 
 const TOKEN_KEY = "moodforge.server.token";
+const URL_KEY = "moodforge.server.url";
 
 export interface Health { ok: boolean; storage: string; generator: boolean; auth: boolean; planner?: { provider: string; model: string } | null }
 
@@ -41,9 +42,19 @@ export function setToken(t: string) {
   try { localStorage.setItem(TOKEN_KEY, t.trim()); } catch { /* private mode */ }
 }
 
+/** Server address from the settings page; empty means the origin this app was loaded from. */
+export function serverUrl(): string {
+  try { return localStorage.getItem(URL_KEY) ?? ""; } catch { return ""; }
+}
+export function setServerUrl(u: string) {
+  try { localStorage.setItem(URL_KEY, u.trim().replace(/\/+$/, "")); } catch { /* private mode */ }
+}
+/** Absolute or same-origin URL for a server path (also for the /files links the server returns). */
+export const at = (path: string) => (/^https?:/.test(path) ? path : serverUrl() + path);
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const t = token();
-  const res = await fetch(path, {
+  const res = await fetch(at(path), {
     ...init,
     headers: { ...(init.body ? { "content-type": "application/json" } : {}), ...(t ? { authorization: `Bearer ${t}` } : {}) },
   });
@@ -54,7 +65,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export async function health(): Promise<Health | null> {
   try {
-    const res = await fetch("/api/health", { signal: AbortSignal.timeout(2000) });
+    const res = await fetch(at("/api/health"), { signal: AbortSignal.timeout(2000) });
     if (!res.ok || !(res.headers.get("content-type") ?? "").includes("json")) return null;
     return (await res.json()) as Health;
   } catch {
@@ -66,7 +77,7 @@ export const preview = (input: AssetRequestInput, choices?: RequestChoices) =>
   call<Preview>("/api/match", { method: "POST", body: JSON.stringify({ ...input, choices }) });
 
 /** Time-limited URL of a library file on the server (for listening before choosing). */
-export const fileUrl = async (assetId: string) => (await call<{ url: string }>(`/api/assets/${assetId}/url`)).url;
+export const fileUrl = async (assetId: string) => at((await call<{ url: string }>(`/api/assets/${assetId}/url`)).url);
 
 const DONE = new Set(["matched", "ready", "failed", "proposed"]);
 
@@ -106,7 +117,7 @@ export async function download(lib: Library, a: Asset): Promise<Asset> {
   const local = lib.all().find((x) => x.sha256 && x.sha256 === a.sha256);
   if (local) return local;
   const { url } = await call<{ url: string }>(`/api/assets/${a.id}/url`);
-  const res = await fetch(url);
+  const res = await fetch(at(url));
   if (!res.ok) throw new Error(`download failed (${res.status})`);
   const blob = await res.blob();
   return lib.add(blob, a.kind as AssetKind, a.title, a.source, {
@@ -146,7 +157,7 @@ export const adventures = {
   get: (id: string) => call<One>(`/api/adventures/${id}`).then((r) => r.adventure),
   async create(body: Blob | string, filename: string): Promise<AdventureView> {
     const t = token();
-    const res = await fetch(`/api/adventures?filename=${encodeURIComponent(filename)}`, {
+    const res = await fetch(at(`/api/adventures?filename=${encodeURIComponent(filename)}`), {
       method: "POST", body, headers: t ? { authorization: `Bearer ${t}` } : {},
     });
     const b = await res.json().catch(() => ({}));
@@ -166,7 +177,7 @@ export const adventures = {
 };
 
 /** Server URL to listen to an asset that is not stored locally yet. */
-export const assetUrl = (id: string) => call<{ url: string }>(`/api/assets/${id}/url`).then((r) => r.url);
+export const assetUrl = (id: string) => call<{ url: string }>(`/api/assets/${id}/url`).then((r) => at(r.url));
 const SYNC_KEY = "moodforge.server.playsSyncedUntil";
 
 /**
@@ -186,3 +197,24 @@ export async function syncPlays(lib: Library): Promise<number> {
   try { localStorage.setItem(SYNC_KEY, String(last)); } catch { /* private mode */ }
   return plays.length;
 }
+
+// ---------- settings page ----------
+
+export interface ServerSettings {
+  budget: { credits_month: number; source: "app" | "env"; env_credits_month: number };
+  defaults: AdventureSetting;
+  server: {
+    storage: { kind: "local" | "s3"; where: string };
+    elevenlabs: { key: boolean; music_model: string; sfx_model: string };
+    anthropic: { key: boolean; planner: "anthropic" | "recorded" | "none"; model: string | null; effort: string };
+    rates: { music_per_min: number; sfx_per_s: number };
+  };
+}
+export interface Usage { month: string; spent: number; reserved: number; cap: number; left: number | null }
+
+export const settings = {
+  get: () => call<ServerSettings>("/api/settings"),
+  update: (patch: { budget_credits_month?: number | null; defaults?: Partial<AdventureSetting> }) =>
+    call<ServerSettings>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
+  usage: () => call<Usage>("/api/usage"),
+};

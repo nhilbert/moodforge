@@ -1,0 +1,224 @@
+// Settings: the library server (address, token), what the server has configured (keys,
+// storage, planner), the monthly credit budget, defaults for new adventures, and this
+// browser's own storage. Keys are never entered here: they stay in the server's .env.
+
+import { useEffect, useState } from "preact/hooks";
+import type { AdventureSetting } from "@moodforge/domain";
+import type { Library } from "../store/library";
+import type { Setup } from "../store/db";
+import { buildDemo } from "../store/demo";
+import { health, serverUrl, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
+import { ask } from "./Confirm";
+
+interface Props {
+  lib: Library;
+  setup: Setup;
+  save: (s: Setup) => Promise<void>;
+  persisted: boolean | null;
+  /** Re-check the server after the address or token changed. */
+  onServer: (h: Health | null) => void;
+}
+
+const fmt = (n: number) => n.toLocaleString("en-US");
+const mb = (b: number) => `${(b / 1024 / 1024).toFixed(b > 100 * 1024 * 1024 ? 0 : 1)} MB`;
+
+type Conn = { state: "idle" | "checking" | "ok" | "offline" | "auth" | "error"; h?: Health; msg?: string };
+
+export function SettingsScreen({ lib, setup, save, persisted, onServer }: Props) {
+  const [url, setUrl] = useState(serverUrl());
+  const [tok, setTok] = useState(token());
+  const [showTok, setShowTok] = useState(false);
+  const [conn, setConn] = useState<Conn>({ state: "idle" });
+  const [cfg, setCfg] = useState<ServerSettings | null>(null);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  const [cap, setCap] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [estimate, setEstimate] = useState<{ usage?: number; quota?: number } | null>(null);
+  const [, force] = useState(0);
+  useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
+
+  const check = async () => {
+    setConn({ state: "checking" });
+    setErr(null);
+    const h = await health();
+    onServer(h);
+    if (!h) {
+      setCfg(null);
+      setConn({ state: "offline", msg: url ? `Nothing answers at ${url}.` : "Nothing answers at this page's address." });
+      return;
+    }
+    try {
+      const [c, u] = await Promise.all([api.get(), api.usage()]);
+      setCfg(c);
+      setUsage(u);
+      setCap(String(c.budget.credits_month));
+      setConn({ state: "ok", h });
+    } catch (e) {
+      const m = (e as Error).message;
+      setCfg(null);
+      setConn(/token/i.test(m) ? { state: "auth", msg: tok ? "The server refuses this token." : "The server needs a token." } : { state: "error", msg: m });
+    }
+  };
+  useEffect(() => {
+    void check();
+    void navigator.storage?.estimate?.().then(setEstimate).catch(() => undefined);
+  }, []);
+
+  const applyServer = () => { setServerUrl(url); setToken(tok); void check(); };
+  const run = async (f: () => Promise<void>) => { setErr(null); try { await f(); } catch (e) { setErr((e as Error).message); } };
+  const saveCap = (v: number | null) => run(async () => {
+    const c = await api.update({ budget_credits_month: v });
+    setCfg(c);
+    setCap(String(c.budget.credits_month));
+    setUsage(await api.usage());
+  });
+  const saveDefaults = (p: Partial<AdventureSetting>) => run(async () => setCfg(await api.update({ defaults: p })));
+
+  const demo = async () => {
+    if (setup.scenes.length && !(await ask({ title: "Replace the current scenes with the test-tone demo?", body: ["Imported files stay in storage."], ok: "Replace" }))) return;
+    setBusy("Rendering test tones… 0%");
+    try {
+      const d = await buildDemo(lib, (done, total) => setBusy(`Rendering test tones… ${Math.round((100 * done) / total)}%`));
+      await save(d);
+    } finally { setBusy(null); }
+  };
+  const clear = async () => {
+    if (!(await ask({ title: "Delete everything stored in this browser?", body: ["All scenes and all sound files in this browser are removed. The library on the server is not touched.", "This cannot be undone."], ok: "Delete all", danger: true }))) return;
+    await lib.clear();
+    await save({ id: "current", name: "My adventure", scenes: [] });
+  };
+
+  const s = cfg?.server;
+  const d = cfg?.defaults;
+  const left = usage && usage.cap ? Math.max(0, usage.cap - usage.spent - usage.reserved) : null;
+
+  return (
+    <div class="page settings">
+      <h1>Settings</h1>
+      {err && <div class="banner err" role="alert">{err}<button class="lnk" onClick={() => setErr(null)}>Dismiss</button></div>}
+
+      <section class="card">
+        <h2>Library server</h2>
+        <p class="hint">Planning, generation and the shared library run on the server. Sounds you play are copied into this browser first, so play never waits for the network.</p>
+        <dl class="form">
+          <dt><label for="srv-url">Address</label></dt>
+          <dd>
+            <input id="srv-url" type="url" placeholder={`same as this page (${location.origin})`} value={url}
+              onInput={(e) => setUrl((e.target as HTMLInputElement).value)} />
+            <span class="hint">Leave empty when the server also serves this app (mood.nhilbert.de, or npm run dev with npm run server).</span>
+          </dd>
+          <dt><label for="srv-tok">Token</label></dt>
+          <dd>
+            <span class="inl">
+              <input id="srv-tok" {...{ type: showTok ? "text" : "password" } as { type: "text" }} autocomplete="off" value={tok} placeholder="MOODFORGE_TOKEN from the server's .env"
+                onInput={(e) => setTok((e.target as HTMLInputElement).value)} />
+              <button class="btn" onClick={() => setShowTok(!showTok)}>{showTok ? "Hide" : "Show"}</button>
+            </span>
+            <span class="hint">Stored in this browser only. Needed when the server is not on this computer.</span>
+          </dd>
+          <dt />
+          <dd class="inl">
+            <button class="btn pri" onClick={applyServer} disabled={conn.state === "checking"}>Save and check</button>
+            <ConnState c={conn} />
+          </dd>
+        </dl>
+      </section>
+
+      {s && (
+        <section class="card">
+          <h2>On the server</h2>
+          <p class="hint">Keys are set in the server's <code>.env</code> and never leave it. Change them there and restart the server.</p>
+          <dl class="form status">
+            <dt>Sound generation</dt>
+            <dd><Dot ok={s.elevenlabs.key} />{s.elevenlabs.key ? `ElevenLabs key set · ${s.elevenlabs.music_model}, ${s.elevenlabs.sfx_model}` : <>Off: no <code>ELEVENLABS_API_KEY</code>. Only sounds already in the library can be used.</>}</dd>
+            <dt>Adventure planner</dt>
+            <dd><Dot ok={s.anthropic.planner !== "none"} />{s.anthropic.planner === "anthropic" ? `Anthropic key set · ${s.anthropic.model}, effort ${s.anthropic.effort}`
+              : s.anthropic.planner === "recorded" ? "Replays a recorded plan (free, for trying the screens)"
+              : <>Off: no <code>ANTHROPIC_API_KEY</code>. Scenes can still be built by hand.</>}</dd>
+            <dt>Library storage</dt>
+            <dd><Dot ok />{s.storage.kind === "s3" ? `Amazon S3 · ${s.storage.where}` : "Files on the server's disk"}</dd>
+            <dt>Cost estimate</dt>
+            <dd>{fmt(s.rates.music_per_min)} credits per minute of music (estimate), {s.rates.sfx_per_s} per second of sound</dd>
+          </dl>
+        </section>
+      )}
+
+      {cfg && usage && (
+        <section class="card">
+          <h2>Budget</h2>
+          <p class="hint">Generation stops before a request would go over the monthly cap. Reused library sounds cost nothing.</p>
+          <div class="meter">
+            <div class="mbar"><i style={{ width: `${usage.cap ? Math.min(100, (100 * (usage.spent + usage.reserved)) / usage.cap) : 0}%` }} /></div>
+            <span><b>{fmt(usage.spent)}</b> credits used in {usage.month}{usage.reserved ? `, ${fmt(usage.reserved)} reserved for running jobs` : ""}
+              {left !== null ? <> · <b>{fmt(left)}</b> left</> : " · no cap"}</span>
+          </div>
+          <dl class="form">
+            <dt><label for="cap">Monthly cap</label></dt>
+            <dd class="inl">
+              <input id="cap" type="number" min="0" step="1000" value={cap} onInput={(e) => setCap((e.target as HTMLInputElement).value)} />
+              <span>credits (0 = no cap)</span>
+              <button class="btn" disabled={cap === "" || Number(cap) === cfg.budget.credits_month} onClick={() => void saveCap(Math.max(0, Number(cap)))}>Save</button>
+              {cfg.budget.source === "app"
+                ? <button class="lnk" onClick={() => void saveCap(null)}>Use the server's value ({cfg.budget.env_credits_month ? fmt(cfg.budget.env_credits_month) : "no cap"})</button>
+                : <span class="hint">from the server's .env</span>}
+            </dd>
+          </dl>
+        </section>
+      )}
+
+      {d && (
+        <section class="card">
+          <h2>New adventures start with</h2>
+          <p class="hint">Each adventure keeps its own copy; change it there for one adventure.</p>
+          <dl class="form">
+            <dt><label for="dv">Vocals</label></dt>
+            <dd>
+              <select id="dv" value={d.vocals_default} onChange={(e) => void saveDefaults({ vocals_default: (e.target as HTMLSelectElement).value as AdventureSetting["vocals_default"] })}>
+                <option value="none">Instrumental</option>
+                <option value="wordless">Wordless choir allowed</option>
+                <option value="lyrics">Sung lyrics allowed</option>
+              </select>
+            </dd>
+            <dt><label for="dw">Campaign or world</label></dt>
+            <dd><input id="dw" type="text" value={d.name} placeholder="e.g. Eriador" onChange={(e) => void saveDefaults({ name: (e.target as HTMLInputElement).value })} /></dd>
+            <dt><label for="ds">How it should sound</label></dt>
+            <dd><textarea id="ds" rows={3} value={d.sound} placeholder="e.g. northern, sparse, old. Acoustic instruments only."
+              onChange={(e) => void saveDefaults({ sound: (e.target as HTMLTextAreaElement).value })} /></dd>
+            <dt>Library</dt>
+            <dd><label class="chk"><input type="checkbox" checked={d.reuse_library} onChange={(e) => void saveDefaults({ reuse_library: (e.target as HTMLInputElement).checked })} /> Reuse matching sounds from the library first</label></dd>
+            <dt>Ambience</dt>
+            <dd><label class="chk"><input type="checkbox" checked={d.literal_only} onChange={(e) => void saveDefaults({ literal_only: (e.target as HTMLInputElement).checked })} /> Only what the text describes (no guesses)</label></dd>
+          </dl>
+        </section>
+      )}
+
+      <section class="card">
+        <h2>This browser</h2>
+        <dl class="form status">
+          <dt>Stored here</dt>
+          <dd>{lib.size} sound files{estimate?.usage !== undefined ? ` · ${mb(estimate.usage)} used` : ""}{estimate?.quota ? ` of ${mb(estimate.quota)} available` : ""}</dd>
+          <dt>Kept safe</dt>
+          <dd><Dot ok={!!persisted} warn={!persisted} />{persisted === null ? "unknown" : persisted ? "yes, the browser will not delete these files on its own" : "no: the browser may delete files when the disk runs low. Bookmarking or installing the app usually helps."}</dd>
+          <dt>Test material</dt>
+          <dd class="inl"><button class="btn" onClick={() => void demo()} disabled={!!busy}>Build test-tone demo</button><span class="hint">{busy ?? "Three scenes of synthetic tones, to try the live screen without any files."}</span></dd>
+        </dl>
+        <div class="danger">
+          <button class="btn del" onClick={() => void clear()} disabled={!!busy}>Delete everything in this browser</button>
+          <span class="hint">Scenes and sound files stored here. The library on the server stays.</span>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function Dot({ ok, warn }: { ok: boolean; warn?: boolean }) {
+  return <span class={`sdot ${ok ? "ok" : warn ? "warn" : "off"}`} aria-hidden />;
+}
+
+function ConnState({ c }: { c: Conn }) {
+  if (c.state === "idle" || c.state === "checking") return c.state === "idle" ? null : <span class="hint">Checking…</span>;
+  if (c.state === "ok")
+    return <span class="ok-text"><Dot ok />Connected{c.h?.auth ? " with token" : ""}</span>;
+  return <span class="err-text" role="alert"><Dot ok={false} />{c.msg}{c.state === "offline" ? " Is the server running (npm run server), and is the address right?" : ""}</span>;
+}

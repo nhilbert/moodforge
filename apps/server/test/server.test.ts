@@ -254,3 +254,37 @@ describe("restart", () => {
     expect(app.db.jobs("done")[0].attempts).toBe(1);
   });
 });
+
+describe("settings page", () => {
+  it("overrides the budget from the environment, survives a restart and can be reset", async () => {
+    await app.close();
+    await start({ BUDGET_CREDITS_MONTH: "100" });
+    let s = await api("/api/settings");
+    expect(s.body.budget).toEqual({ credits_month: 100, source: "env", env_credits_month: 100 });
+    expect(s.body.server.elevenlabs.key).toBe(false);
+    expect(JSON.stringify(s.body)).not.toMatch(/apiKey|api_key"/);
+    s = await api("/api/settings", { method: "PATCH", json: { budget_credits_month: 0 } });
+    expect(s.body.budget.source).toBe("app");
+    await app.close();
+    await start({ BUDGET_CREDITS_MONTH: "100" });
+    // No cap now: the request that the environment cap refused goes through.
+    expect((await api("/api/requests", { method: "POST", json: { kind: "ambience_bed", description: "wind in pines" } })).status).toBe(202);
+    s = await api("/api/settings", { method: "PATCH", json: { budget_credits_month: null } });
+    expect(s.body.budget.credits_month).toBe(100);
+    expect((await api("/api/settings", { method: "PATCH", json: { budget_credits_month: -5 } })).status).toBe(400);
+  });
+
+  it("gives new adventures the default setting", async () => {
+    await api("/api/settings", { method: "PATCH", json: { defaults: { vocals_default: "wordless", sound: "sparse, northern" } } });
+    const text = "The party reaches the old mill by the river. ".repeat(10);
+    const a = await api("/api/adventures?filename=a.txt", { method: "POST", body: text });
+    expect(a.body.adventure.setting.vocals_default).toBe("wordless");
+    expect(a.body.adventure.setting.sound).toBe("sparse, northern");
+  });
+
+  it("answers CORS preflights so the app can use a server on another address", async () => {
+    const res = await fetch(base + "/api/settings", { method: "OPTIONS", headers: { origin: "http://localhost:5173", "access-control-request-headers": "authorization" } });
+    expect(res.status).toBe(204);
+    expect(res.headers.get("access-control-allow-headers")).toMatch(/authorization/);
+  });
+});

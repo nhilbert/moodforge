@@ -1,7 +1,9 @@
 /* Prep view: steps bar on top, then places | plan | source text (accepted mockup prep-view-v1),
    fitted to the full window like the live screen. Uses the live screen's colour tokens. */
-.pv{background:var(--b-bg);color:var(--b-fg);display:grid;grid-template-rows:auto auto minmax(0,1fr);height:100vh;min-height:560px;position:relative}
+.pv{background:var(--b-bg);color:var(--b-fg);display:flex;flex-direction:column;height:100vh;min-height:560px;position:relative}
+.pv>.cols,.pv>.intake{flex:1}
 .pv-empty{padding:40px 24px;max-width:70ch}
+.pv-empty .inl{margin-top:8px}
 .pv-empty h2{margin:0 0 8px}
 .pv code{font-family:var(--mono);font-size:.82em;background:var(--b-sunk);border-radius:4px;padding:0 4px}
 .pv .muted{color:var(--b-dim);font-size:.84rem}

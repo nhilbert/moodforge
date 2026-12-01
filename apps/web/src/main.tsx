@@ -7,19 +7,28 @@ import { LiveController } from "./live/controller";
 import { LiveScreen } from "./ui/LiveScreen";
 import { SetupScreen } from "./ui/SetupScreen";
 import { PrepScreen } from "./ui/PrepScreen";
+import { SettingsScreen } from "./ui/SettingsScreen";
+import { Nav, type Screen } from "./ui/Nav";
 import "./ui/prep.css";
+import "./ui/app.css";
 import { encodeWav } from "./audio/testtones";
 import { ConfirmHost } from "./ui/Confirm";
+import { health, type Health } from "./store/server";
+import type { ComponentChildren } from "preact";
 
 const lib = new Library();
 const ctrl = new LiveController(lib);
 // Exposed for the browser smoke test and for poking at the engine from devtools.
 (window as unknown as { moodforge: unknown }).moodforge = { lib, ctrl, encodeWav };
 
+/** Renders the shared top bar; a screen adds its own actions as children. */
+export type NavSlot = (actions?: ComponentChildren) => preact.JSX.Element;
+
 function App() {
   const [setup, setSetup] = useState<db.Setup | null>(null);
-  const [screen, setScreen] = useState<"live" | "setup" | "prep">("live");
+  const [screen, setScreen] = useState<Screen | "live">("live");
   const [persisted, setPersisted] = useState<boolean | null>(null);
+  const [srv, setSrv] = useState<Health | null | undefined>(undefined);
 
   useEffect(() => {
     void (async () => {
@@ -32,6 +41,8 @@ function App() {
       void lib.measureMissing();
     })();
   }, []);
+  // The server state in the top bar; checked again whenever a preparation screen opens.
+  useEffect(() => { if (screen !== "live") void health().then(setSrv); }, [screen]);
 
   const save = async (s: db.Setup) => {
     await db.setup.put(s);
@@ -41,12 +52,17 @@ function App() {
 
   if (!setup) return null;
   const toLive = () => { setScreen("live"); void ctrl.reloadAmbience(); };
+  const title = setup.scenes.length ? `Live: ${setup.name}, ${setup.scenes.length} scene${setup.scenes.length === 1 ? "" : "s"}` : "No scenes loaded";
+  const nav: NavSlot = (actions) => (
+    <Nav screen={screen as Screen} title={title} srv={srv} onNav={setScreen} onLive={toLive}>{actions}</Nav>
+  );
   if (screen === "prep")
-    return <PrepScreen lib={lib} setup={setup} save={save} onManual={() => setScreen("setup")}
+    return <PrepScreen lib={lib} setup={setup} save={save} nav={nav} onManual={() => setScreen("setup")}
       onLive={(sceneId?: string) => { if (sceneId) void ctrl.setScene(sceneId); toLive(); }} />;
-  return screen === "setup"
-    ? <SetupScreen lib={lib} setup={setup} save={save} persisted={persisted} onLive={toLive} onPrep={() => setScreen("prep")} />
-    : <LiveScreen c={ctrl} setupName={setup.name} onSetup={() => setScreen("prep")} />;
+  if (screen === "setup") return <SetupScreen lib={lib} setup={setup} save={save} nav={nav} srv={srv ?? null} />;
+  if (screen === "settings")
+    return <>{nav()}<SettingsScreen lib={lib} setup={setup} save={save} persisted={persisted} onServer={setSrv} /></>;
+  return <LiveScreen c={ctrl} setupName={setup.name} onSetup={() => setScreen("prep")} />;
 }
 
 render(<><App /><ConfirmHost /></>, document.getElementById("app")!);
