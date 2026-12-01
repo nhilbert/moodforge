@@ -19,6 +19,7 @@ import type { NavSlot } from "../main";
 import { GenerateButton } from "./Generate";
 import { EditableTitle } from "./EditableTitle";
 import { planMusic, PLAN_NOT_UPDATED, type PlaylistEdit } from "../store/planMusic";
+import { ensureLocal, matchesQuery, serverLibrary, titleStem, variantSets, wholeLibrary, type Found } from "../store/variants";
 import { ICONS, padIcon } from "./icons";
 import { ask } from "./Confirm";
 
@@ -138,18 +139,6 @@ function copyScene(src: Scene): Scene {
 // ---------- library search ----------
 
 const words = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
-
-/** Library files of these kinds, filtered by the search text, closest to the scene first. */
-function rankLibrary(lib: Library, kinds: AssetKind[], q: string, context: string): Asset[] {
-  const ctx = words(context);
-  const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const text = (a: Asset) => [a.title, a.description ?? "", ...(a.tags ?? []), ...(a.moods ?? []), a.category ?? ""].join(" ").toLowerCase();
-  return lib.byKind(...kinds)
-    .filter((a) => terms.every((t) => text(a).includes(t)))
-    .map((a) => ({ a, s: [...words(text(a))].filter((w) => ctx.has(w)).length }))
-    .sort((x, y) => y.s - x.s || x.a.title.localeCompare(y.a.title))
-    .map((x) => x.a);
-}
 
 /** Pending setup edits; each waits for the one before, so two never read the same old setup. */
 let editQueue: Promise<unknown> = Promise.resolve();
@@ -458,17 +447,6 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
 // Round to whole seconds first, so 3:59.6 reads 4:00 and never 3:60.
 const dur = (ms: number) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
-/** "take 2", "take 3" for assets that share a title (takes of one request), oldest first; "" when unique. */
-function takeLabels(list: Asset[]): Map<string, string> {
-  const byTitle = new Map<string, Asset[]>();
-  for (const a of list) byTitle.set(a.title, [...(byTitle.get(a.title) ?? []), a]);
-  const out = new Map<string, string>();
-  for (const same of byTitle.values()) {
-    if (same.length < 2) continue;
-    [...same].sort((x, y) => x.created_at.localeCompare(y.created_at)).forEach((a, i) => out.set(a.id, `take ${i + 1}`));
-  }
-  return out;
-}
 
 function Line({ name, tags, chip, sel, onSel, order }: {
   name: string; tags: string[]; chip: "Ready" | "Empty" | "Missing"; sel: boolean; onSel: () => void;
@@ -536,7 +514,8 @@ function AddPart({ c, bedId }: { c: Ctx; bedId: string }) {
   if (!bed) return null;
   const addPart = (assets: Asset[], label?: string) => {
     if (!assets.length) return;
-    const el = { ...part(label ?? assets[0].title, type), assets: assets.map((a) => a.id) };
+    // Several files are variants of one sound: the part takes their common name ("Fox bark", not "Fox bark 1").
+    const el = { ...part(label ?? (assets.length > 1 ? titleStem(assets[0].title) : assets[0].title), type), assets: assets.map((a) => a.id) };
     return c.edit((s) => { s.soundscapes.find((b) => b.id === bedId)!.elements.push(el); }).then(() => c.setSel({ k: "part", bed: bedId, el: el.id }));
   };
   return (
@@ -562,47 +541,92 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
 }) {
   const [q, setQ] = useState("");
   const [all, setAll] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  // The whole library answers: this browser's files and the server library's (fetched when chosen).
+  const [serverLib, setServerLib] = useState<Asset[]>([]);
+  useEffect(() => {
+    if (!c.srv) return;
+    let live = true;
+    serverLibrary(kinds).then((l) => { if (live) setServerLib(l); }, () => undefined);
+    return () => { live = false; };
+  }, [!!c.srv, kinds.join()]);
   // The scene's mood counts as context, so tracks tagged with it rank first.
   const context = `${c.sc.name} ${c.sc.summary} ${title} ${c.sc.default_mood}`;
-  const ranked = useMemo(() => rankLibrary(c.lib, kinds, q, context), [c.lib.size, q, kinds.join(), context]);
-  // What is in the scene already is no choice here: counted, not listed.
-  const hits = ranked.filter((a) => !inScene.includes(a.id));
-  const there = ranked.length - hits.length;
+  const { sets, there } = useMemo(() => {
+    const ctx = words(context);
+    const text = (a: Asset) => [a.title, a.description ?? "", ...(a.tags ?? []), ...(a.moods ?? []), a.category ?? ""].join(" ").toLowerCase();
+    const found = wholeLibrary(c.lib, serverLib, kinds).filter((f) => matchesQuery(f.asset, q));
+    // What is in the scene already is no choice here: counted, not listed.
+    const free = found.filter((f) => !(f.local && inScene.includes(f.local.id)));
+    const score = (f: Found) => [...words(text(f.asset))].filter((w) => ctx.has(w)).length;
+    free.sort((x, y) => score(y) - score(x) || x.asset.title.localeCompare(y.asset.title, undefined, { numeric: true }));
+    return { sets: variantSets(free), there: found.length - free.length };
+  }, [c.lib.size, serverLib, q, kinds.join(), context, inScene.join()]);
   const SHOWN = 6;
-  const shown = all ? hits.slice(0, 60) : hits.slice(0, SHOWN);
-  const takes = useMemo(() => takeLabels(c.lib.byKind(...kinds)), [c.lib.size, kinds.join()]);
+  const shown = all ? sets.slice(0, 60) : sets.slice(0, SHOWN);
+  const meta = (a: Asset, f: Found) => [
+    kinds.length > 1 ? a.kind.replace("_", " ") : "", a.duration_ms ? dur(a.duration_ms) : "", a.moods?.[0] ?? "",
+    a.source === "generated" ? "generated" : a.source === "test_tone" ? "test tone" : "own file", f.local ? "" : "in the server library",
+  ].filter(Boolean).join(" · ");
+  /** Adds files (fetched from the server library first when this browser has no copy); several become one set. */
+  const add = async (key: string, items: Found[]) => {
+    setBusy(key);
+    try {
+      const local: Asset[] = [];
+      for (const f of items) local.push(await ensureLocal(c.lib, f));
+      await onAdd(local);
+    } finally { setBusy(null); }
+  };
+  const listen = async (f: Found) => c.listen((await ensureLocal(c.lib, f)).id);
+  const row = (f: Found, nested = false) => {
+    const a = f.asset;
+    return (
+      <div key={a.id} class={`hit ${nested ? "sub" : ""}`}>
+        <button class="play" aria-label={`${f.local && c.playing === f.local.id ? "Stop" : "Listen to"} ${a.title}`} onClick={() => void listen(f)}>{f.local && c.playing === f.local.id ? "■" : "▶"}</button>
+        <span class="nm" title={a.description || a.title}><b>{a.title}</b><small>{meta(a, f)}</small></span>
+        <button class="btn" disabled={!!busy} aria-label={`Add ${a.title}`} onClick={() => void add(a.id, [f])}>{busy === a.id ? "Adding…" : "Add"}</button>
+      </div>
+    );
+  };
   return (
     <div class={`dt ${nested ? "nested" : ""}`}>
       <span class="hd5" style={{ color: "var(--lc)" }}>{eyebrow}</span>
       {!nested && <h4>{title}</h4>}
       {before}
-      <span class="hd5">Your sounds</span>
-      <input type="search" placeholder={`Search ${kinds.includes("music") ? "your music" : "your sounds"} in this browser`} aria-label="Search your sounds" value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} />
-      {(hits.length > 0 || there > 0) && (
+      <span class="hd5">Your library</span>
+      <input type="search" placeholder={`Search ${kinds.includes("music") ? "your music" : "your sounds"}`} aria-label="Search your library" value={q} onInput={(e) => { setQ((e.target as HTMLInputElement).value); setAll(false); }} />
+      {(sets.length > 0 || there > 0) && (
         <span class="muted small">
-          {[hits.length ? (q ? `${hits.length} found` : "Closest to the scene first") : "", there ? `${there} already in this scene` : ""].filter(Boolean).join(" · ")}
+          {[sets.length ? (q ? `${sets.length} found` : "Closest to the scene first") : "", there ? `${there} already in this scene` : ""].filter(Boolean).join(" · ")}
         </span>
       )}
       <div class={`hits2 ${all ? "all" : ""}`}>
-        {shown.map((a) => {
-          const meta = [
-            kinds.length > 1 ? a.kind.replace("_", " ") : "", takes.get(a.id) ?? "", a.duration_ms ? dur(a.duration_ms) : "", a.moods?.[0] ?? "",
-            a.source === "generated" ? "generated" : a.source === "test_tone" ? "test tone" : "own file",
-          ].filter(Boolean).join(" · ");
+        {shown.map((set) => {
+          const n = set.items.length;
+          if (n === 1) return row(set.items[0]);
+          // Variants of one sound: added together they alternate; one can be picked after opening the set.
+          const first = set.items[0], isOpen = open === set.key;
           return (
-            <div key={a.id} class="hit">
-              <button class="play" aria-label={`${c.playing === a.id ? "Stop" : "Listen to"} ${a.title}`} onClick={() => void c.listen(a.id)}>{c.playing === a.id ? "■" : "▶"}</button>
-              <span class="nm" title={a.description || a.title}><b>{a.title}</b><small>{meta}</small></span>
-              <button class="btn" aria-label={`Add ${a.title}`} onClick={() => void onAdd([a])}>Add</button>
+            <div key={set.key} class="vset">
+              <div class="hit">
+                <button class="play" aria-label={`Listen to ${first.asset.title}`} onClick={() => void listen(first)}>{first.local && c.playing === first.local.id ? "■" : "▶"}</button>
+                <span class="nm" title={first.asset.description || set.title}>
+                  <b>{set.title}</b>
+                  <small><button class="lnk" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : set.key)}>{n} variants {isOpen ? "▴" : "▾"}</button> · {meta(first.asset, first).replace(/^[^·]*\d:\d\d · /, "")}</small>
+                </span>
+                <button class="btn" disabled={!!busy} aria-label={`Add all ${n} variants of ${set.title}`} onClick={() => void add(set.key, set.items)}>{busy === set.key ? "Adding…" : `Add all ${n}`}</button>
+              </div>
+              {isOpen && set.items.map((f) => row(f, true))}
             </div>
           );
         })}
-        {!hits.length && <p class="muted">{q ? "Nothing matches. Try fewer words, or make something new below."
-          : there ? "Everything of this kind in this browser is in the scene already. Make something new below."
-          : "Nothing of this kind in this browser yet. Add your own files or make something new below."}</p>}
+        {!sets.length && <p class="muted">{q ? "Nothing matches. Try fewer words, or make something new below."
+          : there ? "Everything of this kind in your library is in the scene already. Make something new below."
+          : "Nothing of this kind in your library yet. Add your own files or make something new below."}</p>}
       </div>
-      {hits.length > SHOWN && (
-        <button class="lnk start" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${hits.length}${hits.length > 60 ? " (first 60; search to narrow)" : ""}`}</button>
+      {sets.length > SHOWN && (
+        <button class="lnk start" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${sets.length}${sets.length > 60 ? " (first 60; search to narrow)" : ""}`}</button>
       )}
       <div class="newsrc">
         <span class="hd5">Or bring in something new</span>

@@ -269,3 +269,8 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .it .mv button{width:26px;height:26px;padding:0;border:1px solid var(--b-line);background:transparent;border-radius:8px;font-size:.85rem;line-height:1;color:var(--b-fg)}
 .it .mv button:disabled{opacity:.3}
 .it .mv button:not(:disabled):hover{border-color:var(--b-fg)}
+
+/* A set of variants in the add panel (Scenes): one row, its members when opened */
+.vset{display:grid;gap:4px}
+.hit.sub{margin-left:18px;border-style:dashed}
+.hit .nm small .lnk{font-size:inherit;padding:0}

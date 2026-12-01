@@ -4,13 +4,15 @@
 //   backgrounds, then reachable places; sounds: pads of reachable places, then of other places),
 //   then this place's items from the plan on the server (downloaded when the library has them,
 //   generated after a confirmation with the credit estimate);
-// - a field that searches this browser first, then offers "Find or generate" on the server, again
-//   asking before anything costs credits.
+// - a field that searches the whole library (this browser and the server library; variants of one
+//   ambience sound as a set), then offers "Find or generate" on the server, again asking before
+//   anything costs credits.
 // A chosen ambience part fades in; a chosen sound plays once and goes onto the first free key, else
 // to the end of the scene's sound list (or, with `replace`, into that sound's place).
 
 import { useEffect, useState } from "preact/hooks";
-import { lengthInText, type AmbienceElement, type Asset, type PlanItem, type Scene } from "@moodforge/domain";
+import { lengthInText, type AmbienceElement, type Asset, type AssetKind, type PlanItem, type Scene } from "@moodforge/domain";
+import { ensureLocal, matchesQuery, serverLibrary, variantSets, wholeLibrary, type VariantSet } from "../store/variants";
 import type { LiveController } from "../live/controller";
 import { adventures as api, download, preview, requestAndFetch, type AdventureView } from "../store/server";
 import { ask } from "./Confirm";
@@ -92,10 +94,33 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
   // Typed text: this browser first, then the server (library match or generation).
   const ql = q.trim().toLowerCase();
   const inUse = kind === "ambience" ? c.partAssets() : new Set<string>();
-  const hits = ql
-    ? c.lib.byKind(...(kind === "ambience" ? (["ambience_bed", "ambience_spot"] as const) : (["fx", "ambience_spot"] as const)))
-      .filter((a) => !inUse.has(a.id) && a.title.toLowerCase().includes(ql)).slice(0, 4)
-    : [];
+  // The whole library answers, not only this browser: what the server library holds is fetched when
+  // it is chosen. For ambience, variants of one sound come as a set and become one part.
+  const kinds: AssetKind[] = kind === "ambience" ? ["ambience_bed", "ambience_spot"] : ["fx", "ambience_spot"];
+  const [serverLib, setServerLib] = useState<Asset[]>([]);
+  useEffect(() => {
+    if (ql.length < 2 || offline) return;
+    let live = true;
+    serverLibrary(kinds).then((l) => { if (live) setServerLib(l); }, () => undefined);
+    return () => { live = false; };
+  }, [ql.length >= 2, offline, kind]);
+  const found = ql ? wholeLibrary(c.lib, serverLib, kinds).filter((f) => matchesQuery(f.asset, ql) && !(f.local && inUse.has(f.local.id))) : [];
+  const hits: VariantSet[] = (kind === "ambience" ? variantSets(found) : found.map((f) => ({ key: f.asset.id, title: f.asset.title, items: [f] })))
+    // Names that contain the words come before files that only mention them.
+    .sort((a, b) => Number(matchesQuery({ title: b.title } as Asset, ql)) - Number(matchesQuery({ title: a.title } as Asset, ql)))
+    .slice(0, 6);
+  const addSet = (set: VariantSet) => run(`h:${set.key}`, async () => {
+    if (set.items.some((f) => !f.local)) busy(`h:${set.key}`, "fetching…");
+    const local: Asset[] = [];
+    for (const f of set.items) local.push(await ensureLocal(c.lib, f));
+    setQ("");
+    if (kind !== "ambience") { await use(set.title, [local[0].id]); return; }
+    const spot = local[0].kind !== "ambience_bed";
+    await c.addPart({
+      id: "", label: set.title, type: spot ? "occasional" : "continuous", assets: local.map((a) => a.id),
+      default_on: true, level: 0.6, pan_range: 0.7, interval_s: spot ? [6, 20] : undefined,
+    });
+  });
   const findOnServer = (text: string) => run("search", async () => {
     busy("search", "checking the library…");
     const input = { kind: kind === "ambience" ? ("ambience_bed" as const) : ("fx" as const), description: text };
@@ -130,11 +155,18 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
       <div class="srch">
         <input id={inputId} type="search" placeholder={placeholder} value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} autocomplete="off" />
         <div class="hits">
-          {hits.map((a) => (
-            <button key={a.id} onClick={() => { setQ(""); void run(`h:${a.id}`, () => (kind === "ambience" ? c.addElement(a) : use(a.title, [a.id]))); }}>
-              {kind === "ambience" ? "+" : "▶"} {a.title} <span style={{ color: "var(--b-dim)" }}>· stored here</span>
-            </button>
-          ))}
+          {hits.map((set) => {
+            const n = set.items.length, here = set.items.every((f) => f.local);
+            return (
+              <button key={set.key} disabled={!!pending[`h:${set.key}`]} onClick={() => void addSet(set)}
+                title={set.items[0].asset.description || set.title}>
+                {kind === "ambience" ? "+" : "▶"} {set.title}
+                <span style={{ color: "var(--b-dim)" }}>
+                  {n > 1 ? ` · ${n} variants, one part` : ""} · {pending[`h:${set.key}`] ?? (here ? "stored here" : "in the library")}
+                </span>
+              </button>
+            );
+          })}
           {ql && !offline && (
             <button disabled={!!pending.search} onClick={() => void findOnServer(q.trim())}>
               {pending.search ? `“${q.trim()}”: ${pending.search}` : <>⌕ Find or generate “{q.trim()}” <span style={{ color: "var(--b-dim)" }}>· asks before it costs credits</span></>}
