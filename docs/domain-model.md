@@ -27,11 +27,18 @@ controlled, so they are separate in the model, in the library and in the live UI
 | Layer | What it is | Example (tavern) | How it plays | Generated with |
 | --- | --- | --- | --- | --- |
 | **Music** | Composed tracks and stingers. Instrumental by default; vocals are an explicit attribute | Folk tune on fiddle and lute | Sequence of tracks from the slot, crossfaded; never stops on its own | ElevenLabs music (2 to 3 min tracks, 5 to 20 s stingers) |
-| **Ambience** | The continuous sound of the place, running for as long as the scene lasts | Crowd murmur, clinking mugs, crackling fire | Loopable beds alternated with crossfades, plus spot sounds at random intervals | ElevenLabs sound effects with `loop=true` (beds, up to 30 s), short SFX (spots) |
+| **Ambience** | The continuous sound of the place, running for as long as the scene lasts | Crowd murmur, clinking mugs, crackling fire | A soundscape of several elements playing at once (crowd, fire, rain), each switchable on and off; beds alternate takes with crossfades, spot elements fire at random intervals | ElevenLabs sound effects with `loop=true` (beds, up to 30 s), short SFX (spots) |
 | **FX** | One-shot sounds the GM fires at a moment | Door slam, bell toll, bar brawl crash | Plays once on a tap, over everything else | ElevenLabs sound effects, 0.5 to 30 s |
 
 Spot sounds belong to ambience, not to fx: the engine plays them by itself to keep the bed alive. FX only play when the
 GM taps.
+
+Ambience is not one stream. A scene's ambience is a **Soundscape**: a set of elements that play concurrently, each with
+its own on/off and level. Live, the GM can switch single elements ("fire crackle off"), add an element from the library
+("rain on"), or switch the whole soundscape to another one without changing the scene (stay in the Drowned Anchor's
+music, but switch the ambience to "harbour at night"). This follows the element model of Syrinscape (element mix per
+mood, per-element volume) and Ambient Mixer (8 channels with volume, mute and random play), both described in the GM
+apps report.
 
 ## Glossary
 
@@ -44,7 +51,9 @@ GM taps.
 | Asset | One audio file plus its metadata, in the library. |
 | AssetRequest | A described need for an asset ("barking dog, large, 2-3 barks, outdoors"). May never be generated. |
 | Proposal | An AssetRequest shown to the GM but not yet generated ("nearby" suggestion). |
-| Bed | A loopable ambience asset that runs continuously under a scene. |
+| Soundscape | A named, reusable set of ambience elements, e.g. "Tavern, evening". |
+| Ambience element | One concurrent ambience stream in a soundscape (crowd murmur, fire crackle), switchable live. Either a bed or a spot pool. |
+| Bed | A loopable ambience asset that runs continuously while its element is on. |
 | Spot sound | A short ambience asset played at random intervals on top of the bed (a crow, a creaking beam). |
 | Stinger | A short music cue (5 to 20 s) played over or instead of the music, e.g. on success. |
 
@@ -60,7 +69,10 @@ erDiagram
     SETTING ||--o{ SESSION : "played in"
     SESSION ||--o{ RUN_SHEET_ENTRY : "ordered scenes"
     RUN_SHEET_ENTRY }o--|| SCENE : references
-    SCENE ||--o{ SLOT : "has (per layer x state)"
+    SCENE ||--o{ SLOT : "music per state"
+    SCENE }o--o{ SOUNDSCAPE : "ambience per state"
+    SOUNDSCAPE ||--|{ AMBIENCE_ELEMENT : "concurrent streams"
+    AMBIENCE_ELEMENT }o--o{ ASSET : "takes"
     SCENE ||--o{ FX_PAD : "cart wall"
     SCENE ||--o{ ASSET_REQUEST : "proposals"
     SLOT ||--o{ SLOT_PIN : pins
@@ -161,27 +173,43 @@ the repo: published adventures are copyrighted. Kept so the planner can be re-ru
 | `source_ref` | Page or section in the source document |
 | `default_mood` | Falls back to setting |
 | `place_tags` | Used for library matching |
-| slots | Up to one per (layer, state): music normal, music fight, music success, ambience normal, ambience fight. FX are pads, not slots |
+| music slots | Up to one per state: normal, fight, success |
+| soundscapes | Default soundscape for normal; optional override for fight (e.g. same tavern, crowd element louder, extra "brawl" element). References, so one soundscape serves many scenes |
 | fx pads | The scene's cart wall |
 | proposals | AssetRequests suggested for this scene but not generated |
 
-**Slot**: what plays on one layer for one (scene or setting, state).
+**Slot**: what music plays for one (scene or setting, state). Ambience uses Soundscapes instead (below).
 
 | Field | Notes |
 | --- | --- |
 | `owner` | Scene or Setting |
-| `layer`, `state` | |
+| `state` | |
 | `pins` | Ordered list of assets the GM chose. Always eligible |
 | `query` | Tag query for further library matches, e.g. `place:crypt mood:horror state:normal -element:choir` |
 | `recipe` | GenerationRecipe used to extend the slot when it runs dry, or `null` (then the slot only uses the library) |
-| `mode` | Music: `sequence` (play pins in order, then query) or `shuffle`. Ambience: `bed+spots` |
-| `spot_interval_s` | Ambience only: `[min, max]` seconds between spot sounds (D5) |
+| `mode` | `sequence` (play pins in order, then query) or `shuffle` |
 | `auto_extend` | Whether background generation may add tracks during play (needs budget and network) |
 
 **GenerationRecipe**: prompt template (or composition plan template for music), model id, length, `vocals` (maps to
 `force_instrumental` when `none`),
 variation strategy (new seed and a varied prompt line per extension), and the family to attach results to. The recipe
 is what makes a playlist endless.
+
+**Soundscape**: `name`, `owner` (library, so it is reusable across settings, or a setting), `place_tags`, `mood`,
+ordered elements. Created by the planner per scene in prep, editable, and reusable: the tavern soundscape made for one
+adventure is found by matching in the next one.
+
+**AmbienceElement**: one concurrent stream in a soundscape.
+
+| Field | Notes |
+| --- | --- |
+| `label` | What the GM sees: "Crowd", "Fire crackle", "Rain on windows" |
+| `type` | `bed` (continuous, loopable takes alternated with crossfades) \| `spots` (short sounds at random intervals) |
+| `assets` | Pool of takes; two or more beds avoid an audible 30 s loop (D5) |
+| `default_on` | Whether it starts with the soundscape |
+| `gain_db` | Level within the soundscape |
+| `spot_interval_s`, `pan_range` | Spots only: `[min, max]` seconds between sounds; random stereo position |
+| `request` | Optional AssetRequest if the element is planned but not yet generated |
 
 **FxPad**: label, icon/colour, launch mode (`trigger` \| `hold` \| `toggle`, from the foundations report section 2),
 asset reference, or a pending AssetRequest while generation runs. At most about eight pinned per scene (U3); the rest
@@ -213,11 +241,18 @@ session 4.
 button walks this list.
 
 **SessionManifest**: the list of asset ids, object keys and hashes the browser must hold locally for this session,
-computed when the GM presses "Prepare session". Includes all slot pins and query matches of run-sheet scenes, all fx
-pads, setting default slots, and a reserve per slot (see "Endless playlists").
+computed when the GM presses "Prepare session". Includes all slot pins and query matches of run-sheet scenes, all
+elements of their soundscapes, all fx pads, setting default slots, and a reserve per slot (see "Endless playlists").
 
 **LiveState** (runtime, persisted locally so a reload resumes): current scene, state, mood, per-layer gain and mute,
-master gain, now-playing per layer, music queue, lock flag. Hand-set faders survive scene and mood changes
+master gain, now-playing music, music queue, lock flag, and the ambience state:
+
+- `soundscape_id`: the active soundscape. Follows the scene by default; set it by hand and it is **held** until the GM
+  releases it or changes scene with "take scene ambience".
+- `elements`: per element on/off and gain offset, as the GM set them.
+- `extra_elements`: elements added live from other soundscapes or the library ("rain on").
+
+Each element is an independent audio stream in the engine; a typical scene runs two to four at once. Hand-set faders survive scene and mood changes
 ("recall-safe", foundations report section 2).
 
 ## Rules
@@ -280,9 +315,11 @@ The SessionManifest adds `reserve` extra library matches per slot, so offline pl
 | --- | --- | --- | --- |
 | Next track in slot | Crossfade 4 s | unchanged | unchanged |
 | Skip | Fade out 2 s, gap 1 to 3 s, fade in 3 s | +3 dB during the gap, then back ("ambience bridge") | unchanged |
-| State normal ↔ fight | Crossfade 2 s | Crossfade to the state's ambience slot if different, 4 s | unchanged |
+| State normal ↔ fight | Crossfade 2 s | Switch to the fight soundscape if the scene has one: shared elements keep playing, others fade in/out over 4 s | unchanged |
 | Success | Stinger over ducked music, then return to normal after the stinger (configurable: stay) | unchanged | unchanged |
-| Scene change | Fade out 3 s, then new scene music fades in 4 s | Crossfade 6 s | Playing fx finish |
+| Scene change | Fade out 3 s, then new scene music fades in 4 s | Crossfade to the new scene's soundscape over 6 s, unless the GM holds the current one | Playing fx finish |
+| Element on/off | unchanged | That element fades in/out over 2 s; others unchanged | unchanged |
+| Soundscape switched by hand | unchanged | Crossfade 4 s; held until released | unchanged |
 | Mood change | Next track chosen with new mood; crossfade 4 s now (default) or at track end | Unchanged unless the slot has a mood-specific bed | unchanged |
 | Silence (panic) | Press 1: fade all 2 s. Press 2: hard stop | same | same |
 
@@ -339,11 +376,15 @@ Norman asked to modify mood live, so mood sits in LiveState and in every query.
   ([BELEG?]).
 - Unknown: actual SFX generation time.
 
-**6. Ambience is a loopable bed plus random spot sounds (D5), not one long file.**
-SFX generation is capped at 30 s per call, so a single bed would repeat every 30 s.
-- Counterargument: more generation calls and more fields per scene.
-- Refuted if: two alternating 30 s loopable beds sound continuous enough without spot sounds.
-- Unknown: whether ElevenLabs SFX "loop" output is seamless in practice.
+**6. Ambience is a soundscape of independently switchable elements, decoupled from the scene (D5).**
+Each element is a bed (alternating loopable takes) or a spot pool. SFX generation is capped at 30 s per call, so one bed
+alone would repeat every 30 s; several elements and takes mask that.
+- Counterargument: more generation calls (each element needs its own takes) and more to look at live. The live UI must
+  keep the element list behind one click.
+- Refuted if: in play Norman never toggles single elements and only switches whole soundscapes. Then elements become a
+  prep-time detail and the live control is the soundscape list.
+- Unknown: whether ElevenLabs SFX "loop" output is seamless in practice; how many concurrent streams a laptop browser
+  plays without glitches (likely many, not measured).
 
 ## Out of scope for this draft
 

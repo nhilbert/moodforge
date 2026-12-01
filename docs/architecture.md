@@ -22,7 +22,7 @@ parked, generated audio never in the public repo.
 flowchart LR
     subgraph Laptop["Laptop (browser PWA)"]
         UI["Prep UI / Live UI"]
-        ENG["Audio engine<br/>(Web Audio: 3 layer buses,<br/>2 music decks, ambience scheduler,<br/>fx voices)"]
+        ENG["Audio engine<br/>(Web Audio: 3 layer buses,<br/>2 music decks, ambience element streams,<br/>fx voices)"]
         LOC[("Local store<br/>IndexedDB: metadata, LiveState, queued feedback<br/>OPFS: prepared audio")]
         UI --> ENG
         ENG --> LOC
@@ -60,7 +60,8 @@ flowchart LR
   only scene, state, mood, fx pads, group faders, skip, thumbs, and Silence. No file pickers live.
 - **Audio engine** on the Web Audio API. One gain bus per layer (music, ambience, fx) into a master bus.
   - Music: two decks (A/B) for crossfades; a queue of the next two tracks from the slot.
-  - Ambience: a bed player that alternates loopable takes with crossfades, and a spot scheduler that plays short
+  - Ambience: one stream per active soundscape element (typically two to four at once), each with its own gain node so
+    it can be switched on and off live. Bed elements alternate loopable takes with crossfades; spot elements play short
     sounds at random intervals with random gain and pan.
   - FX: decoded into memory at session start so a tap plays immediately (apart from Bluetooth delay, about 0.25 to
     0.5 s per the foundations report section 10).
@@ -165,6 +166,8 @@ All live controls act on local data only:
   returns.
 - **Mood**: change the mood parameter; the next pick uses it; crossfade now by default.
 - **Skip**: ambience bridge transition, Feedback `skip`.
+- **Ambience**: open the soundscape panel (one click); switch elements on/off, add an element, or switch the whole
+  soundscape independently of the scene (held until released).
 - **Thumbs up / down** on the playing track: Feedback, stored locally, synced when online. Down also skips.
 - **FX pad**: play from memory.
 - **Silence**: two-stage panic.
