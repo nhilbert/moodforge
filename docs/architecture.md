@@ -10,10 +10,12 @@ Three parts:
    plays everything from local storage, so live play works without network.
 2. **Small backend** on the existing Hetzner VPS. It holds the API keys, runs the planner and generation jobs, and keeps
    the library index.
-3. **Object storage** (S3 API) for audio files and source documents. Recommended: Hetzner Object Storage; AWS S3 or a
-   local MinIO work the same, because all access goes through one storage interface.
+3. **Object storage** (S3 API) for audio files and source documents. Decided: AWS S3 (Norman, 2026-12-01; no Hetzner
+   bucket exists). Hetzner Object Storage or a local MinIO would work the same, because all access goes through one
+   storage interface.
 
-Decided earlier (2026-12-01): browser app, Bluetooth speaker, no Cast, no Railway, no ducking button, listening agent
+Decided (2026-12-01): backend reachable at `mood.nhilbert.de` (subdomain of Norman's domain, pointing to the VPS);
+ElevenLabs plan Creator; browser app, Bluetooth speaker, no Cast, no Railway, no ducking button, listening agent
 parked, generated audio never in the public repo.
 
 ## Components
@@ -267,6 +269,8 @@ Steps 1 and 2 need no API keys and no cost, and can be tested at the table with 
 ## Open questions
 
 - Laptop OS and browser (decides how much the eviction risk matters).
-- Domain and TLS on the VPS: is there a domain name to use?
-- Hetzner Object Storage bucket region and whether a bucket already exists.
-- One ElevenLabs plan to start (Creator was recommended); confirms the music minutes question in the foundations report.
+- AWS region for the bucket (an EU region such as eu-central-1 keeps data in the EU; not decided).
+- Creator plan limits: 2 concurrent music requests; included music minutes are 147 or 62 depending on which ElevenLabs
+  page applies (foundations report section 5). The first month of use will show which.
+
+Answered 2026-12-01: domain `mood.nhilbert.de`; storage on AWS S3; ElevenLabs plan Creator.
