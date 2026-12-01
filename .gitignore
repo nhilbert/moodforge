@@ -6,6 +6,12 @@
 *.m4a
 *.aac
 *.opus
+*.aiff
+*.aif
+*.wma
+*.mka
+# Downloaded third-party sounds to cut and import (never published, never deployed)
+sounds/
 library/
 sources/
 .env
