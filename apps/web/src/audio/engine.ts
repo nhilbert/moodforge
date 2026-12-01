@@ -449,19 +449,20 @@ export class AudioEngine {
   }
 
   /** RMS level of a bus in dBFS, for meters and tests. */
-  rms(l: Layer): number {
-    const a = this.meter[l];
-    const d = new Float32Array(a.fftSize);
-    a.getFloatTimeDomainData(d);
-    let s = 0;
-    for (const x of d) s += x * x;
-    const r = Math.sqrt(s / d.length);
-    return r > 0 ? 20 * Math.log10(r) : -Infinity;
-  }
+  rms(l: Layer): number { return rmsDb(this.meter[l]); }
 
   dispose() {
     clearInterval(this.tickTimer);
     this.hardStop();
     void this.ctx.close();
   }
+}
+
+function rmsDb(a: AnalyserNode): number {
+  const d = new Float32Array(a.fftSize);
+  a.getFloatTimeDomainData(d);
+  let s = 0;
+  for (const x of d) s += x * x;
+  const r = Math.sqrt(s / d.length);
+  return r > 0 ? 20 * Math.log10(r) : -Infinity;
 }

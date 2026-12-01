@@ -18,7 +18,9 @@ export interface LiveState {
   weights: Weights;
   mode: "tri" | "xf";
   xf: number; // music(0) .. ambience(1), slider mode
-  fxFixed: number; // sounds level in slider mode
+  fxFixed: number; // sounds level in slider mode (before the three faders)
+  /** Slider mode: music, ambience and sounds levels, one vertical fader each (0..1). */
+  faders?: Weights;
   main: number;
   soundscapeId: string | null;
   /** Scene whose soundscape is playing; differs from sceneId after a manual switch to another place's bed. */
@@ -114,8 +116,13 @@ export class LiveController {
 
   layerLevels(): Weights {
     if (this.s.mode === "tri") return levels(this.s.weights);
+    return this.faders();
+  }
+
+  /** Slider mode levels; the first time from the earlier crossfader and sounds slider. */
+  faders(): Weights {
     const x = this.s.xf;
-    return [Math.min(1, 2 * (1 - x)), Math.min(1, 2 * x), this.s.fxFixed];
+    return this.s.faders ?? [Math.min(1, 2 * (1 - x)), Math.min(1, 2 * x), this.s.fxFixed];
   }
 
   // ---------------------------------------------------------------- start
@@ -399,16 +406,30 @@ export class LiveController {
   }
 
   async addElement(a: Asset) {
-    const el: AmbienceElement = {
+    await this.addPart({
       id: newId(), label: a.title, type: a.kind === "ambience_spot" ? "occasional" : "continuous",
       assets: [a.id], default_on: true, level: 0.6,
       interval_s: a.kind === "ambience_spot" ? [6, 20] : undefined, pan_range: 0.7,
-    };
-    this.s.extra = [...this.s.extra, el];
-    this.s.elOn[el.id] = true;
-    this.toast(`${a.title} added, fading in`);
+    });
+  }
+
+  /**
+   * Adds a part to the running background (from another background, the plan or a new file) and
+   * fades it in. It stays until the background changes; a copy gets its own id, so the same part
+   * can sit in two backgrounds.
+   */
+  async addPart(el: AmbienceElement) {
+    const part: AmbienceElement = { ...el, id: newId(), default_on: true };
+    this.s.extra = [...this.s.extra, part];
+    this.s.elOn[part.id] = true;
+    this.toast(`${part.label} added, fading in`);
     this.changed();
-    await this.engine?.setElement(el, true);
+    await this.engine?.setElement(part, true);
+  }
+
+  /** Assets the running background already uses (to leave them out of proposals). */
+  partAssets(): Set<string> {
+    return new Set((this.soundscape()?.elements ?? []).flatMap((e) => e.assets));
   }
 
   // ---- fx
@@ -435,6 +456,13 @@ export class LiveController {
   setMode(m: "tri" | "xf") { this.s.mode = m; this.applyLevels(); this.changed(); }
   setXf(v: number) { this.s.xf = v; this.applyLevels(); this.changed(); }
   setFxFixed(v: number) { this.s.fxFixed = v; this.applyLevels(); this.changed(); }
+  setFader(i: 0 | 1 | 2, v: number) {
+    const f = [...this.faders()] as Weights;
+    f[i] = v;
+    this.s.faders = f;
+    this.applyLevels();
+    this.changed();
+  }
   setMain(v: number) { this.s.main = v; this.engine?.setMaster(v); this.changed(); }
 
   // ---- silence

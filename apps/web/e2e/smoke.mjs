@@ -109,8 +109,7 @@ try {
   await page.evaluate(() => { window.moodforge.ctrl.current.slots.find((x) => x.state === "fight").opener = null; });
   await sleep(2500);
 
-  // Ambience parts: switch every part off.
-  await page.getByRole("button", { name: "Ambience", exact: true }).click();
+  // Ambience parts (always shown in the ambience card): switch every part off.
   while (await page.locator(".el .sw.on").count()) await page.locator(".el .sw.on").first().click();
   await sleep(3500);
   r = await rms();
@@ -119,7 +118,7 @@ try {
   await sleep(2500);
   r = await rms();
   check("one part on again -> audible", r.amb > -65, `${r.amb.toFixed(1)} dB`);
-  await page.screenshot({ path: path.join(out, "ambience-tab.png") });
+  await page.screenshot({ path: path.join(out, "ambience.png") });
 
   // Scene change with Space, after switching to another place's bed by hand
   const scene0 = await page.evaluate(async () => {
