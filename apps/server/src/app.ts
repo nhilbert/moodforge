@@ -13,6 +13,7 @@ import { ElevenLabs, type AudioGenerator } from "./elevenlabs";
 import { GenerationService, type GenerationOptions } from "./generation";
 import { LibraryService } from "./library";
 import { AdventureService } from "./adventures";
+import { ServerSettings } from "./settings";
 import { AnthropicPlanner } from "./planner/anthropic";
 import { RecordedPlanner } from "./planner/recorded";
 import type { LlmPlanner } from "./planner/types";
@@ -76,23 +77,30 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
   lib.onChange = () => backup.schedule();
   const migrated = lib.migrateCategories();
   if (migrated) log(`gave ${migrated} library sound(s) a category`);
+  const settings = new ServerSettings(db, cfg.budgetCreditsMonth);
   const generator = opts.generator ?? new ElevenLabs(cfg.elevenlabs);
   const gen = new GenerationService(db, lib, generator, {
     rates: cfg.rates,
-    budgetCreditsMonth: cfg.budgetCreditsMonth,
+    budgetCreditsMonth: () => settings.budgetCreditsMonth,
     musicConcurrency: cfg.elevenlabs.musicConcurrency,
     sfxConcurrency: cfg.elevenlabs.sfxConcurrency,
     log,
     ...opts.generation,
   });
   const planner = opts.planner !== undefined ? opts.planner : makePlanner(cfg);
-  const adventures = new AdventureService(db, gen, planner, log);
+  const adventures = new AdventureService(db, gen, planner, log, () => settings.defaults);
   const server = createApi({
     db, lib, gen, adventures,
+    settings,
     token: cfg.token,
-    budgetCreditsMonth: cfg.budgetCreditsMonth,
     generatorReady: !!opts.generator || !!cfg.elevenlabs.apiKey,
     storageName: store.name,
+    info: {
+      storage: cfg.storage.kind === "local" ? { kind: "local", where: "server disk" } : { kind: "s3", where: `${cfg.storage.bucket} (${cfg.storage.region})` },
+      elevenlabs: { key: !!cfg.elevenlabs.apiKey, music_model: cfg.elevenlabs.musicModel, sfx_model: cfg.elevenlabs.sfxModel },
+      anthropic: { key: !!cfg.anthropicApiKey, planner: cfg.planner.kind, model: cfg.planner.kind === "anthropic" ? cfg.planner.model : null, effort: cfg.planner.effort },
+      rates: cfg.rates,
+    },
     webDist: cfg.webDist,
   });
   gen.start();

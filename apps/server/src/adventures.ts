@@ -81,6 +81,8 @@ export class AdventureService {
     private readonly gen: GenerationService,
     private readonly planner: LlmPlanner | null,
     private readonly log: (m: string) => void = () => {},
+    /** Setting a new adventure starts with (settings page). */
+    private readonly defaults: () => AdventureSetting = () => DEFAULT_SETTING,
   ) {}
 
   get plannerInfo() {
@@ -102,7 +104,7 @@ export class AdventureService {
     const rec: AdventureRecord = {
       id: newId(),
       name: name?.trim() || src.title || filename.replace(/\.[^.]+$/, "") || "Adventure",
-      setting: { ...DEFAULT_SETTING },
+      setting: { ...this.defaults() },
       source: { filename, kind: src.kind, pages: src.pages, chars },
       planning: { status: "idle" },
       plan: null,

@@ -104,11 +104,25 @@ export class Db {
       CREATE TABLE IF NOT EXISTS plays (
         asset_id TEXT NOT NULL, session_id TEXT NOT NULL, at TEXT NOT NULL,
         PRIMARY KEY (asset_id, session_id));
+      -- Settings changed in the app (settings page); environment values are the defaults.
+      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
   }
 
   close() {
     this.sql.close();
+  }
+
+  // ---- settings ----
+
+  setting<T>(key: string): T | undefined {
+    const r = this.sql.prepare(`SELECT value FROM settings WHERE key = ?`).get(key) as { value: string } | undefined;
+    return r ? (JSON.parse(r.value) as T) : undefined;
+  }
+
+  putSetting(key: string, value: unknown) {
+    if (value === undefined) this.sql.prepare(`DELETE FROM settings WHERE key = ?`).run(key);
+    else this.sql.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, JSON.stringify(value));
   }
 
   // ---- assets ----

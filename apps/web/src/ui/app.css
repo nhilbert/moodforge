@@ -1,0 +1,63 @@
+/* Shared parts of the preparation screens (Adventure, Scenes, Settings): top bar, page,
+   cards, form rows, buttons, banners. Same tokens, radii and type as the live screen. */
+
+.nav{display:grid;grid-template-columns:minmax(0,auto) auto minmax(0,1fr);gap:16px;align-items:center;padding:10px 16px;flex:none}
+.nav .ttl{font-size:.78rem;color:var(--b-dim);line-height:1.25;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:32ch}
+.nav .ttl b{display:block;color:var(--b-fg);font-size:.9rem}
+.nav .tabs{display:inline-flex;border:1px solid var(--b-line);background:var(--b-card);border-radius:999px;padding:3px;gap:2px}
+.nav .tabs button{border:0;background:transparent;border-radius:999px;padding:5px 14px;font-weight:700;font-size:.86rem;color:var(--b-dim)}
+.nav .tabs button.on{background:var(--b-fg);color:var(--b-bg)}
+.nav .topright{justify-content:flex-end;flex-wrap:wrap}
+.pill.ok .dot{background:#3aa66b}.pill.bad .dot{background:#c2412d}.pill.bad{color:#c2412d;border-color:color-mix(in oklab,#c2412d 50%,var(--b-line))}
+.pill.play{background:var(--b-fg);color:var(--b-bg);border-color:var(--b-fg);font-weight:800}
+
+/* buttons: one shape everywhere outside the live screen */
+.btn{border:1px solid var(--b-line);background:var(--b-card);color:var(--b-fg);border-radius:999px;padding:6px 14px;font-size:.84rem;font-weight:600;white-space:nowrap}
+.btn:hover:not(:disabled){border-color:var(--b-dim)}
+.btn.pri{background:var(--b-fg);color:var(--b-bg);border-color:var(--b-fg);font-weight:800}
+.btn.del{color:#c2412d}
+.btn.del:hover:not(:disabled){border-color:#c2412d}
+.inl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sp{flex:1}
+
+/* page with cards (Scenes, Settings) */
+.page{max-width:1100px;margin:0 auto;padding:6px 16px 64px}
+.page h1{font-size:1.9rem;font-weight:800;letter-spacing:-.02em;line-height:1.05;margin:8px 0 14px}
+.page .phead2{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin:8px 0 6px}
+.page .phead2 h1{margin:0}
+.page .hint{color:var(--b-dim);font-size:.82rem;margin:0 0 12px;max-width:80ch}
+.page dd .hint,.page .inl .hint{margin:0}
+.page code{font-family:var(--mono);font-size:.82em;background:var(--b-sunk);border-radius:4px;padding:0 4px}
+.page .card{margin-bottom:14px}
+.page .card h2{font-size:.76rem;letter-spacing:.08em;text-transform:uppercase;color:var(--b-dim);font-weight:800;margin:0 0 6px}
+.page .card.empty{text-align:center;padding:32px 16px}
+.page .card.empty .inl{justify-content:center}
+.page input[type=text],.page input[type=url],.page input[type=password],.page input[type=number],.page select,.page textarea{
+  border:1px solid var(--b-line);background:var(--b-bg);color:var(--b-fg);border-radius:8px;padding:6px 9px;font:inherit;font-size:.88rem}
+.page textarea{width:100%;resize:vertical}
+.form input[type=number]{width:110px}
+.page input:focus-visible,.page textarea:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+
+.form{display:grid;grid-template-columns:minmax(140px,190px) minmax(0,1fr);gap:12px 18px;margin:0;align-items:baseline;font-size:.9rem}
+.form dt{color:var(--b-dim);font-weight:600;font-size:.84rem}
+.form dd{margin:0;display:grid;gap:4px;min-width:0}
+.form dd.inl{display:flex}
+.form input[type=url],.form dd>input[type=text],.form .inl input[type=password],.form .inl input[type=text]{width:min(100%,460px)}
+.form.status dd{display:block}
+.chk{display:inline-flex;gap:6px;align-items:center}
+.sdot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:1px;background:var(--b-line)}
+.sdot.ok{background:#3aa66b}.sdot.warn{background:#d99a2b}.sdot.off{background:#c2412d}
+.ok-text{color:#2f8a57;font-size:.86rem;font-weight:600}
+.err-text{color:#c2412d;font-size:.86rem}
+.meter{display:grid;gap:6px;margin:4px 0 14px;font-size:.88rem}
+.mbar{height:6px;border-radius:3px;background:var(--b-line);overflow:hidden;max-width:460px}.mbar i{display:block;height:100%;background:var(--accent)}
+.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--b-line);margin-top:14px;padding-top:12px}
+
+/* banners: errors and notices above the content, with a way out */
+.banner{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:var(--b-card);border:1px solid var(--b-line);font-size:.86rem;margin:0 0 12px}
+.banner.err{border-color:#c2412d;color:#c2412d;background:color-mix(in oklab,#c2412d 6%,var(--b-card))}
+.banner .sp{flex:1}
+
+@media (max-width:800px){.nav{grid-template-columns:1fr}.nav .topright{justify-content:flex-start}.form{grid-template-columns:1fr;gap:4px 0}.form dt{margin-top:8px}}
+.page .card.empty .hint{margin:0 auto 14px}
+.form dd>select{justify-self:start}.form textarea{max-width:640px}

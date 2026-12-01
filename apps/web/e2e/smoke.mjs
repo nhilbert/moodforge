@@ -26,13 +26,15 @@ const page = await browser.newPage({ viewport: { width: 1366, height: 700 } });
 page.on("pageerror", (e) => console.log("pageerror:", e.message));
 try {
   await page.goto(`http://localhost:${PORT}/`);
-  // An empty browser opens the prep view; without a server it points to the manual setup.
-  await page.getByRole("button", { name: "Manual setup" }).first().click();
+  // An empty browser opens the Adventure tab; the test-tone demo is under Settings.
+  await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByText("Build test-tone demo").click();
   await page.getByText(/Rendering test tones… 100%/).waitFor({ state: "detached", timeout: 120_000 }).catch(() => {});
   await page.waitForFunction(() => window.moodforge.ctrl.scenes.length === 3, null, { timeout: 120_000 });
   await page.screenshot({ path: path.join(out, "setup.png"), fullPage: true });
-  await page.getByText("Live screen ▸").click();
+  await page.getByRole("tab", { name: "Scenes" }).click();
+  await page.screenshot({ path: path.join(out, "scenes.png"), fullPage: true });
+  await page.getByRole("button", { name: "Play ▸" }).click();
   await page.getByTestId("start").click();
   // Loudest of 8 readings over ~400 ms: one analyser window is only ~46 ms, and the test
   // tones (gated murmur, sparse spots) have quiet moments.

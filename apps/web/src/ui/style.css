@@ -152,10 +152,6 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 @media (max-width:700px){.body{grid-template-columns:1fr}.topbar{grid-template-columns:1fr}.scenes{grid-template-columns:1fr 1fr}}
 
 /* ---- setup screen ---- */
-.setup{max-width:1100px;margin:0 auto;padding:16px 16px 64px}
-.setup header{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
-.setup header h1{font-size:1.2rem;margin:0;flex:1}
-.setup .note{color:var(--b-dim);font-size:.86rem;max-width:80ch;margin:0 0 12px}
 .setup section{background:var(--b-card);border:1px solid var(--b-line);border-radius:14px;padding:14px 16px;margin-bottom:14px}
 .setup h2{font-size:1.05rem;margin:0}
 .setup h3{font-size:.78rem;letter-spacing:.08em;text-transform:uppercase;color:var(--b-dim);margin:14px 0 6px}

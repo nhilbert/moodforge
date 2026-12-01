@@ -14,14 +14,17 @@ import { BudgetError, type GenerationService } from "./generation";
 import type { LibraryService } from "./library";
 import { Conflict, NotFound, type AdventureService } from "./adventures";
 import { contentTypeOf } from "./store/types";
+import { SettingsError, type ServerSettings } from "./settings";
 
 export interface ApiDeps {
   db: Db;
   lib: LibraryService;
   gen: GenerationService;
   adventures: AdventureService;
+  settings: ServerSettings;
   token: string;
-  budgetCreditsMonth: number;
+  /** What the settings page shows about the server: never key values, only whether they are set. */
+  info: Record<string, unknown>;
   generatorReady: boolean;
   storageName: string;
   webDist?: string;
@@ -42,7 +45,7 @@ const MAX_UPLOAD = 200 * 1024 * 1024;
 export function createApi(d: ApiDeps): Server {
   return createServer((req, res) => {
     handle(d, req, res).catch((e: unknown) => {
-      const status = e instanceof HttpError ? e.status : e instanceof BudgetError ? 402 : e instanceof NotFound ? 404 : e instanceof Conflict ? 409 : 500;
+      const status = e instanceof HttpError ? e.status : e instanceof SettingsError ? 400 : e instanceof BudgetError ? 402 : e instanceof NotFound ? 404 : e instanceof Conflict ? 409 : 500;
       if (status === 500) console.error(e);
       if (!res.headersSent) json(res, status, { error: status === 500 ? "internal error" : (e as Error).message });
       else res.end();
@@ -55,6 +58,19 @@ async function handle(d: ApiDeps, req: IncomingMessage, res: ServerResponse) {
   const path = url.pathname;
   const m = req.method ?? "GET";
 
+  // The app may run on another origin than the server (server address in settings). Auth is a
+  // bearer header, not a cookie, so allowing any origin exposes nothing without the token.
+  if (path.startsWith("/api/") || path.startsWith("/files/")) {
+    res.setHeader("access-control-allow-origin", "*");
+    if (m === "OPTIONS") {
+      res.writeHead(204, {
+        "access-control-allow-methods": "GET, POST, PATCH, OPTIONS",
+        "access-control-allow-headers": "authorization, content-type",
+        "access-control-max-age": "600",
+      });
+      return res.end();
+    }
+  }
   if (path.startsWith("/files/")) return serveFile(d, url, res);
   if (path === "/api/health") {
     return json(res, 200, { ok: true, storage: d.storageName, generator: d.generatorReady, auth: !!d.token, planner: d.adventures.plannerInfo });
@@ -123,6 +139,12 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     return json(res, 200, { url: d.lib.url(a, expires_in), expires_in, sha256: a.sha256, format: a.format });
   }
 
+  // ---- settings page ----
+  if (path === "/api/settings") {
+    if (m === "GET") return json(res, 200, { ...d.settings.view(), server: d.info });
+    if (m === "PATCH") return json(res, 200, { ...d.settings.update(((await readJson(req)) ?? {}) as Record<string, unknown>), server: d.info });
+  }
+
   // ---- adventures (prep view) ----
   if (path === "/api/adventures") {
     if (m === "GET") return json(res, 200, { adventures: d.adventures.list() });
@@ -150,7 +172,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     const view = d.adventures.view(p[1]);
     const needs = (items?.length ? items : Object.keys(view.extras)).some((i) => (view.extras[i]?.credits ?? 0) > 0);
     if (!d.generatorReady && needs) throw new HttpError(503, "generation is not configured: set ELEVENLABS_API_KEY");
-    return json(res, 202, { adventure: d.adventures.generate(p[1], items, d.budgetCreditsMonth) });
+    return json(res, 202, { adventure: d.adventures.generate(p[1], items, d.settings.budgetCreditsMonth) });
   }
   if ((p = path.match(/^\/api\/adventures\/([\w-]+)\/items\/([\w-]+)$/)) && m === "PATCH") {
     const b = (await readJson(req)) as Record<string, unknown>;
@@ -229,7 +251,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   if (m === "GET" && path === "/api/usage") {
     const month = url.searchParams.get("month") ?? new Date().toISOString().slice(0, 7);
     const u = d.db.usage(month);
-    return json(res, 200, { month, ...u, cap: d.budgetCreditsMonth, left: d.budgetCreditsMonth ? d.budgetCreditsMonth - u.spent - u.reserved : null });
+    return json(res, 200, { month, ...u, cap: d.settings.budgetCreditsMonth, left: d.settings.budgetCreditsMonth ? d.settings.budgetCreditsMonth - u.spent - u.reserved : null });
   }
   throw new HttpError(404, "not found");
 }

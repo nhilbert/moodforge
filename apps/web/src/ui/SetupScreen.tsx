@@ -1,5 +1,4 @@
-// Setup: the minimal prep needed to play own files before the planner and library
-// backend exist. Scenes, music per state, ambience beds with parts, eight pads.
+// Scenes: the scenes the live screen plays, edited by hand with own files or ✦ library/generation. Scenes, music per state, ambience beds with parts, eight pads.
 // File pickers live here only; the live screen has none (architecture.md).
 
 import { useEffect, useState } from "preact/hooks";
@@ -9,18 +8,17 @@ import {
 } from "@moodforge/domain";
 import { ACCEPT, type Library } from "../store/library";
 import type { Setup } from "../store/db";
-import { buildDemo } from "../store/demo";
 import { ICONS, padIcon } from "./icons";
 import { GenerateButton } from "./Generate";
-import { health, setToken, syncPlays, token, type Health } from "../store/server";
+import { syncPlays, type Health } from "../store/server";
+import type { NavSlot } from "../main";
 
 interface Props {
   lib: Library;
   setup: Setup;
   save: (s: Setup) => Promise<void>;
-  persisted: boolean | null;
-  onLive: () => void;
-  onPrep: () => void;
+  nav: NavSlot;
+  srv: Health | null;
 }
 
 function audioDuration(f: Blob): Promise<number | undefined> {
@@ -65,19 +63,13 @@ const emptyScene = (n: number): Scene => ({
   pads: Array.from({ length: 8 }, (_, i) => ({ key: i + 1, label: "", asset_id: null })),
 });
 
-export function SetupScreen({ lib, setup, save, persisted, onLive, onPrep }: Props) {
+export function SetupScreen({ lib, setup, save, nav, srv }: Props) {
   const [, force] = useState(0);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [srv, setSrv] = useState<Health | null>(null);
-  const [tok, setTok] = useState(token());
   useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
   useEffect(() => {
-    void health().then((h) => {
-      setSrv(h);
-      // Report plays of earlier sessions so the server can count exposure across evenings.
-      if (h) void syncPlays(lib).catch(() => undefined);
-    });
-  }, []);
+    // Report plays of earlier sessions so the server can count exposure across evenings.
+    if (srv) void syncPlays(lib).catch(() => undefined);
+  }, [!!srv]);
 
   const mutate = async (f: (s: Setup) => void) => {
     const next: Setup = structuredClone(setup);
@@ -85,56 +77,39 @@ export function SetupScreen({ lib, setup, save, persisted, onLive, onPrep }: Pro
     await save(next);
   };
   const scene = (s: Setup, id: string) => s.scenes.find((x) => x.id === id)!;
-
-  const demo = async () => {
-    if (setup.scenes.length && !confirmReplace()) return;
-    setBusy("Rendering test tones… 0%");
-    const d = await buildDemo(lib, (done, total) => setBusy(`Rendering test tones… ${Math.round((100 * done) / total)}%`));
-    await save(d);
-    setBusy(null);
-  };
-  const clear = async () => {
-    if (!window.confirm("Delete all scenes and all files stored in this browser? This cannot be undone.")) return;
-    await lib.clear();
-    await save({ id: "current", name: "My adventure", scenes: [] });
-  };
+  const add = () => mutate((s) => { s.scenes.push(emptyScene(s.scenes.length + 1)); });
 
   return (
-    <div class="setup">
-      <header>
-        <button class="b" onClick={onPrep}>◂ Prep view</button>
-        <h1>Manual setup</h1>
-        <button class="b" onClick={demo} disabled={!!busy}>Build test-tone demo</button>
-        <button class="b del" onClick={clear} disabled={!!busy}>Delete everything</button>
-        <button class="b pri" onClick={onLive}>Live screen ▸</button>
-      </header>
-      <p class="note">
-        Files stay in this browser (Origin Private File System) and never go to the repository or a server.
-        Storage protected from eviction: <b>{persisted === null ? "unknown" : persisted ? "yes" : "no (the browser may delete files under storage pressure)"}</b>.
-        {" "}{lib.size} files stored. {busy && <b>{busy}</b>}
-      </p>
-      <p class="note">
-        Library server: <b>{srv ? `connected (${srv.storage} storage${srv.generator ? ", generation on" : ", generation off"})` : "not running"}</b>.
-        {srv ? " ✦ Generate buttons find matching sounds in the library first and generate only what is missing; results are copied into this browser." : " Start it with npm run server to generate sounds."}
-        {srv?.auth && <> Token <input type="text" value={tok} aria-label="Server token" onChange={(e) => { const v = (e.target as HTMLInputElement).value; setTok(v); setToken(v); }} /></>}
-      </p>
-      <section>
-        <div class="row">
-          <label>Adventure name <input type="text" value={setup.name} onChange={(e) => mutate((s) => { s.name = (e.target as HTMLInputElement).value; })} /></label>
-          <button class="b" onClick={() => mutate((s) => { s.scenes.push(emptyScene(s.scenes.length + 1)); })}>＋ Scene</button>
+    <>
+      {nav()}
+      <div class="page setup">
+        <div class="phead2">
+          <h1>Scenes</h1>
+          <label class="inl">Adventure <input type="text" value={setup.name} aria-label="Adventure name" onChange={(e) => mutate((s) => { s.name = (e.target as HTMLInputElement).value; })} /></label>
+          <span class="sp" />
+          <button class="btn pri" onClick={add}>＋ Scene</button>
         </div>
-      </section>
-      {setup.scenes.map((sc, i) => (
-        <SceneEditor key={sc.id} lib={lib} srv={srv} sc={sc} index={i} count={setup.scenes.length}
-          edit={(f) => mutate((s) => f(scene(s, sc.id), s))} />
-      ))}
-    </div>
+        <p class="hint">
+          What the live screen plays, scene by scene: music for normal, fight and success, ambience beds, and sounds on keys 1–8.
+          {setup.adventure_id ? " These scenes were built from a planned adventure; changes here stay in this browser." : ""}
+          {srv ? " ✦ finds matching sounds in the library first and generates only what is missing." : " Your own files work without the server; ✦ needs it."}
+        </p>
+        {!setup.scenes.length && (
+          <section class="card empty">
+            <h2>No scenes yet</h2>
+            <p class="hint">Add a scene and fill it with your own files, or let the Adventure tab plan the scenes from your adventure text.</p>
+            <div class="inl"><button class="btn pri" onClick={add}>＋ Scene</button></div>
+          </section>
+        )}
+        {setup.scenes.map((sc, i) => (
+          <SceneEditor key={sc.id} lib={lib} srv={srv} sc={sc} index={i} count={setup.scenes.length}
+            edit={(f) => mutate((s) => f(scene(s, sc.id), s))} />
+        ))}
+      </div>
+    </>
   );
 }
 
-function confirmReplace() {
-  return window.confirm("Replace the current scenes with the test-tone demo? Imported files stay in storage.");
-}
 
 function SceneEditor({ lib, srv, sc, index, count, edit }: {
   lib: Library; srv: Health | null; sc: Scene; index: number; count: number;

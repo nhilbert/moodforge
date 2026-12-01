@@ -9,7 +9,8 @@ import {
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
-import { adventures as api, assetUrl, download, health, setToken, token, type AdventureSummary, type AdventureView, type Health } from "../store/server";
+import type { NavSlot } from "../main";
+import { adventures as api, assetUrl, download, health, type AdventureSummary, type AdventureView, type Health } from "../store/server";
 
 interface Props {
   lib: Library;
@@ -18,6 +19,7 @@ interface Props {
   /** Opens the live screen, optionally at a scene (a place id). */
   onLive: (sceneId?: string) => void;
   onManual: () => void;
+  nav: NavSlot;
 }
 
 const LAST_KEY = "moodforge.adventure";
@@ -32,7 +34,7 @@ const DEFAULTS = "defaults";
 type Pill = "lib" | "gen" | "dem" | "run" | "rdy" | "fail";
 const PILL: Record<Pill, string> = { lib: "Library", gen: "Generate", dem: "On demand", run: "Generating…", rdy: "Ready", fail: "Failed" };
 
-export function PrepScreen({ lib, setup, save, onLive, onManual }: Props) {
+export function PrepScreen({ lib, setup, save, onLive, onManual, nav }: Props) {
   const [srv, setSrv] = useState<Health | null | undefined>(undefined);
   const [list, setList] = useState<AdventureSummary[]>([]);
   const [adv, setAdv] = useState<AdventureView | null>(null);
@@ -43,7 +45,6 @@ export function PrepScreen({ lib, setup, save, onLive, onManual }: Props) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [toastMsg, setToast] = useState<string | null>(null);
-  const [tok, setTok] = useState(token());
   const [, force] = useState(0);
   const toastT = useRef<number | undefined>(undefined);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -214,15 +215,15 @@ export function PrepScreen({ lib, setup, save, onLive, onManual }: Props) {
   useEffect(() => stop, []);
 
   // ---- render ----
-  if (srv === undefined) return <div class="pv"><div class="pv-empty">Connecting to the library server…</div></div>;
+  if (srv === undefined) return <div class="pv">{nav()}<div class="pv-empty">Connecting to the library server…</div></div>;
   if (srv === null)
     return (
       <div class="pv">
-        <Steps step={1} title="moodforge" sub="Prep" canPlan={false} onStep={() => {}} right={<button class="lnk" onClick={onManual}>Manual setup</button>} />
+        {nav()}
         <div class="pv-empty">
-          <h2>The library server is not running</h2>
-          <p>Planning and generation run on the server. Start it with <code>npm run server</code>, then reload this page.</p>
-          <p>Without it you can still build scenes from your own files in the <button class="lnk" onClick={onManual}>manual setup</button>.</p>
+          <h2>The library server cannot be reached</h2>
+          <p>Reading an adventure and generating sounds run on the server. Start it with <code>npm run server</code>, or check its address and token in Settings.</p>
+          <div class="inl"><button class="btn pri" onClick={() => void load()}>Try again</button><button class="btn" onClick={onManual}>Build scenes by hand</button></div>
         </div>
       </div>
     );
@@ -256,19 +257,18 @@ export function PrepScreen({ lib, setup, save, onLive, onManual }: Props) {
 
   return (
     <div class="pv" style={{ "--mood": DEFAULT_MOODS[place?.mood ?? "Mystery"] ?? "#5168cf" }}>
+      {nav()}
       <Steps
         step={step} done={!!plan && t.total > 0 && t.local === t.total}
-        title={adv?.name ?? "New adventure"} sub={[adv?.setting.name, adv ? `${adv.source.pages.length} pages` : ""].filter(Boolean).join(" · ") || "Prep"}
+        title={adv?.name ?? "New adventure"} sub={[adv?.setting.name, adv ? `${adv.source.pages.length} pages` : ""].filter(Boolean).join(" · ")}
         canPlan={!!plan} onStep={(s) => { setStep(s); setSection(null); }}
-        right={<>{right}<span class="links"><button class="lnk" onClick={onManual} title="Edit scenes by hand, own files">Manual setup</button>{plan && (t.missing || t.toStore) && anyLocal
-          ? <button class="lnk" onClick={() => void openLive()} title="Open the live screen with the places that are stored locally">Play what is ready ▸</button>
-          : <button class="lnk" onClick={() => onLive()}>Live screen ▸</button>}</span></>}
+        right={<>{right}{plan && (t.missing || t.toStore) && anyLocal
+          ? <button class="btn" onClick={() => void openLive()} title="Open the live screen with the places that are stored locally">Play what is ready ▸</button> : null}</>}
       />
       {(busy || err) && <div class={`bar ${err ? "err" : ""}`}>{err ?? busy}{err && <button class="lnk" onClick={() => setErr(null)}>Dismiss</button>}</div>}
       {step === 1 || !plan || !adv ? (
         <Intake
-          srv={srv} adv={adv} list={list} tok={tok}
-          onTok={(v) => { setTok(v); setToken(v); }}
+          srv={srv} adv={adv} list={list}
           onPick={(id) => void act(null, async () => { const a = await api.get(id); show(a, true); setStep(1); })}
           onNew={() => { setAdv(null); setStep(1); }}
           onCreate={(body, name, setting) => act("Reading the file…", async () => {
@@ -342,9 +342,9 @@ function Steps({ step, done = false, title, sub, canPlan, onStep, right }: {
 
 // ---------- step 1: adventure and setting ----------
 
-function Intake({ srv, adv, list, tok, onTok, onPick, onNew, onCreate, onSetting, onPlan, onShowPlan }: {
-  srv: Health; adv: AdventureView | null; list: AdventureSummary[]; tok: string;
-  onTok: (v: string) => void; onPick: (id: string) => void; onNew: () => void;
+function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, onShowPlan }: {
+  srv: Health; adv: AdventureView | null; list: AdventureSummary[];
+  onPick: (id: string) => void; onNew: () => void;
   onCreate: (body: Blob | string, name: string, setting: AdventureView["setting"]) => void;
   onSetting: (p: { name?: string; setting?: Partial<AdventureView["setting"]> }) => void;
   onPlan: () => void; onShowPlan: () => void;
@@ -450,7 +450,6 @@ function Intake({ srv, adv, list, tok, onTok, onPick, onNew, onCreate, onSetting
           </div>
         )}
         {pl?.status === "failed" && <div class="err">{pl.error}</div>}
-        {srv.auth && <div class="muted">Server token <input type="password" value={tok} aria-label="Server token" onChange={(e) => onTok((e.target as HTMLInputElement).value)} /></div>}
         {!srv.generator && <div class="muted">Generation is off on the server (no ELEVENLABS_API_KEY): only library matches can be used.</div>}
       </div>
     </div>
