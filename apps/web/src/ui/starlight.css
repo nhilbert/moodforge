@@ -185,3 +185,47 @@ kbd{border-radius:6px}
 .form input[type=range],.setup input[type=range],.sv input[type=range]{border:0;background:transparent;padding:0}
 /* cards are solid so the sticky finder at their foot matches them */
 .card{background:var(--b-card);backdrop-filter:none}
+
+/* ---------- phones: the live screen gives its height to the page below (Balance, Ambience, Sounds) ---------- */
+@media (max-width:700px){
+  .nav{padding:6px 10px;gap:8px}
+  .nav::after{left:10px;right:10px}
+  .nav .menu-btn{width:38px;height:38px}
+  .nav .topright .ic{width:38px;height:38px}
+  .nav .ttl b{font-size:1.1rem}
+  .nav .ttl{font-size:.74rem}
+  .vB .sub-scene{display:none}
+  .body{gap:6px;padding:6px 8px}
+  .pin{gap:6px}
+  /* One thin ring instead of the double frame; the scene name and mood share the first line */
+  .card,.hero{border-radius:18px;box-shadow:inset 0 0 0 1px var(--hair),var(--shadow)}
+  .hero{padding:8px 10px;gap:6px}
+  .hero h2{font-size:1.45rem;line-height:1.15;padding-right:110px}
+  .hero .hrow{top:9px;right:10px}
+  /* The music row without its own frame and side label */
+  .hero .layer{grid-template-columns:minmax(0,1fr) auto;padding:2px 0 0;background:transparent;border:0;box-shadow:none;gap:2px 8px}
+  .hero .layer .tag{display:none}
+  .hero .layer .t{font-size:.95rem}
+  .hero .layer .ctr{grid-column:2}
+  .hero .layer .ctr .ib{width:38px;height:38px}
+  .hero .layer .prog{grid-column:1/-1}
+  .seg{height:42px;padding:3px}
+  .seg button{font-size:1.12rem}
+  .pagetabs{padding:2px}
+  .pagetabs button{padding:5px 0;font-size:.84rem}
+  /* The tab names the page: no title in the cards, their controls stay */
+  .pages .vB .sub > span:first-child,.pages .sub > span:first-child,.pages .amb-tag{display:none}
+  .pages .sub{justify-content:flex-end;margin-bottom:4px}
+  .pages .side-h{font-size:0;padding:8px 10px 0;justify-content:flex-end;min-height:0}
+  .pages .side-h::before{display:none}
+  .pages .side-h .hico{font-size:1rem}
+  .pages .card.fill:not(.side){padding:10px;position:relative}
+  /* Triangle mode: the Triangle/Slider switch sits in the triangle's empty top corner */
+  .pages .card.fill:has(> svg.tri) > .sub{position:absolute;top:10px;right:10px;z-index:2;margin:0}
+  .pages .sbody{padding:8px 10px;gap:10px}
+  .placebar{padding:4px 8px 6px;gap:6px}
+  .pb-step,.pb-all{height:40px;min-width:36px}
+  .pb-strip .pl{padding:3px 10px}
+  .pb-strip .pl b{font-size:1rem}
+  .pb-strip .pl span{font-size:.66rem}
+}

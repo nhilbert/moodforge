@@ -17,7 +17,7 @@ export function Nav({ screen, title, sub, srv, onNav, children }: {
   /** What the live screen holds (adventure or setup name). */
   title: string;
   /** Second line: the session time while playing, otherwise how many scenes are loaded. */
-  sub: string;
+  sub: ComponentChildren;
   /** undefined while checking; null when the server cannot be reached. */
   srv: Health | null | undefined;
   onNav: (s: Screen) => void;

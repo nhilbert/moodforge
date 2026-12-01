@@ -114,7 +114,7 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
         t.silenced
           ? <button class="pill silence on btn" onClick={() => void c.resumeFromSilence()} title="Bring sound back">{t.silenced === 1 ? "Fading · Resume" : "Stopped · Resume"}</button>
           : <button class="ic silence" onClick={() => c.silence()} aria-label="Silence: fade everything out (Esc), twice to stop">{I.silence}<span class="tip" aria-hidden="true">Silence · Esc</span></button>,
-        `${sc.name} · ${fmtH(now - sessionStart)}`,
+        <><span class="sub-scene">{sc.name} · </span>{fmtH(now - sessionStart)}</>,
       )}
 
       <div class="body">

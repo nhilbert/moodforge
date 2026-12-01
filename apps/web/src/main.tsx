@@ -25,7 +25,7 @@ const ctrl = new LiveController(lib);
 
 /** Renders the shared top bar; a screen adds its own actions as children. */
 /** The app bar with the screen's own actions; `sub` replaces its second line (session time on the live screen). */
-export type NavSlot = (actions?: ComponentChildren, sub?: string) => preact.JSX.Element;
+export type NavSlot = (actions?: ComponentChildren, sub?: ComponentChildren) => preact.JSX.Element;
 
 function App() {
   const [setup, setSetup] = useState<db.Setup | null>(null);
