@@ -281,8 +281,9 @@ elements of their soundscapes, all fx pads, setting default slots, and a reserve
 **LiveState** (runtime, persisted locally so a reload resumes): current scene, state, mood, `balance` (a point in the
 music/ambience/fx triangle, stored as three barycentric weights summing to 1), `master` volume, per-layer mute, now-playing music, music queue, lock flag, and the ambience state:
 
-- `soundscape_id`: the active soundscape. Follows the scene by default; set it by hand and it is **held** until the GM
-  releases it or changes scene with "take scene ambience".
+- `soundscape_id`: the active soundscape. Follows the scene; the GM can switch it by hand (also to another scene's
+  soundscape), and the next scene change always replaces it with the new scene's soundscape (Norman, 2026-12-01).
+  No hold.
 - `elements`: per element on/off and gain offset, as the GM set them.
 - `extra_elements`: elements added live from other soundscapes or the library ("rain on").
 
@@ -355,9 +356,9 @@ The SessionManifest adds `reserve` extra library matches per slot, so offline pl
 | Skip | Fade out 2 s, gap 1 to 3 s, fade in 3 s | +3 dB during the gap, then back ("ambience bridge") | unchanged |
 | State normal ↔ fight | Crossfade 2 s | Switch to the fight soundscape if the scene has one: shared elements keep playing, others fade in/out over 4 s | unchanged |
 | Success | Stinger over ducked music, then return to normal after the stinger (configurable: stay) | unchanged | unchanged |
-| Scene change | Fade out 3 s, then new scene music fades in 4 s | Crossfade to the new scene's soundscape over 6 s, unless the GM holds the current one | Playing fx finish |
+| Scene change | Fade out 3 s, then new scene music fades in 4 s | Crossfade to the new scene's soundscape over 6 s, also when the GM had switched it by hand | Playing fx finish |
 | Element on/off | unchanged | That element fades in/out over 2 s; others unchanged | unchanged |
-| Soundscape switched by hand | unchanged | Crossfade 4 s; held until released | unchanged |
+| Soundscape switched by hand | unchanged | Crossfade 4 s; lasts until the next scene change | unchanged |
 | Mood change | Next track chosen with new mood; crossfade 4 s now (default) or at track end | Unchanged unless the slot has a mood-specific bed | unchanged |
 | Silence (panic) | Press 1: fade all 2 s. Press 2: hard stop | same | same |
 

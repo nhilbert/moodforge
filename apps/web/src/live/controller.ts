@@ -21,9 +21,8 @@ export interface LiveState {
   fxFixed: number; // sounds level in slider mode
   main: number;
   soundscapeId: string | null;
-  /** Scene whose soundscape is playing; differs from sceneId when held from another place. */
+  /** Scene whose soundscape is playing; differs from sceneId after a manual switch to another place's bed. */
   scapeSceneId: string | null;
-  held: boolean;
   elOn: Record<string, boolean>;
   elLevel: Record<string, number>;
   extra: AmbienceElement[];
@@ -49,7 +48,7 @@ const LS_KEY = "moodforge.live.v1";
 const DEFAULT: LiveState = {
   sceneId: null, state: "normal", mood: "Mystery",
   weights: [0.36, 0.44, 0.2], mode: "tri", xf: 0.45, fxFixed: 0.8, main: 0.7,
-  soundscapeId: null, scapeSceneId: null, held: false, elOn: {}, elLevel: {}, extra: [], rated: {},
+  soundscapeId: null, scapeSceneId: null, elOn: {}, elLevel: {}, extra: [], rated: {},
 };
 
 export class LiveController {
@@ -261,17 +260,16 @@ export class LiveController {
     this.t.returnAt = null;
     this.t.hold = false;
     this.log({ type: "scene", scene_id: id });
-    if (!this.s.held) {
-      this.s.soundscapeId = sc.soundscapes[0]?.id ?? null;
-      this.s.scapeSceneId = id;
-      this.s.extra = [];
-    }
+    // The new scene's ambience always takes over, also after a manual switch (Norman, 2026-12-01).
+    this.s.soundscapeId = sc.soundscapes[0]?.id ?? null;
+    this.s.scapeSceneId = id;
+    this.s.extra = [];
     this.toast(`Scene: ${sc.name}`);
     if (!this.engine || !this.t.started) { this.changed(); return; }
     this.preloadPads(sc);
     await Promise.all([
       this.playNext({ fadeOut: T.sceneMusicFadeOut, delay: T.sceneMusicFadeOut, fadeIn: T.sceneMusicFadeIn }, "Scene change: music fades out, ambience carries over"),
-      this.s.held ? Promise.resolve() : this.applySoundscape(T.sceneAmbienceCrossfade),
+      this.applySoundscape(T.sceneAmbienceCrossfade),
     ]);
   }
 
@@ -374,22 +372,8 @@ export class LiveController {
     this.s.soundscapeId = scapeId;
     this.s.scapeSceneId = sceneId;
     this.s.extra = [];
-    // Held only when taken from another place: a bed of the current scene follows scene changes.
-    this.s.held = sceneId !== this.s.sceneId;
-    this.log({ type: "soundscape", soundscape_id: scapeId, held: this.s.held });
+    this.log({ type: "soundscape", soundscape_id: scapeId });
     this.toast(`Ambience crossfading to "${scape.name}"`);
-    this.changed();
-    await this.applySoundscape(T.soundscapeCrossfade);
-  }
-
-  /** Release a held soundscape and take the current scene's default. */
-  async releaseSoundscape() {
-    const sc = this.current;
-    if (!sc?.soundscapes[0]) return;
-    this.s.held = false;
-    this.s.soundscapeId = sc.soundscapes[0].id;
-    this.s.scapeSceneId = sc.id;
-    this.s.extra = [];
     this.changed();
     await this.applySoundscape(T.soundscapeCrossfade);
   }

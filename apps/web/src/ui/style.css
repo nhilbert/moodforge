@@ -122,8 +122,6 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 .beds button small{display:block;color:var(--b-dim);font-size:.7rem}
 .beds button.on{border-color:var(--c-atmo);box-shadow:inset 0 0 0 1px var(--c-atmo)}
 .beds button.more{border-style:dashed;color:var(--b-dim)}
-.held{font-size:.78rem;color:var(--b-dim);display:flex;gap:8px;align-items:center;margin-top:6px}
-.held button{border:1px solid var(--b-line);background:var(--b-card);border-radius:999px;padding:1px 10px;font-size:.78rem}
 .els{display:grid;gap:2px}
 .el{display:grid;grid-template-columns:auto minmax(0,1fr) 96px;gap:4px 10px;align-items:center;padding:3px 2px;border-bottom:1px solid var(--b-line)}
 .el:last-child{border-bottom:0}

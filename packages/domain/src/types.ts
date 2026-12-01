@@ -98,7 +98,7 @@ export type SessionEvent =
   | { type: "scene"; scene_id: string }
   | { type: "state"; state: GameState }
   | { type: "mood"; mood: string }
-  | { type: "soundscape"; soundscape_id: string; held: boolean };
+  | { type: "soundscape"; soundscape_id: string };
 
 export interface LoggedEvent {
   id: string;

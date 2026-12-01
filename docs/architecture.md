@@ -173,7 +173,7 @@ All live controls act on local data only:
 - **Mood**: change the mood parameter; the next pick uses it; crossfade now by default.
 - **Skip**: ambience bridge transition, Feedback `skip`.
 - **Ambience**: open the soundscape panel (one click); switch elements on/off, add an element, or switch the whole
-  soundscape independently of the scene (held until released).
+  soundscape independently of the scene (until the next scene change).
 - **Thumbs up / down** on the playing track: Feedback, stored locally, synced when online. Down also skips.
 - **FX pad**: play from memory.
 - **Silence**: two-stage panic.

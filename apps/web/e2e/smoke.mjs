@@ -73,7 +73,8 @@ try {
   await page.keyboard.press("1");
   await sleep(150);
   r = await rms();
-  check("key 1 fires a sound", r.fx > -50, `${r.fx.toFixed(1)} dB`);
+  // Sounds sit at level 45 in the default balance (about -26 dB) on top of the -23 LUFS target.
+  check("key 1 fires a sound", r.fx > -65, `${r.fx.toFixed(1)} dB`);
 
   await page.keyboard.press("f");
   await sleep(3000);
@@ -98,12 +99,18 @@ try {
   check("one part on again -> audible", r.amb > -65, `${r.amb.toFixed(1)} dB`);
   await page.screenshot({ path: path.join(out, "ambience-tab.png") });
 
-  // Scene change with Space
-  const scene0 = await page.evaluate(() => window.moodforge.ctrl.current.name);
+  // Scene change with Space, after switching to another place's bed by hand
+  const scene0 = await page.evaluate(async () => {
+    const c = window.moodforge.ctrl, other = c.scenes[2];
+    await c.switchSoundscape(other.id, other.soundscapes[0].id);
+    return c.current.name;
+  });
   await page.locator("body").click({ position: { x: 5, y: 690 } });
   await page.keyboard.press(" ");
   await sleep(8000);
   const scene1 = await page.evaluate(() => window.moodforge.ctrl.current.name);
+  const bedOk = await page.evaluate(() => { const c = window.moodforge.ctrl; return c.s.soundscapeId === c.current.soundscapes[0].id; });
+  check("scene change replaces a hand-picked bed with the new scene's bed", bedOk);
   r = await rms();
   check("space: next scene with music and ambience", scene1 !== scene0 && r.music > -50 && r.amb > -65, `${scene0} -> ${scene1}, music ${r.music.toFixed(1)}, amb ${r.amb.toFixed(1)}`);
 

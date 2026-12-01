@@ -311,7 +311,6 @@ function Ambience({ c, eq, setEq, moreBeds, setMoreBeds }: {
             ))
             : others.length > 0 && <button class="more" onClick={() => setMoreBeds(true)}>Other places…</button>}
         </div>
-        {s.held && <div class="held">Held across scene changes <button onClick={() => void c.releaseSoundscape()}>Take scene ambience</button></div>}
       </div>
       <div><h5>Parts</h5><div class="els">{scape?.elements.map(el)}</div></div>
       <div class="srch">
