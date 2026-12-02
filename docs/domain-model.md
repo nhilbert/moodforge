@@ -324,6 +324,20 @@ excluded if: status != active, banned element, vocals not allowed for this slot,
 `rating` = (ups − 2·downs − 0.5·skips) / (plays + 3), clipped to −1..1. The weights are starting values to tune by ear,
 not derived from data.
 
+Most playlists are lists of equals (one mood, or no labels), so what happens between tracks with the same score decides
+whether "shuffle" is one (`packages/domain/src/selection.ts`):
+
+- Equals are ranked by how long they have waited: a track not heard yet in this session first, then the one heard
+  longest ago; a draw decides the rest. The place of a track in its list plays no part. (Until 2026-12-02 equals kept
+  their list order: an evening began with one of the first three tracks, and a list longer than about 30 minutes never
+  reached its end, because its first tracks counted as fresh again.)
+- "The top few" are at most three and at most half of what there is to choose from, so a track comes back only after
+  most of the others. While the best candidate has not been heard yet, no track that was heard is in the draw: every
+  track comes round before one repeats.
+- In the draw a track's weight grows with the square of the number of tracks heard since it played. In a long list the
+  few have waited about equally long and the draw is even; in a list of three (two to choose from, both kept) the
+  track that waited longer is four times as likely, then nine times, so two tracks do not take turns while the third waits.
+
 ### Feedback
 
 - Thumbs down: asset is excluded from this slot immediately, its rating drops, and if it was generated, the planner gets

@@ -1,6 +1,17 @@
 // Selection and anti-repetition (docs/domain-model.md, "Selection and anti-repetition").
 // score = tag_match + 0.3*rating - recency_penalty - family_penalty; pick by weighted random
-// among the top few, never strictly the best.
+// among the top few.
+//
+// What makes it a shuffle when tracks score the same (one playlist, the same mood or none):
+// - Equals are ranked "not heard for longest first", a track not heard yet in this session before
+//   any that was; a draw decides among those equal in that too. The place of a track in its list
+//   plays no part.
+// - "The top few" are at most three and at most half of what there is to choose from, so a track
+//   comes back only after most of the others. While the best one has not been heard yet, only
+//   tracks not heard yet are in the draw: every track comes round before one repeats.
+// - In the draw, a track counts more the longer it has waited. In a long list the few have waited
+//   about equally long and the draw is even; in a list of three it keeps two tracks from taking
+//   turns while the third waits, without fixing the order for the evening.
 
 export interface Candidate {
   id: string;
@@ -43,7 +54,8 @@ export function score(c: Candidate, mood: string, h: History, now: number, prevF
 }
 
 /**
- * Pick the next track. Never returns `currentId` when another candidate exists.
+ * Pick the next track: by weighted random among the few best (the note at the top says which those
+ * are among equals). Never returns `currentId` when another candidate exists.
  * `rng` is injectable for tests.
  */
 export function pickNext(
@@ -59,13 +71,29 @@ export function pickNext(
   if (pool.length > 1 && currentId) pool = pool.filter((c) => c.id !== currentId);
   if (!pool.length) return undefined;
   const prevFamily = cands.find((c) => c.id === currentId)?.family_id;
+  // How many tracks were heard since each one last played in this session.
+  const since = new Map<string, number>();
+  h.played.forEach((p, i) => since.set(p.id, h.played.length - 1 - i));
+  const NOT_YET = h.played.length + 1; // longer than any track that was heard
   const ranked = pool
-    .map((c) => ({ c, s: score(c, mood, h, now, prevFamily) }))
-    .sort((a, b) => b.s - a.s)
-    .slice(0, topN);
-  // Weighted random: shift scores to positive weights, keep the gap between them.
+    .map((c) => ({ c, s: score(c, mood, h, now, prevFamily), waited: since.get(c.id) ?? NOT_YET, draw: rng() }))
+    // Best score first; among equals the one that waited longest; then the draw. Before, equals
+    // kept their list order: a playlist ran from its top and, once the first tracks counted as
+    // fresh again (30 minutes), never reached its end.
+    .sort((a, b) => b.s - a.s || b.waited - a.waited || a.draw - b.draw);
+  // The few to draw from: at most half of the pool, or in a short list the track before this one
+  // would come straight back (A B A) while another waits. Two to choose from are both kept.
+  let few = ranked.length === 2 ? 2 : Math.min(topN, Math.ceil(ranked.length / 2));
+  // While the best has not been heard yet, no track that was heard is in the draw.
+  if (ranked[0].waited === NOT_YET) {
+    const firstHeard = ranked.findIndex((r) => r.waited !== NOT_YET);
+    if (firstHeard > 0) few = Math.min(few, firstHeard);
+  }
+  ranked.length = few;
+  // Weighted random: shift scores to positive weights, keep the gap between them; the longer a
+  // track has waited, the more it counts.
   const min = Math.min(...ranked.map((r) => r.s));
-  const weights = ranked.map((r) => r.s - min + 0.25);
+  const weights = ranked.map((r) => (r.s - min + 0.25) * r.waited ** 2);
   const total = weights.reduce((a, b) => a + b, 0);
   let x = rng() * total;
   for (let i = 0; i < ranked.length; i++) {

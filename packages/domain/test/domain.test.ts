@@ -99,6 +99,122 @@ describe("selection", () => {
   });
 });
 
+// Shuffle: a playlist of equals (the same mood, or none). The picker once kept equals in list
+// order: an evening began with one of the first three tracks, ran down the list, and in a long
+// list never reached the end, because the first tracks counted as fresh again after 30 minutes.
+describe("shuffle", () => {
+  /** The same numbers every run, so a failure can be repeated. */
+  const seeded = (seed: number) => () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  const list = (n: number, moods?: (i: number) => string[] | undefined) => Array.from({ length: n }, (_, i) => ({ id: String(i + 1), moods: moods?.(i) }));
+  /** An evening with one playlist, as the live screen plays it: the next track is picked when one ends. */
+  function evening(cands: { id: string; moods?: string[] }[], trackMin: number, picks: number, rng: () => number, mood = "Calm") {
+    const h = emptyHistory();
+    const order: string[] = [];
+    for (let k = 0, now = 0; k < picks; k++, now += trackMin * 60_000) {
+      const id = pickNext(cands, mood, h, now, order.at(-1), rng)!.id;
+      h.played.push({ id, at: now });
+      order.push(id);
+    }
+    return order;
+  }
+  const plays = (order: string[], n: number) => Array.from({ length: n }, (_, i) => order.filter((x) => x === String(i + 1)).length);
+  /** Fewest other tracks between two plays of the same track. */
+  const closest = (order: string[]) => {
+    let min = Infinity;
+    const last = new Map<string, number>();
+    order.forEach((id, k) => { if (last.has(id)) min = Math.min(min, k - last.get(id)! - 1); last.set(id, k); });
+    return min;
+  };
+
+  it("any track can open the evening, wherever it is in the list", () => {
+    const rng = seeded(1);
+    const opened = plays(Array.from({ length: 1200 }, () => evening(list(12), 4, 1, rng)[0]), 12);
+    for (const n of opened) { expect(n).toBeGreaterThan(60); expect(n).toBeLessThan(140); } // 100 each on average
+  });
+
+  it("plays a long list to its end: no track is left out, none gets far ahead", () => {
+    // Three hours each. 12 tracks of 4 minutes and 20 of 3: longer than the 30 minutes after which a track counts as fresh again.
+    for (const [n, min, picks] of [[12, 4, 45], [20, 3, 60]] as const) {
+      for (let seed = 1; seed <= 20; seed++) {
+        const p = plays(evening(list(n), min, picks, seeded(seed)), n);
+        expect(Math.min(...p)).toBeGreaterThanOrEqual(Math.floor(picks / n) - 1);
+        expect(Math.max(...p) - Math.min(...p)).toBeLessThanOrEqual(3);
+      }
+    }
+  });
+
+  it("every track is heard before one repeats", () => {
+    for (const n of [2, 3, 4, 5, 6, 12, 20]) {
+      const firstPasses = new Set<string>();
+      for (let seed = 1; seed <= 30; seed++) {
+        const first = evening(list(n), 3, n, seeded(seed));
+        expect(new Set(first).size).toBe(n);
+        firstPasses.add(first.join(" "));
+      }
+      // ... and not in the same order every evening.
+      expect(firstPasses.size).toBeGreaterThan(1);
+    }
+  });
+
+  it("a track comes back only after most of the others", () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      expect(closest(evening(list(12), 4, 90, seeded(seed)))).toBeGreaterThanOrEqual(8);
+      expect(closest(evening(list(6), 4, 90, seeded(seed)))).toBeGreaterThanOrEqual(3);
+      expect(closest(evening(list(4), 4, 90, seeded(seed)))).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it("a list of three keeps no fixed order, and two tracks do not take turns for long", () => {
+    let back = 0, picks = 0, longestWait = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const o = evening(list(3), 4, 45, seeded(seed));
+      const last = new Map<string, number>();
+      o.forEach((id, k) => {
+        if (k >= 2) { picks++; if (o[k - 2] === id) back++; }
+        if (last.has(id)) longestWait = Math.max(longestWait, k - last.get(id)! - 1);
+        last.set(id, k);
+      });
+    }
+    expect(back).toBeGreaterThan(0); // no fixed rotation
+    expect(back / picks).toBeLessThan(0.25); // mostly the one that waited longer
+    expect(longestWait).toBeLessThanOrEqual(6); // 2 would be a strict rotation
+  });
+
+  it("among equals, tracks not heard yet come first, then those that waited longest", () => {
+    const c = list(5);
+    const h = emptyHistory();
+    // The first three were heard, the last two of the list not: only those two can be next.
+    for (const id of ["1", "2", "3"]) h.played.push({ id, at: 0 });
+    for (let i = 0; i < 60; i++) expect(["4", "5"]).toContain(pickNext(c, "Calm", h, 60_000, "3")!.id);
+    // All heard: the next is one of the two that waited longest (half of the four to choose from).
+    for (const id of ["4", "5"]) h.played.push({ id, at: 60_000 });
+    const next = new Set(Array.from({ length: 200 }, () => pickNext(c, "Calm", h, 120_000, "5")!.id));
+    expect([...next].sort()).toEqual(["1", "2"]);
+  });
+
+  it("still plays music of the current mood first", () => {
+    // The two Calm tracks are at the end of the list; the others fit worse.
+    const c = list(6, (i) => (i >= 4 ? ["Calm"] : ["Danger"]));
+    const rng = seeded(7);
+    const first = Array.from({ length: 300 }, () => evening(c, 4, 2, rng));
+    // By weight, not by rule: a Calm track opens about 9 evenings in 10, and the other Calm one
+    // follows in about 7 of 10 (one worse-fitting track is among the few to draw from).
+    expect(first.filter((o) => +o[0] >= 5).length).toBeGreaterThan(240);
+    expect(first.filter((o) => +o[0] >= 5 && +o[1] >= 5).length).toBeGreaterThan(160);
+  });
+
+  it("leaves out what was thumbed down, also in a long list", () => {
+    const h = emptyHistory();
+    h.excluded = new Set(["2", "7"]);
+    const o: string[] = [];
+    const rng = seeded(3);
+    for (let k = 0; k < 40; k++) { const id = pickNext(list(10), "Calm", h, k * 240_000, o.at(-1), rng)!.id; h.played.push({ id, at: k * 240_000 }); o.push(id); }
+    expect(o).not.toContain("2");
+    expect(o).not.toContain("7");
+    expect(new Set(o).size).toBe(8);
+  });
+});
+
 describe("ambience helpers", () => {
   it("spot delay stays in range", () => {
     expect(nextSpotDelay([4, 12], () => 0)).toBe(4);
