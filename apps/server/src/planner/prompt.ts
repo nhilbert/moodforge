@@ -74,6 +74,8 @@ function previousKeys(p: AdventurePlan): string {
     for (const s of pl.soundscapes) lines.push(`  soundscape ${s.key}: ${s.name}`);
     // Music the GM added by hand is not the planner's to keep or rename.
     for (const i of pl.items.filter((x) => !x.removed && !x.manual)) lines.push(`  ${i.layer} ${i.key}: ${i.label}`);
+    // Lines the GM took out: listed so that, if proposed again, they come with the same key (and stay out).
+    for (const i of pl.items.filter((x) => x.removed_by_gm && !x.manual)) lines.push(`  ${i.layer} ${i.key}: ${i.label} (taken out by the game master; if you propose it again, use this key)`);
   }
   return lines.join("\n");
 }

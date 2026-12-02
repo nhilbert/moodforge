@@ -129,6 +129,61 @@ describe("buildPlan", () => {
     expect(second.defaults.map((d) => d.id)).toEqual(first.defaults.map((d) => d.id));
     expect(second.sections.map((s) => s.id)).toEqual(first.sections.map((s) => s.id));
   });
+
+  it("keeps what the GM did by hand when planning again", () => {
+    const first = buildPlan(raw, ctx());
+    const [mill] = first.places;
+    const coins = mill.items.find((i) => i.key === "coins")!;
+    Object.assign(coins, { removed: true, removed_by_gm: true, edited: true });
+    const wheel = mill.items.find((i) => i.key === "wheel")!;
+    Object.assign(wheel, { label: "Mühlrad (mein Name)", label_by_gm: true });
+    Object.assign(mill, { name: "Meine Mühle", name_by_gm: true, mood: "Tense", mood_by_gm: true });
+    const drip = mill.items.find((i) => i.key === "drip")!;
+    drip.asset_ids = ["paid"];
+
+    const again: RawPlan = structuredClone(raw);
+    again.places[0].ambience.find((a) => a.key === "drip")!.status = "on_demand"; // the planner changes its mind
+    const second = buildPlan(again, ctx(), first);
+    const [mill2] = second.places;
+    expect(mill2).toMatchObject({ id: mill.id, name: "Meine Mühle", mood: "Tense" });
+    const coins2 = mill2.items.filter((i) => i.key === "coins");
+    expect(coins2).toHaveLength(1);
+    expect(coins2[0]).toMatchObject({ id: coins.id, removed: true, removed_by_gm: true });
+    expect(neededItems(second).some((i) => i.id === coins.id)).toBe(false); // not generated
+    expect(mill2.items.find((i) => i.key === "wheel")!.label).toBe("Mühlrad (mein Name)");
+    expect(mill2.items.find((i) => i.key === "drip")).toMatchObject({ asset_ids: ["paid"], status: "generate" }); // its audio stays in play
+    // Plans saved before the marks existed: removed and edited counts as taken out by the GM.
+    const old = structuredClone(first);
+    const c = old.places[0].items.find((i) => i.key === "coins")!;
+    delete c.removed_by_gm;
+    expect(buildPlan(raw, ctx(), old).places[0].items.find((i) => i.key === "coins")!.removed).toBe(true);
+  });
+
+  it("pairs every key first, so a line matched by name cannot take another line's record", () => {
+    const first = buildPlan(raw, ctx());
+    const coins = first.places[0].items.find((i) => i.key === "coins")!;
+    Object.assign(coins, { asset_ids: ["coin-file"], prompt: "GM's coins", edited: true });
+    const again: RawPlan = structuredClone(raw);
+    // A new sound listed before the coins, with the coins' old label.
+    again.places[0].sounds.unshift({ ...again.places[0].sounds[0], key: "knock", label: coins.label, prompt: "Knock on wood" });
+    const items = buildPlan(again, ctx(), first).places[0].items;
+    expect(items.find((i) => i.key === "coins")).toMatchObject({ id: coins.id, asset_ids: ["coin-file"], prompt: "GM's coins" });
+    expect(items.find((i) => i.key === "knock")!.id).not.toBe(coins.id);
+  });
+
+  it("gives two places with one key their own ids, and keeps a guessed line's record when only the text counts", () => {
+    const dup: RawPlan = structuredClone(raw);
+    dup.places[1].key = dup.places[0].key;
+    expect(new Set(buildPlan(dup, ctx()).places.map((p) => p.id)).size).toBe(2);
+
+    const first = buildPlan(raw, ctx());
+    const birds = first.places[0].items.find((i) => i.key === "birds")!;
+    birds.asset_ids = ["bird-file"];
+    const strict = buildPlan(raw, ctx({ setting: { ...DEFAULT_SETTING, literal_only: true } }), first);
+    expect(strict.places[0].items.find((i) => i.key === "birds")).toMatchObject({ id: birds.id, removed: true, asset_ids: ["bird-file"] });
+    const relaxed = buildPlan(raw, ctx(), strict);
+    expect(relaxed.places[0].items.find((i) => i.key === "birds")).toMatchObject({ id: birds.id, asset_ids: ["bird-file"] });
+  });
 });
 
 describe("plan items as requests and scenes", () => {

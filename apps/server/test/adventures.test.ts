@@ -116,6 +116,22 @@ describe("adventures", () => {
     expect(generated).toBe(2 + 2 + 3 + 1); // music takes, wheel bed takes, drip spot takes, coins
   });
 
+  it("keeps a line the GM removed out of the plan when planning again, and does not generate it", async () => {
+    const a = await planned();
+    const coins = a.plan.places[0].items.find((i: any) => i.key === "coins");
+    await api(`/api/adventures/${a.id}/items/${coins.id}`, { method: "PATCH", json: { removed: true } });
+    await api(`/api/adventures/${a.id}/places/${a.plan.places[0].id}`, { method: "PATCH", json: { name: "Meine Mühle", mood: "Tense" } });
+    await api(`/api/adventures/${a.id}/plan`, { method: "POST", json: {} });
+    await app.adventures.whenPlanned(a.id);
+    expect(userMessage(planner.calls[1])).toContain("coins: Coins on a table (taken out by the game master");
+    const b = (await api(`/api/adventures/${a.id}`)).body.adventure;
+    expect(b.plan.places[0]).toMatchObject({ name: "Meine Mühle", mood: "Tense" });
+    expect(b.plan.places[0].items.find((i: any) => i.key === "coins")).toMatchObject({ id: coins.id, removed: true });
+    await api(`/api/adventures/${a.id}/generate`, { json: {} }); // everything needed
+    await app.gen.whenIdle();
+    expect(fake.calls.some((c) => /coin/i.test((c.params as { text?: string }).text ?? ""))).toBe(false);
+  });
+
   it("makes another take from the line as it is now, and one at a time", async () => {
     const a = await planned();
     const coins = a.plan.places[0].items.find((i: any) => i.key === "coins");

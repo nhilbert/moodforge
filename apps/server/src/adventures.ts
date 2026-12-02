@@ -342,9 +342,10 @@ export class AdventureService {
       item.edited = true;
       if (item.status === "library") { item.status = "generate"; item.asset_ids = []; }
     }
-    if (typeof patch.label === "string" && patch.label.trim()) item.label = patch.label.trim().slice(0, 120);
+    if (typeof patch.label === "string" && patch.label.trim()) { item.label = patch.label.trim().slice(0, 120); item.label_by_gm = true; }
     if (typeof patch.removed === "boolean") {
       item.removed = patch.removed;
+      item.removed_by_gm = patch.removed || undefined;
       item.edited = true;
       // A removed line is not generated any more: what of it waits in the queue is cancelled.
       if (patch.removed && item.request_group) this.gen.cancel([item.request_group]);
@@ -357,8 +358,8 @@ export class AdventureService {
     const r = this.get(id);
     const p = r.plan?.places.find((x) => x.id === placeId);
     if (!p) throw new NotFound("place not found");
-    if (patch.mood) p.mood = patch.mood;
-    if (patch.name?.trim()) p.name = patch.name.trim();
+    if (patch.mood) { p.mood = patch.mood; p.mood_by_gm = true; }
+    if (patch.name?.trim()) { p.name = patch.name.trim(); p.name_by_gm = true; }
     if (patch.music) this.changeMusic(r.plan!, p, patch.music);
     this.save(r);
     return this.view(id);

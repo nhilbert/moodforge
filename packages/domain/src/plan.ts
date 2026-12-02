@@ -82,8 +82,12 @@ export interface PlanItem {
    * place and state. A re-plan keeps it as it is; it is never generated or matched.
    */
   manual?: boolean;
-  /** Dropped by a later plan; kept so ids are never reused. */
+  /** Dropped by a later plan, or taken out by the GM; kept so ids are never reused. */
   removed?: boolean;
+  /** The GM took it out: a later plan that proposes it again keeps it out (and it is never generated). */
+  removed_by_gm?: boolean;
+  /** The GM renamed it: a later plan keeps the GM's label. */
+  label_by_gm?: boolean;
 }
 
 export interface PlanSoundscape {
@@ -115,6 +119,9 @@ export interface PlanPlace {
   /** What the GM set by hand for the playlist of a state: tracks taken out, the order, shuffle or in order. */
   music?: Partial<Record<GameState, PlaceMusic>>;
   removed?: boolean;
+  /** Set by the GM: a later plan keeps them. */
+  name_by_gm?: boolean;
+  mood_by_gm?: boolean;
 }
 
 export interface PlaceMusic {
@@ -395,17 +402,34 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
     if (hit) used.add(hit.id);
     return hit;
   };
+  /**
+   * Pairs new entries with previous ones: every key match first, then names among what is left.
+   * Deciding per entry in order would let an entry matched by name take the record (id, files,
+   * the GM's edits) that a later entry holds by key.
+   */
+  const pairPrev = <T extends { key: string; id: string }, N>(list: T[], used: Set<string>, next: N[], key: (n: N) => string, name: (t: T) => string, want: (n: N) => string): (T | undefined)[] => {
+    const out: (T | undefined)[] = next.map((n) => {
+      const hit = list.find((x) => !used.has(x.id) && x.key === key(n));
+      if (hit) used.add(hit.id);
+      return hit;
+    });
+    next.forEach((n, i) => {
+      if (out[i]) return;
+      const hit = list.find((x) => !used.has(x.id) && nk(name(x)) === nk(want(n)));
+      if (hit) { used.add(hit.id); out[i] = hit; }
+    });
+    return out;
+  };
 
-  // pass 1: ids for places, so routes can point at them
-  const placeOld = raw.places.map((p) => {
-    const old = matchPrev(prevPlaces, usedPlace, p.key, (x) => x.name, p.name);
-    placeIdByKey.set(p.key, old?.id ?? ctx.newId());
-    return old;
-  });
+  // pass 1: ids for places, so routes can point at them. Each place has its own id even when the
+  // planner gave two places one key; a route to a repeated key goes to the first of them.
+  const placeOld = pairPrev(prevPlaces, usedPlace, raw.places, (p) => p.key, (x) => x.name, (p) => p.name);
+  const placeIds = raw.places.map((_p, pi) => placeOld[pi]?.id ?? ctx.newId());
+  raw.places.forEach((p, pi) => { if (!placeIdByKey.has(p.key)) placeIdByKey.set(p.key, placeIds[pi]); });
 
   const places: PlanPlace[] = raw.places.map((p, pi) => {
     const old = placeOld[pi];
-    const id = placeIdByKey.get(p.key)!;
+    const id = placeIds[pi];
     const usedScape = new Set<string>();
     const soundscapes: PlanSoundscape[] = (p.soundscapes.length ? p.soundscapes : [{ key: `${p.key}-main`, name: p.name }]).map((s) => {
       const o = matchPrev(old?.soundscapes ?? [], usedScape, s.key, (x) => x.name, s.name);
@@ -416,8 +440,15 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
     // Music added by hand is not the planner's: it never matches a planned line and stays as it is.
     const oldItems = (old?.items ?? []).filter((x) => !x.manual);
     const usedItem = new Set<string>();
-    const make = (layer: PlanLayer, r: RawSource & { key: string; label: string; prompt: string; status: "generate" | "on_demand" }, extra: Partial<PlanItem>): PlanItem => {
-      const o = matchPrev(oldItems.filter((x) => x.layer === layer), usedItem, r.key, (x) => x.label, r.label);
+    type RawItem = RawSource & { key: string; label: string; prompt: string; status: "generate" | "on_demand" };
+    const pairedItem = new Map<RawItem, PlanItem | undefined>();
+    const pairLayer = (layer: PlanLayer, list: RawItem[]) =>
+      pairPrev(oldItems.filter((x) => x.layer === layer), usedItem, list, (r) => r.key, (x) => x.label, (r) => r.label).forEach((o, i) => pairedItem.set(list[i], o));
+    pairLayer("music", p.music);
+    pairLayer("ambience", p.ambience);
+    pairLayer("fx", p.sounds);
+    const make = (layer: PlanLayer, r: RawItem, extra: Partial<PlanItem>): PlanItem => {
+      const o = pairedItem.get(r);
       const { source, guess } = ref(r, pages);
       const item: PlanItem = {
         id: o?.id ?? ctx.newId(), key: r.key, layer, label: r.label.trim(), prompt: r.prompt.trim(),
@@ -431,6 +462,12 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
           for (const k of ["category", "mood", "intensity"] as const) if (o[k]) (item as unknown as Record<string, unknown>)[k] = o[k];
         }
         else if (o.status === "library" && o.asset_ids.length) item.status = "library";
+        // A line with its files keeps being played: a later plan may not hide paid audio as "on demand".
+        else if (o.asset_ids.length && o.status !== "on_demand" && item.status === "on_demand") item.status = o.status;
+        // What the GM did by hand stays: a line taken out stays out (and is not generated), a label stays.
+        // (Plans saved before these marks existed: a line removed and edited was removed by the GM.)
+        if (o.removed_by_gm ?? (o.removed && o.edited)) Object.assign(item, { removed: true, removed_by_gm: true });
+        if (o.label_by_gm) Object.assign(item, { label: o.label, label_by_gm: true });
       }
       return item;
     };
@@ -453,16 +490,23 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
     ];
     if (ctx.setting.literal_only) {
       const before = items.length;
+      const guessed = items.filter((i) => i.layer !== "music" && i.guess);
       items = items.filter((i) => i.layer === "music" || !i.guess);
       if (items.length < before) warnings.push(`${p.name}: ${before - items.length} guessed parts left out (only what the text describes)`);
+      // A guessed line of an earlier plan is kept as removed, with its id and files, not erased.
+      const known = new Set(oldItems.map((x) => x.id));
+      for (const g of guessed) if (known.has(g.id)) items.push({ ...g, removed: true });
     }
     for (const o of oldItems) if (!usedItem.has(o.id)) items.push({ ...o, removed: true });
     items.push(...(old?.items ?? []).filter((x) => x.manual));
 
     return {
-      id, key: p.key, name: p.name.trim(), summary: p.summary.trim(),
+      id, key: p.key,
+      // A name or mood the GM set stays.
+      name: old?.name_by_gm ? old.name : p.name.trim(), summary: p.summary.trim(),
       page_from: clampInt(p.page_from, 0, pages.length, 0), page_to: clampInt(Math.max(p.page_to, p.page_from), 0, pages.length, 0),
-      mood: MOODS.includes(p.mood) ? p.mood : "Mystery",
+      mood: old?.mood_by_gm ? old.mood : MOODS.includes(p.mood) ? p.mood : "Mystery",
+      ...(old?.name_by_gm ? { name_by_gm: true } : {}), ...(old?.mood_by_gm ? { mood_by_gm: true } : {}),
       planned_minutes: clampInt(p.planned_minutes, 0, 600, 0), optional: !!p.optional,
       fight: { planned: !!p.fight_planned, reason: p.fight_reason.trim() },
       routes: p.routes.map((r) => ({ to: placeIdByKey.get(r.to) ?? "", label: r.label.trim() })).filter((r) => r.to && r.to !== id),
