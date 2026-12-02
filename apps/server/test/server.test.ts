@@ -137,6 +137,21 @@ describe("library", () => {
     expect((await api(`/api/assets/${a.id}`)).body.asset.moods).toEqual(["Mystery"]);
     expect((await api(`/api/assets/sha256/${"0".repeat(64)}`, { method: "PATCH", json: { vocals: "none" } })).status).toBe(404);
   });
+
+  it("answers whether the library has a file, asked by content hash before an upload", async () => {
+    const a = (await api("/api/assets?kind=music&filename=theme.wav", { method: "POST", body: wav(0.5, 550) })).body.asset;
+    await api("/api/assets?kind=fx&filename=other.wav", { method: "POST", body: wav(0.5, 660) });
+    const known = await api(`/api/assets?sha256=${a.sha256}`);
+    expect(known.status).toBe(200);
+    expect(known.body.assets).toHaveLength(1);
+    expect(known.body.assets[0]).toMatchObject({ id: a.id, title: "theme", status: "active" });
+    // Not in the library: an empty list, not an error (the browser asks this for every new file).
+    expect((await api(`/api/assets?sha256=${"0".repeat(64)}`)).body).toEqual({ assets: [] });
+    expect((await api("/api/assets?sha256=")).body).toEqual({ assets: [] });
+    // A file marked deleted is still listed, with its status: the browser decides what that means.
+    await api(`/api/assets/sha256/${a.sha256}`, { method: "PATCH", json: { status: "archived" } });
+    expect((await api(`/api/assets?sha256=${a.sha256}`)).body.assets[0].status).toBe("archived");
+  });
 });
 
 describe("requests", () => {

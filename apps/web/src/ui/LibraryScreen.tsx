@@ -2,6 +2,8 @@
 // by content (sha256). Filters by kind, mood, state, where and use; ▶ to listen; music labels (mood,
 // voices) changed in place; any track added to a scene from here (server-only files are downloaded
 // first). Edits to scenes go through the stored setup (mutateStored), like the Scenes page.
+// Upload: files chosen with the button or dropped anywhere on the page, each checked against the
+// library first so the same piece is not stored twice (store/ownFiles.ts).
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
@@ -14,7 +16,8 @@ import { assetsOfKind, deletedAssets, download, fileUrl, labelServerCopy, shareW
 import { ask } from "./Confirm";
 import { Trash2, Undo2, CloudUpload, Upload } from "lucide-preact";
 import { ACCEPT } from "../store/library";
-import { importMany, mutateStored } from "./ScenesScreen";
+import { mutateStored } from "./ScenesScreen";
+import { bringInAsking, broughtNotes, DropZone, useFileDrag } from "./FileDrop";
 import { Problem } from "./Problem";
 import { EditableTitle } from "./EditableTitle";
 import { planMusic, PLAN_NOT_UPDATED } from "../store/planMusic";
@@ -212,7 +215,9 @@ export function LibraryScreen({ lib, setup, save, srv }: {
     } catch (x) { setErr(x); }
   };
 
-  // Upload: files into this browser, then a copy into the server library.
+  // Upload: files into this browser, then a copy into the server library. What the library has
+  // already (found by content, or by name and length after asking) is not added again.
+  const dragging = useFileDrag();
   const [upOpen, setUpOpen] = useState(false);
   const [upKind, setUpKind] = useState<AssetKind>("music");
   const [upMood, setUpMood] = useState("");
@@ -223,13 +228,14 @@ export function LibraryScreen({ lib, setup, save, srv }: {
   const upload = async (files: File[]) => {
     if (!files.length) return;
     setUpNote(""); setErr(null);
-    let problem: string | null = null;
     try {
-      setUpBusy(`Adding ${files.length} file${files.length === 1 ? "" : "s"}…`);
+      setUpBusy(`Checking ${files.length} file${files.length === 1 ? "" : "s"}…`);
       const extra: Partial<Asset> = upKind === "music"
         ? { ...(upMood ? { moods: [upMood] } : {}), ...(upState ? { tags: [`state:${upState}`] } : {}) }
         : {};
-      const added = await importMany(lib, files, upKind, (m) => { problem = m; }, extra);
+      const r = await bringInAsking(lib, files, upKind, { extra, server: !!srv, progress: setUpBusy });
+      const added = r.added;
+      const said = broughtNotes(r);
       let shared = 0;
       if (srv) {
         for (const [i, a] of added.entries()) {
@@ -241,10 +247,11 @@ export function LibraryScreen({ lib, setup, save, srv }: {
           } catch { /* stays in this browser; it can be uploaded later */ }
         }
       }
-      setGroup(groupOf(upKind)); setWhere(""); reset();
+      // Show what came in (new files and the copies that were there), not what the filters happened to be on.
+      if (r.assets.length) { setGroup(r.assets.every((a) => groupOf(a.kind) === groupOf(upKind)) ? groupOf(upKind) : "all"); setWhere(""); reset(); }
       setUpNote([
         added.length ? `Added ${added.length} file${added.length === 1 ? "" : "s"}${srv ? (shared === added.length ? " to this browser and the server library." : `; ${shared} reached the server library, the others stay in this browser for now.`) : " to this browser."}` : "",
-        problem ?? "",
+        said.known, said.bad,
       ].filter(Boolean).join(" "));
     } catch (x) { setErr(x); } finally { setUpBusy(null); }
   };
@@ -274,7 +281,10 @@ export function LibraryScreen({ lib, setup, save, srv }: {
   };
 
   const reset = () => setLimit(PAGE);
+  const upAs = `${upKind === "music" ? "music" : `${/^[aeiou]/.test(KIND_LABEL[upKind]) ? "an" : "a"} ${KIND_LABEL[upKind]}`}${upKind === "music" && upMood ? `, mood ${upMood}` : ""}`;
   return (
+    <DropZone armed={dragging} class="lib-drop" onFiles={(f) => { if (upBusy) return; setUpOpen(true); void upload(f); }}>
+    {dragging && <div class="dropbar" role="status">{upBusy ? "Still adding the last files. Drop these when that is done." : `Drop to add to your library as ${upAs}`}</div>}
     <div class="page library">
       <div class="phead2">
         <h1>Library</h1>
@@ -314,7 +324,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
             <input type="file" accept={ACCEPT} multiple disabled={!!upBusy} aria-label="Choose audio files to upload"
               onChange={(e) => { const i = e.target as HTMLInputElement; const f = Array.from(i.files ?? []); i.value = ""; void upload(f); }} />
           </span>
-          <p class="muted small">MP3, WAV, OGG, FLAC or M4A. {srv ? "Files go into this browser and the server library, which measures length and loudness." : "The server cannot be reached: files go into this browser only."}</p>
+          <p class="muted small">MP3, WAV, OGG, FLAC or M4A. <span class="dropsay">Files and folders can also be dropped anywhere on this page. </span>What the library already has is not added again. {srv ? "Files go into this browser and the server library, which measures length and loudness." : "The server cannot be reached: files go into this browser only."}</p>
           {upNote && <p class="hint">{upNote}</p>}
         </section>
       )}
@@ -455,6 +465,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
         </section>
       </div>
     </div>
+    </DropZone>
   );
 }
 

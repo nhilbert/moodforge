@@ -57,6 +57,19 @@ First start opens the **prep view**:
 The **Scenes** tab builds and edits scenes by hand: start from a type, a copy or empty, then add music, ambience
 parts and sounds from your library (this browser and the server library), your own files, or by generating.
 
+**Your own music by drag and drop.** Drag audio files (or a whole folder) from your computer onto a scene's
+Normal, Fight or Success music, onto an open "add" panel, or anywhere on the **Library** page. Dropped or picked
+with the file button, every file is checked before it is stored, so the same piece is not kept twice:
+
+- The same content as a file the library has (this browser or the server library, whatever its name): nothing
+  is stored or uploaded again; the copy that is there is used, with its name and labels.
+- The same name and length as a library file but other content (another format, changed tags): you are asked
+  whether to keep it as a further copy or use what you have.
+- A file that is already in the list you dropped it on is not put there a second time.
+
+New files go into this browser at once and into the server library in the background, so your other devices get
+them. Dropping 40 files or more asks first.
+
 Scenes of an adventure are kept in step across your devices: what you change on the laptop (music, ambience parts,
 sound keys, names) shows up on the phone and the other way round, merged so that nothing added on either side is lost.
 Files a device does not have yet are fetched in the background or when they are first needed. **Open live screen**
@@ -123,7 +136,7 @@ API (JSON; `Authorization: Bearer $MOODFORGE_TOKEN` when a token is set):
 | `POST /api/plays`, `GET /api/decisions` | Play log from the browser (`{plays: [{sha256, session_id, at}]}`); reuse decisions |
 | `GET /api/requests/:id`, `GET /api/groups/:id` | Status, jobs, finished assets (poll about once a second) |
 | `POST /api/requests/:id/takes` | One more take |
-| `GET /api/assets`, `POST /api/assets?kind=…&filename=…` | Library list; import your own file (raw body) |
+| `GET /api/assets`, `POST /api/assets?kind=…&filename=…` | Library list (`?kind=`, `?status=`; `?sha256=` lists the file with that content, or nothing); import your own file (raw body; a file the library has is not stored twice) |
 | `GET /api/assets/:id/url` | Time-limited download URL |
 | `GET /api/usage`, `GET /api/jobs` | Credits this month (and the planner's cost in dollars), job list |
 
@@ -150,9 +163,9 @@ pipeline in a throwaway directory; add `-- --music` for a 10 s music clip as wel
 apps/web/          browser app: Vite + Preact + TypeScript
   src/audio/       engine.ts (Web Audio graph), fade.ts, testtones.ts
   src/live/        controller.ts: taps -> transitions, LiveState, selection history
-  src/store/       IndexedDB metadata + OPFS audio files, demo builder
+  src/store/       IndexedDB metadata + OPFS audio files, demo builder, ownFiles.ts (own files, duplicate check)
   src/ui/          Nav (top bar), PrepScreen (Adventure tab), ScenesScreen (Scenes tab), SettingsScreen,
-                   LiveScreen (Stage revision 4), Problem (error banner)
+                   LiveScreen (Stage revision 4), Problem (error banner), FileDrop (drop places for own files)
   e2e/smoke.mjs    headless browser check of the engine through bus meters
 apps/server/        library server: API, generation queue, ElevenLabs adapter, storage (local, S3), adventures
   src/planner/     LLM port: prompt + JSON schema, Anthropic adapter, recorded adapter

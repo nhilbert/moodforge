@@ -281,3 +281,16 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .syncst .spin{width:12px;height:12px;--mc:var(--b-dim)}
 .syncst.waiting,.syncst.error{color:#d9b34a}
 @media (max-width:860px){.syncst .lbl{display:none}}
+
+/* ---------- files dropped from the computer (FileDrop.tsx) ---------- */
+/* armed: files are being dragged over the window; over: they are above this place */
+.dropz.armed{outline:2px dashed var(--b-line);outline-offset:3px;border-radius:12px}
+.dropz.over{outline-color:var(--lc,var(--accent));background:color-mix(in oklab,var(--lc,var(--accent)) 10%,transparent)}
+.dropz.dt.armed{outline-offset:8px}
+.drophint{display:inline-block;font-size:.8rem;font-weight:700;color:var(--lc,var(--b-fg));margin-left:10px}
+/* Where nothing can be dragged (phone), the lines about dropping are left out. */
+@media (hover:none) and (pointer:coarse){.dropsay{display:none}}
+.lib-drop{min-height:calc(100vh - 64px)}
+.lib-drop.armed{outline-offset:-6px;border-radius:16px}
+.dropbar{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);z-index:20;pointer-events:none;max-width:90vw;text-align:center;
+  background:var(--on-bg,var(--b-fg));color:var(--on-fg,var(--b-bg));border-radius:999px;padding:10px 22px;font-size:.92rem;font-weight:700;box-shadow:0 6px 24px rgb(0 0 0 / .25)}
