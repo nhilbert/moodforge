@@ -4,6 +4,9 @@
 // states, ambience backgrounds made of parts, sounds 1–8, empty slots saying what plays
 // instead), and on the right whatever is selected: a line to change, or "add" with the
 // library first, then own files, then ✦ find or generate on the server.
+// Own files can also be dropped from the computer: onto a music list (Normal, Fight, Success) or
+// onto an open "add" panel. Picked or dropped, they are checked against the library first, so the
+// same piece is not stored twice (store/ownFiles.ts).
 // A new scene starts from a type (small skeleton), a copy, or empty.
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
@@ -11,7 +14,7 @@ import {
   DEFAULT_MOODS, GAME_STATES, MUSIC_MOODS, newId,
   type AmbienceElement, type Asset, type AssetKind, type FxPad, type GameState, type Scene, type Soundscape,
 } from "@moodforge/domain";
-import { ACCEPT, InvalidFile, type Library } from "../store/library";
+import { ACCEPT, type Library } from "../store/library";
 import * as db from "../store/db";
 import type { Setup } from "../store/db";
 import { labelServerCopy, shareWithServer, syncPlays, type Health } from "../store/server";
@@ -23,6 +26,7 @@ import { ensureLocal, matchesQuery, serverLibrary, titleStem, variantSets, whole
 import { ICONS, padIcon } from "./icons";
 import { ask } from "./Confirm";
 import { DraftInput, DraftTextarea } from "./Draft";
+import { bringInAsking, broughtNotes, DropZone, useFileDrag } from "./FileDrop";
 
 interface Props {
   lib: Library;
@@ -47,44 +51,10 @@ type Sel =
 
 // ---------- files ----------
 
-function audioDuration(f: Blob): Promise<number | undefined> {
-  return new Promise((res) => {
-    const url = URL.createObjectURL(f);
-    const a = new Audio();
-    a.preload = "metadata";
-    a.onloadedmetadata = () => { URL.revokeObjectURL(url); res(Number.isFinite(a.duration) ? a.duration * 1000 : undefined); };
-    a.onerror = () => { URL.revokeObjectURL(url); res(undefined); };
-    a.src = url;
-  });
-}
-
-/** Imports picked files; files the browser cannot play are skipped and named in `report`. */
-/** Imports files into this browser (checked and measured); `extra` adds labels such as moods or tags. */
-export async function importMany(lib: Library, files: FileList | File[] | null, kind: AssetKind, report: (m: string | null) => void, extra: Partial<Asset> = {}): Promise<Asset[]> {
-  const out: Asset[] = [];
-  const bad: string[] = [];
-  report(null);
-  for (const f of Array.from(files ?? [])) {
-    try {
-      const a = await lib.importFile(f, kind);
-      const d = await audioDuration(f);
-      const next = { ...a, ...extra, ...(d ? { duration_ms: Math.round(d) } : {}) };
-      await lib.update(next);
-      Object.assign(a, next);
-      out.push(a);
-    } catch (e) {
-      bad.push(e instanceof InvalidFile ? `“${e.filename}”` : `“${f.name}” (${(e as Error).message})`);
-    }
-  }
-  if (bad.length)
-    report(`Not added: ${bad.join(", ")}. ${bad.length === 1 ? "It is" : "These are"} not audio this browser can play. Use MP3, WAV, OGG, FLAC or M4A.${out.length ? ` ${out.length} other file${out.length === 1 ? " was" : "s were"} added.` : ""}`);
-  return out;
-}
-
-function FilePick({ label, multiple = true, onFiles }: { label: string; multiple?: boolean; onFiles: (f: FileList | null) => void }) {
+function FilePick({ label, multiple = true, onFiles }: { label: string; multiple?: boolean; onFiles: (f: File[]) => void }) {
   return (
     <span class="filebtn btn">{label}
-      <input type="file" accept={ACCEPT} multiple={multiple} onChange={(e) => { const i = e.target as HTMLInputElement; onFiles(i.files); i.value = ""; }} />
+      <input type="file" accept={ACCEPT} multiple={multiple} onChange={(e) => { const i = e.target as HTMLInputElement; const f = Array.from(i.files ?? []); i.value = ""; onFiles(f); }} />
     </span>
   );
 }
@@ -167,6 +137,9 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
   const [sel, setSel] = useState<Sel>(null);
   const [creating, setCreating] = useState(!setup.scenes.length);
   const [problem, setProblem] = useState<string | null>(null);
+  /** What happened to own files that were picked or dropped, and how far that is while it runs. */
+  const [note, setNote] = useState<{ text: string; busy?: boolean } | null>(null);
+  const dragging = useFileDrag();
   const [playing, setPlaying] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
@@ -187,12 +160,33 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
     setSel(null);
     setCreating(false);
   };
-  // Own files go into this browser at once, and into the server library in the background.
-  const files = async (f: FileList | null, kind: AssetKind) => {
-    const added = await importMany(lib, f, kind, setProblem);
-    if (srv && added.length) void Promise.all(added.map((a) => shareWithServer(lib, a))).catch(() =>
-      setProblem("Added to this browser. The server library could not take a copy; upload it later from the Library page."));
-    return added;
+  // Own files, picked or dropped: checked against the library so nothing is stored twice, then into
+  // this browser at once and into the server library in the background (one upload at a time).
+  // Gives back what goes into the place they were meant for: new files and the library's copies of
+  // files it had, without what that place holds already.
+  const files: Ctx["files"] = async (list, kind, into) => {
+    if (!list.length) return [];
+    setProblem(null);
+    try {
+      const r = await bringInAsking(lib, list, kind, { server: !!srv, progress: (text) => setNote({ text, busy: true }) });
+      if (srv && r.added.length) void (async () => { for (const a of r.added) if (!lib.get(a.id)?.sha256) await shareWithServer(lib, a); })().catch(() =>
+        setProblem("Added to this browser. The server library could not take a copy; upload it later from the Library page."));
+      // A file the library holds as a sound or as ambience stays that: a playlist takes music only.
+      const fits = (a: Asset) => !into.only || into.only.includes(a.kind);
+      const placed = r.assets.filter((a) => fits(a) && !into.has.includes(a.id));
+      const there = r.assets.filter((a) => fits(a) && into.has.includes(a.id));
+      const other = r.assets.filter((a) => !fits(a));
+      const said = broughtNotes(r, { placed, there, into: into.name });
+      const text = [placed.length ? `Added ${placed.length} file${placed.length === 1 ? "" : "s"} to ${into.name}.` : "", said.known, said.there].filter(Boolean).join(" ");
+      setNote(text ? { text } : null);
+      const wrong = other.length ? `Not added to ${into.name}: your library has ${other.map((a) => `“${a.title}”`).join(", ")} as ${other.length === 1 ? KIND_WORD[other[0].kind] : "other kinds of sound"}, not as music.` : "";
+      if (said.bad || wrong) setProblem([wrong, said.bad].filter(Boolean).join(" "));
+      return placed;
+    } catch (e) {
+      setNote(null);
+      setProblem((e as Error).message);
+      return [];
+    }
   };
 
   const listen = async (id: string) => {
@@ -210,12 +204,18 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
     if (!setup.adventure_id || !sc) return;
     void planMusic(lib, setup.adventure_id, sc.id, state, change).catch((e) => setProblem(`${PLAN_NOT_UPDATED} (${(e as Error).message})`));
   };
-  const ctx: Ctx = { lib, srv, sc: sc!, edit, plan, files, listen, playing, sel, setSel };
+  const ctx: Ctx = { lib, srv, sc: sc!, edit, plan, files, dragging, listen, playing, sel, setSel };
 
   return (
     <div class="pv sv" style={{ "--mood": DEFAULT_MOODS[sc?.default_mood ?? "Mystery"] ?? "#5168cf" }}>
       {nav()}
       {problem && <div class="banner err" role="alert">{problem}<span class="sp" /><button class="lnk" onClick={() => setProblem(null)}>Dismiss</button></div>}
+      {note && (
+        <div class="banner" role="status">
+          {note.busy && <span class="spin" aria-hidden />}{note.text}<span class="sp" />
+          {!note.busy && <button class="lnk" onClick={() => setNote(null)}>Dismiss</button>}
+        </div>
+      )}
       <div class="cols">
         <div class="col sleft">
           <div class="adv">
@@ -266,7 +266,13 @@ interface Ctx {
   edit: (f: (s: Scene, all: Setup) => void) => Promise<void>;
   /** Writes a change to this scene's music into the adventure plan too (nothing happens for scenes built by hand). */
   plan: (state: GameState, edit: PlaylistEdit) => void;
-  files: (f: FileList | null, kind: AssetKind) => Promise<Asset[]>;
+  /**
+   * Brings own files in and says what happened; `into` names the place they are for and lists what
+   * it holds. `only`: the kinds that place takes, when a copy the library has as another kind cannot go there.
+   */
+  files: (f: File[], kind: AssetKind, into: { name: string; has: string[]; only?: AssetKind[] }) => Promise<Asset[]>;
+  /** Files from the computer are being dragged over the window. */
+  dragging: boolean;
   listen: (id: string) => Promise<void>;
   playing: string | null;
   sel: Sel;
@@ -360,7 +366,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
         {GAME_STATES.map((st) => {
           const slot = sc.slots.find((x) => x.state === st)!;
           return (
-            <div key={st}>
+            <DropZone key={st} armed={c.dragging} onFiles={(f) => void c.files(f, musicKind(st), { name: `“${STATE_LABEL[st]} music”`, has: musicIn(sc, st), only: MUSIC_KINDS }).then((a) => addMusic(c, st, a))}>
               <div class="grp">{STATE_LABEL[st]}
                 {slot.pins.length > 1 && (
                   <span class="mode" role="group" aria-label={`${STATE_LABEL[st]} order`}>
@@ -396,7 +402,8 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
               <button class={`addl ${is({ k: "add-music", state: st }) ? "on" : ""}`} onClick={() => setSel({ k: "add-music", state: st })}>
                 ＋ {slot.pins.length ? "Add music" : st === "normal" ? "Add music" : `Add own ${st} music`}
               </button>
-            </div>
+              {c.dragging && <span class="drophint">Drop here for the {st} music</span>}
+            </DropZone>
           );
         })}
       </div>
@@ -445,6 +452,20 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
   );
 }
 
+const MUSIC_KINDS: AssetKind[] = ["music", "stinger"];
+const KIND_WORD: Record<AssetKind, string> = { music: "music", stinger: "music", ambience_bed: "an ambience background", ambience_spot: "an ambience sound", fx: "a sound" };
+/** Own files for a state's music: success takes short stingers. */
+const musicKind = (st: GameState): AssetKind => (st === "success" ? "stinger" : "music");
+/** What a state's music holds: its tracks and, for a fight, the opener. */
+const musicIn = (sc: Scene, st: GameState) => { const p = sc.slots.find((x) => x.state === st)!; return [...p.pins, ...(p.opener ? [p.opener] : [])]; };
+
+/** Puts tracks into a state's music, in this scene and in the adventure plan. */
+async function addMusic(c: Ctx, st: GameState, assets: Asset[]) {
+  if (!assets.length) return;
+  await c.edit((s) => { const p = s.slots.find((x) => x.state === st)!; for (const a of assets) if (!p.pins.includes(a.id)) p.pins.push(a.id); });
+  c.plan(st, { add: assets });
+}
+
 // Round to whole seconds first, so 3:59.6 reads 4:00 and never 3:60.
 const dur = (ms: number) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
@@ -478,6 +499,7 @@ function Detail({ c }: { c: Ctx }) {
       <div class="dt">
         <h4>Nothing selected</h4>
         <p class="muted">Click a line to change it. Click “＋ Add” or an empty sound slot to look in your library, pick your own files, or describe something new.</p>
+        <p class="muted dropsay">Music files from your computer can also be dropped straight onto Normal, Fight or Success.</p>
       </div>
     );
   if (sel.k === "track" || sel.k === "opener") return <TrackDetail c={c} />;
@@ -487,15 +509,10 @@ function Detail({ c }: { c: Ctx }) {
   if (sel.k === "pad") return <PadDetail c={c} key={`${sc.id}:pad:${sel.key}`} />;
   if (sel.k === "add-music") {
     const st = sel.state;
-    const slot = sc.slots.find((x) => x.state === st)!;
     return (
       <AddPanel key={`${c.sc.id}:music:${st}`} c={c} eyebrow="Add to music" title={`${STATE_LABEL[st]} music`} kinds={st === "success" ? ["stinger", "music"] : ["music"]}
-        inScene={[...slot.pins, ...(slot.opener ? [slot.opener] : [])]}
-        fileKind={st === "success" ? "stinger" : "music"} genKind="music" state={st}
-        onAdd={async (assets) => {
-          await c.edit((s) => { const p = s.slots.find((x) => x.state === st)!; for (const a of assets) if (!p.pins.includes(a.id)) p.pins.push(a.id); });
-          c.plan(st, { add: assets });
-        }}
+        inScene={musicIn(sc, st)} fileKind={musicKind(st)} genKind="music" state={st}
+        onAdd={(assets) => addMusic(c, st, assets)}
         onGenerated={async (res) => {
           await c.edit((s) => {
             const p = s.slots.find((x) => x.state === st)!;
@@ -536,9 +553,11 @@ function AddPart({ c, bedId }: { c: Ctx; bedId: string }) {
 }
 
 /** Library first, then own files, then the server (find or generate). */
-function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state, multiNote, before, onAdd, onGenerated, nested }: {
+function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state, multiNote, before, onAdd, onGenerated, nested, single }: {
   c: Ctx; eyebrow: string; title: string; nested?: boolean; kinds: AssetKind[]; inScene: string[]; fileKind: AssetKind; genKind: AssetKind; state?: GameState;
   multiNote?: string; before?: preact.ComponentChildren;
+  /** The place holds one file (a sound key): of several picked or dropped, the first is taken. */
+  single?: boolean;
   onAdd: (a: Asset[]) => Promise<void> | void;
   onGenerated: (r: import("../store/server").Fetched[], desc: string) => Promise<void> | void;
 }) {
@@ -582,6 +601,11 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
     } finally { setBusy(null); }
   };
   const listen = async (f: Found) => c.listen((await ensureLocal(c.lib, f)).id);
+  /** Own files, picked with the button or dropped anywhere on this panel. */
+  const own = async (list: File[]) => {
+    const a = await c.files(single ? list.slice(0, 1) : list, fileKind, { name: `“${title}”`, has: inScene, only: state ? MUSIC_KINDS : undefined });
+    if (a.length) await onAdd(a);
+  };
   const row = (f: Found, nested = false) => {
     const a = f.asset;
     return (
@@ -593,7 +617,7 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
     );
   };
   return (
-    <div class={`dt ${nested ? "nested" : ""}`}>
+    <DropZone armed={c.dragging} class={`dt ${nested ? "nested" : ""}`} onFiles={(f) => void own(f)}>
       <span class="hd5" style={{ color: "var(--lc)" }}>{eyebrow}</span>
       {!nested && <h4>{title}</h4>}
       {before}
@@ -634,7 +658,8 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
       <div class="newsrc">
         <span class="hd5">Or bring in something new</span>
         <div class="inl">
-          <FilePick label="＋ Own files" onFiles={async (f) => { const a = await c.files(f, fileKind); if (a.length) await onAdd(a); }} />
+          <FilePick label={single ? "＋ Own file" : "＋ Own files"} multiple={!single} onFiles={(f) => void own(f)} />
+          <span class="muted dropsay">{single ? "or drop one here." : "or drop them here."}</span>
           {multiNote && <span class="muted">{multiNote}</span>}
         </div>
         {c.srv
@@ -643,7 +668,7 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
               mood={c.sc.default_mood} label={state && c.srv.planner ? "✦ Find or generate with AI" : "✦ Describe what you need"} onDone={onGenerated} />
           : <p class="muted">With the library server running, ✦ finds sounds in the shared library or generates new ones.</p>}
       </div>
-    </div>
+    </DropZone>
   );
 }
 
@@ -803,7 +828,7 @@ function PadDetail({ c }: { c: Ctx }) {
         </dd>
         {a && <><dt>Sound</dt><dd class="inl">{a.title}<button class="btn" onClick={() => void c.listen(a.id)}>{c.playing === a.id ? "■" : "▶"}</button></dd></>}
       </dl>
-      <AddPanel nested c={c} eyebrow={a ? "Replace the sound" : "Add a sound"} title={p.label || `Key ${key}`} kinds={["fx", "ambience_spot"]} inScene={a ? [a.id] : []}
+      <AddPanel nested single c={c} eyebrow={a ? "Replace the sound" : "Add a sound"} title={p.label || `Key ${key}`} kinds={["fx", "ambience_spot"]} inScene={a ? [a.id] : []}
         fileKind="fx" genKind="fx" onAdd={(x) => x[0] && use(x[0])}
         onGenerated={(res, desc) => { const x = res[0]?.assets[0]; if (x) return use(x, desc.length > 24 ? `${desc.slice(0, 23)}…` : desc); }} />
       {(a || p.label) && (

@@ -12,6 +12,8 @@ export interface Ask {
   ok: string;
   /** Destructive: red button, and Cancel has the focus so Enter does not delete by accident. */
   danger?: boolean;
+  /** Label of the other button when "Cancel" would not say what happens instead. */
+  cancel?: string;
 }
 
 type Pending = Ask & { resolve: (yes: boolean) => void };
@@ -68,7 +70,7 @@ export function ConfirmHost() {
           <h2 id="ask-title">{cur.title}</h2>
           {cur.body?.map((line, i) => <p key={i}>{line}</p>)}
           <div class="ask-act">
-            <button ref={noBtn} class="ask-b" onClick={() => done(false)}>Cancel</button>
+            <button ref={noBtn} class="ask-b" onClick={() => done(false)}>{cur.cancel ?? "Cancel"}</button>
             <button ref={okBtn} class={`ask-b ${cur.danger ? "danger" : "pri"}`} onClick={() => done(true)}>{cur.ok}</button>
           </div>
         </div>

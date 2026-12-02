@@ -150,12 +150,30 @@ export const assetsOfKind = async (kind: AssetKind) =>
 /** Files marked deleted in the server library (kept in storage, so they can be restored). */
 export const deletedAssets = async () => (await call<{ assets: Asset[] }>("/api/assets?status=archived")).assets;
 
+/** The server library's copy of a file, found by its content (whatever its status); null when the library does not have it. */
+export const serverCopy = async (sha256: string): Promise<Asset | null> =>
+  // Picked by hash from the answer: a server from before this question lists its whole library.
+  (await call<{ assets: Asset[] }>(`/api/assets?sha256=${sha256}`)).assets.find((a) => a.sha256 === sha256) ?? null;
+
+/** Uploads in progress by local file: the scene edit, the plan and the sync may all ask for the same one. */
+const sharing = new Map<string, Promise<Asset>>();
+
 /**
  * Shares a file of this browser with the server library: uploads it (the server measures length and
  * loudness and keeps one copy per content), brings back a copy marked deleted there, and records the
  * server's content hash on the local file so both count as one. Returns the server's copy.
  */
-export async function shareWithServer(lib: Library, a: Asset): Promise<Asset> {
+export function shareWithServer(lib: Library, a: Asset): Promise<Asset> {
+  const running = sharing.get(a.id);
+  if (running) return running;
+  const p = shareOnce(lib, a).finally(() => sharing.delete(a.id));
+  sharing.set(a.id, p);
+  return p;
+}
+
+async function shareOnce(lib: Library, given: Asset): Promise<Asset> {
+  // As it is now: labels may have changed, or an upload that just ended already gave it its hash.
+  const a = lib.get(given.id) ?? given;
   const blob = await lib.blob(a.id);
   if (!blob) throw new ApiError(`“${a.title}” is missing from this browser's storage.`, "not_found");
   const q = new URLSearchParams({ kind: a.kind, filename: `${a.title}.${a.format}`, title: a.title });
@@ -170,9 +188,11 @@ export async function shareWithServer(lib: Library, a: Asset): Promise<Asset> {
   const res = await send(`/api/assets?${q}`, { method: "POST", body: blob }, 180_000);
   let server = ((await res.json()) as { asset: Asset }).asset;
   if (server.status !== "active" && server.sha256) server = (await labelServerCopy(server.sha256, { status: "active" })) ?? server;
-  await lib.update({
-    ...a, sha256: server.sha256,
-    duration_ms: a.duration_ms ?? server.duration_ms, loudness_lufs: a.loudness_lufs ?? server.loudness_lufs,
+  // As it is now, again: labels changed during the upload stay, and a file deleted meanwhile stays deleted.
+  const now = lib.get(a.id);
+  if (now) await lib.update({
+    ...now, sha256: server.sha256,
+    duration_ms: now.duration_ms ?? server.duration_ms, loudness_lufs: now.loudness_lufs ?? server.loudness_lufs,
   });
   return server;
 }
@@ -274,7 +294,11 @@ async function downloadOnce(lib: Library, a: Asset): Promise<Asset> {
   let res: Response;
   try { res = await fetch(at(url)); } catch { throw new ApiError(`Downloading “${a.title}” failed: the server cannot be reached.`, "offline"); }
   if (!res.ok) throw new ApiError(`Downloading “${a.title}” failed (${res.status}${res.status === 403 ? ": link expired, try again" : ""}).`, res.status === 503 ? "storage" : "internal", res.status);
-  const blob = await res.blob();
+  return keepServerCopy(lib, a, await res.blob());
+}
+
+/** Stores a file as this browser's copy of a server library file: same name, labels and content hash. */
+export function keepServerCopy(lib: Library, a: Asset, blob: Blob): Promise<Asset> {
   return lib.add(blob, a.kind as AssetKind, a.title, a.source, {
     format: a.format, description: a.description, tags: a.tags, loop: a.loop, role: a.role,
     category: a.category, intensity: a.intensity, aliases: a.aliases,

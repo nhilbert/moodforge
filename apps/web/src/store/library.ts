@@ -142,7 +142,7 @@ export class Library {
   /** Imports a file the GM picked; refuses anything this browser cannot decode. */
   async importFile(f: File, kind: AssetKind): Promise<Asset> {
     const ext = f.name.split(".").pop()?.toLowerCase() || "bin";
-    const title = f.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+    const title = titleOf(f.name);
     const p = await probe(f);
     if (!p.playable) throw new InvalidFile(f.name);
     return this.add(f, kind, title, "imported", { format: ext, loudness_lufs: p.lufs, ...(kind === "music" || kind === "stinger" ? { audible_end_ms: p.end_ms ?? 0 } : {}) });
@@ -191,7 +191,11 @@ export class Library {
 /** Music and stingers get their audible end measured (crossfades start there, not at the file end). */
 function isMusic(a: Asset) { return a.kind === "music" || a.kind === "stinger"; }
 
-async function sha256(b: Blob): Promise<string> {
+/** The title a file gets from its name: "tavern_theme-02.mp3" becomes "tavern theme 02". */
+export const titleOf = (filename: string) => filename.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
+
+/** The content hash the server library names files by. */
+export async function sha256(b: Blob): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", await b.arrayBuffer());
   return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");
 }

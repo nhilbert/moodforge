@@ -109,6 +109,10 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   let p: RegExpMatchArray | null;
 
   if (m === "GET" && path === "/api/assets") {
+    // Asked before a file from the GM's computer is added: is this content in the library already?
+    // An empty list is the answer "no" (whatever its status, a file is listed: the browser decides what a deleted one means).
+    const sha = url.searchParams.get("sha256");
+    if (sha !== null) return json(res, 200, { assets: [d.db.assetBySha(sha.toLowerCase())].filter((a) => !!a) });
     return json(res, 200, { assets: d.db.assets({ kind: url.searchParams.get("kind") ?? undefined, status: url.searchParams.get("status") ?? undefined }) });
   }
   if (m === "POST" && path === "/api/assets") {
