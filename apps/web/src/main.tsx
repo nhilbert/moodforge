@@ -15,6 +15,8 @@ import "./ui/app.css";
 import "./ui/starlight.css";
 import { encodeWav } from "./audio/testtones";
 import { ConfirmHost } from "./ui/Confirm";
+import { SilenceControl } from "./ui/Silence";
+import { overlayOpen, typingIn } from "./ui/keys";
 import { fetchLibraryFile, health, type Health } from "./store/server";
 import { SceneSync, type SyncStatus } from "./store/sceneSync";
 import type { ComponentChildren } from "preact";
@@ -63,6 +65,16 @@ function App() {
     const every = setInterval(soon, 60_000);
     return () => { off(); document.removeEventListener("visibilitychange", soon); window.removeEventListener("online", soon); clearInterval(every); };
   }, []);
+  // Off the Play tab, a running session can still be silenced: Esc (as on the live screen) and the button in the bar.
+  useEffect(() => {
+    if (screen === "live") return;
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.repeat || !ctrl.t.started || typingIn(e.target) || overlayOpen()) return;
+      ctrl.silence();
+    };
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, [screen]);
   useEffect(() => {
     const go = (e: Event) => setScreen((e as CustomEvent<Screen>).detail);
     window.addEventListener("moodforge:nav", go);
@@ -83,7 +95,7 @@ function App() {
   const loaded = setup.scenes.length ? `${setup.scenes.length} scene${setup.scenes.length === 1 ? "" : "s"} loaded` : "No scenes loaded";
   const nav: NavSlot = (actions, sub) => (
     <Nav screen={screen} title={setup.scenes.length ? setup.name : "moodforge"} sub={sub ?? loaded} srv={srv} sync={syncStatus}
-      onNav={(s) => (s === "live" ? toLive() : setScreen(s))}>{actions}</Nav>
+      onNav={(s) => (s === "live" ? toLive() : setScreen(s))}>{screen !== "live" && <SilenceControl c={ctrl} onlyWhenStarted />}{actions}</Nav>
   );
   if (screen === "prep")
     return <PrepScreen lib={lib} setup={setup} save={save} nav={nav} onManual={() => setScreen("setup")} syncNow={() => sync.now()}

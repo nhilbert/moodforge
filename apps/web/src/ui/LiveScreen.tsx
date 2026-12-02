@@ -13,6 +13,8 @@ import { PlaceBar } from "./PlaceBar";
 import { NewTakeButton } from "./NewTake";
 import { MoodGap } from "./MoodGap";
 import { Playlist } from "./Playlist";
+import { SilenceControl } from "./Silence";
+import { overlayOpen, typingIn } from "./keys";
 import type { NavSlot } from "../main";
 
 const fmt = (s: number) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
@@ -24,7 +26,6 @@ const PAGES = ["Ambience", "Balance", "Sounds"];
 const I = {
   skip: <svg class="ico fill" viewBox="0 0 24 24"><path d="M5 5l9 7-9 7zM16 5h3v14h-3z" /></svg>,
   up: <svg class="ico" viewBox="0 0 24 24"><path d="M7 10v12" /><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" /></svg>,
-  silence: <svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke-width:1.6"><path d="M4 9h4l5-4v14l-5-4H4z" /><path d="M17 9l5 6M22 9l-5 6" /></svg>,
   down: <svg class="ico" viewBox="0 0 24 24" style="transform:rotate(180deg)"><path d="M7 10v12" /><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" /></svg>,
 };
 
@@ -64,24 +65,35 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
   useEffect(() => c.subscribe(() => force((n) => n + 1)), [c]);
 
   // Keyboard: 1-8 pads, N/F/S state, K skip, A add an ambience part, Space next scene, Esc silence.
+  // A held key acts once; keys go to an open sheet, menu or dialog, not to the table; before Start
+  // only Space (start) counts; Space is always "next scene", whichever button has the focus.
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (t.matches("input[type=search],input[type=text]")) {
-        if (e.key === "Escape") t.blur();
+      if (typingIn(t)) {
+        if (e.key === "Escape" && t.matches("input[type=search],input[type=text]")) t.blur();
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey || t.id === "tri") return;
+      if (overlayOpen()) return;
       const k = e.key.toLowerCase();
+      if (e.repeat) { if (k === " ") e.preventDefault(); return; }
+      if (!c.t.started) {
+        if (k === " ") { e.preventDefault(); void c.start(); }
+        return;
+      }
       if (k >= "1" && k <= "8") void c.pad(+k);
       else if (k === "n" || k === "f" || k === "s") void c.setState(({ n: "normal", f: "fight", s: "success" } as const)[k]);
       else if (k === "k") void c.skip();
       else if (k === "a") { e.preventDefault(); showPage(0); document.getElementById("amb-add")?.focus(); }
       else if (k === "escape") c.silence();
-      else if (k === " " && !t.closest("button") && (t as HTMLInputElement).type !== "range") { e.preventDefault(); void c.nextScene(); }
+      else if (k === " " && (t as HTMLInputElement).type !== "range") { e.preventDefault(); void c.nextScene(); }
     };
+    // A focused button would also fire on the release of Space: it is Space's job to change the scene.
+    const up = (e: KeyboardEvent) => { if (e.key === " " && !typingIn(e.target) && !overlayOpen() && (e.target as HTMLElement).closest?.("button")) e.preventDefault(); };
     document.addEventListener("keydown", h);
-    return () => document.removeEventListener("keydown", h);
+    document.addEventListener("keyup", up);
+    return () => { document.removeEventListener("keydown", h); document.removeEventListener("keyup", up); };
   }, [c]);
 
   const sc = c.current;
@@ -113,9 +125,7 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
   return (
     <div class="vB" style={{ "--mood": mood }}>
       {nav(
-        t.silenced
-          ? <button class="pill silence on btn" onClick={() => void c.resumeFromSilence()} title="Bring sound back">{t.silenced === 1 ? "Fading · Resume" : "Stopped · Resume"}</button>
-          : <button class="ic silence" onClick={() => c.silence()} aria-label="Silence: fade everything out (Esc), twice to stop">{I.silence}<span class="tip" aria-hidden="true">Silence · Esc</span></button>,
+        <SilenceControl c={c} />,
         <><span class="sub-scene">{sc.name} · </span>{fmtH(now - sessionStart)}</>,
       )}
 
@@ -125,7 +135,7 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
             <div class="hrow"><span class="eye">{sc.summary}</span><button class="moodbtn" onClick={() => setMoodOpen(!moodOpen)}>{s.mood} ▾</button></div>
             <h2>{sc.name}</h2>
             {moodOpen && (
-              <div class="moodmenu">
+              <div class="moodmenu" data-overlay>
                 {Object.entries(DEFAULT_MOODS).filter(([m]) => m !== s.mood).map(([m, col]) => (
                   <button key={m} onClick={() => { setMoodOpen(false); void c.setMood(m); }}><span class="mdot" style={{ background: col }} />{m}</button>
                 ))}

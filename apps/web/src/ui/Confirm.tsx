@@ -30,6 +30,8 @@ export function ConfirmHost() {
   const dlg = useRef<HTMLDialogElement>(null);
   const okBtn = useRef<HTMLButtonElement>(null);
   const noBtn = useRef<HTMLButtonElement>(null);
+  /** When the dialog opened: a press in the first moment belongs to what opened it, not to this question. */
+  const openedAt = useRef(0);
 
   useEffect(() => {
     show = (p) => setCur((old) => { old?.resolve(false); return p; });
@@ -40,10 +42,13 @@ export function ConfirmHost() {
     const d = dlg.current;
     if (!cur || !d) return;
     if (!d.open) d.showModal();
+    openedAt.current = Date.now();
     (cur.danger ? noBtn : okBtn).current?.focus();
   }, [cur]);
 
   const done = (yes: boolean) => {
+    // A held Enter (or a double click on the button that asked) must not answer "yes" for the GM.
+    if (yes && Date.now() - openedAt.current < 400) return;
     dlg.current?.close();
     cur?.resolve(yes);
     setCur(null);
@@ -55,6 +60,7 @@ export function ConfirmHost() {
       class="ask"
       aria-labelledby="ask-title"
       onCancel={(e) => { e.preventDefault(); done(false); }}
+      onKeyDown={(e) => { if (e.repeat) { e.preventDefault(); e.stopPropagation(); } }}
       onClick={(e) => { if (e.target === dlg.current) done(false); }}
     >
       {cur && (

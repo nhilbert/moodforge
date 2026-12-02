@@ -2,6 +2,7 @@
 // scene's music for the current state, or the normal music it falls back to), which one plays,
 // and a tap to play another. Opens as a sheet like the place list, so the screen keeps its layout.
 
+import { useEffect } from "preact/hooks";
 import { DEFAULT_MOODS } from "@moodforge/domain";
 import type { LiveController } from "../live/controller";
 
@@ -9,6 +10,11 @@ const mmss = (ms?: number) => { if (!ms) return ""; const s = Math.round(ms / 10
 const STATE = { normal: "Normal", fight: "Fight", success: "Success" } as const;
 
 export function Playlist({ c, close }: { c: LiveController; close: () => void }) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, [close]);
   const sc = c.current;
   if (!sc) return null;
   const pl = c.playlist();

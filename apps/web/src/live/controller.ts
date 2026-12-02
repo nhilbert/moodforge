@@ -636,7 +636,17 @@ export class LiveController {
   silence() {
     if (!this.engine) return;
     if (this.t.silenced === 0) { this.engine.fadeAll(T.silenceFade); this.t.silenced = 1; this.toast("Silence: fading out. Press again to stop."); }
-    else if (this.t.silenced === 1) { this.engine.hardStop(); this.t.silenced = 2; this.t.nowPlaying = null; this.toast("Stopped"); }
+    else if (this.t.silenced === 1) { this.stopNow(); return; }
+    this.changed(false);
+  }
+
+  /** Hard stop now, from any stage (second Silence press, "Stop now", leaving everything). */
+  stopNow() {
+    if (!this.engine || this.t.silenced === 2) return;
+    this.engine.hardStop();
+    this.t.silenced = 2;
+    this.t.nowPlaying = null;
+    this.toast("Stopped");
     this.changed(false);
   }
 

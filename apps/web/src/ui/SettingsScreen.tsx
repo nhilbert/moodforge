@@ -90,6 +90,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl }: 
   };
   const clear = async () => {
     if (!(await ask({ title: "Delete everything stored in this browser?", body: ["All scenes and all sound files in this browser are removed. The library on the server is not touched.", "This cannot be undone."], ok: "Delete all", danger: true }))) return;
+    ctrl.stopNow(); // nothing keeps sounding from files that are about to be deleted
     await lib.clear();
     await save({ id: "current", name: "My adventure", scenes: [] });
   };
