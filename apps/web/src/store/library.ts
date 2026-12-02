@@ -58,17 +58,12 @@ export class Library {
       if (!this.fetcher) return undefined;
       try {
         const blob = await this.fetcher(a);
-        // Only the file the library means is stored: a cut-off or wrong download is not.
-        if (a.sha256 && (await sha256(blob)) !== a.sha256) throw new Error("download does not match its content hash");
-        await db.files.put(a.file, blob);
-        const next: Asset = { ...(this.map.get(a.id) ?? a), bytes: blob.size };
-        delete next.remote;
-        if (next.loudness_lufs === undefined || (isMusic(next) && next.audible_end_ms === undefined)) {
-          const m = await probe(blob);
-          next.loudness_lufs ??= m.lufs;
-          if (isMusic(next)) next.audible_end_ms ??= m.end_ms ?? 0;
-        }
-        await this.update(next);
+        // Only the file the library means is stored: a cut-off or wrong download is not. A page
+        // that is not served securely cannot hash (no crypto.subtle): there the size has to do,
+        // or nothing could be fetched at all.
+        const wrong = !a.sha256 ? false : canHash() ? (await sha256(blob)) !== a.sha256 : !!a.bytes && blob.size !== a.bytes;
+        if (wrong) throw new Error("download does not match its content hash");
+        await this.keep(a, blob);
         return blob;
       } catch {
         return undefined;
@@ -78,6 +73,36 @@ export class Library {
     })();
     this.fetching.set(a.id, run);
     return run;
+  }
+
+  /** Stores the file of an asset this browser only listed, and measures it if that was not done. */
+  private async keep(a: Asset, blob: Blob) {
+    await db.files.put(a.file, blob);
+    const next: Asset = { ...(this.map.get(a.id) ?? a), bytes: blob.size };
+    delete next.remote;
+    if (next.loudness_lufs === undefined || (isMusic(next) && next.audible_end_ms === undefined)) {
+      const m = await probe(blob);
+      next.loudness_lufs ??= m.lufs;
+      if (isMusic(next)) next.audible_end_ms ??= m.end_ms ?? 0;
+    }
+    await this.update(next);
+  }
+
+  /**
+   * A file this browser only lists, given by hand (dropped or picked) instead of fetched: stored
+   * as that asset's file. The caller has made sure it is the same content (by hash).
+   */
+  async fill(id: string, blob: Blob): Promise<Asset | undefined> {
+    const a = this.map.get(id);
+    if (!a) return undefined;
+    if (!a.remote) return a;
+    try { await this.keep(a, blob); }
+    catch (e) {
+      if ((e as DOMException).name === "QuotaExceededError")
+        throw new Error("This browser has no room for more sound files. Free disk space, or delete what you no longer need under Settings › This browser.");
+      throw e;
+    }
+    return this.map.get(id);
   }
 
   /**
@@ -195,6 +220,9 @@ function isMusic(a: Asset) { return a.kind === "music" || a.kind === "stinger"; 
 export const titleOf = (filename: string) => filename.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
 
 /** The content hash the server library names files by. */
+/** Whether this page can hash at all: only one served securely (https, or localhost) can. */
+export const canHash = () => !!globalThis.crypto?.subtle;
+
 export async function sha256(b: Blob): Promise<string> {
   const d = await crypto.subtle.digest("SHA-256", await b.arrayBuffer());
   return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");

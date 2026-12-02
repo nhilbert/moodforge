@@ -130,8 +130,11 @@ async function waitForNew(advId: string, itemId: string, before: Set<string>, pr
     const x = view.extras[itemId];
     const fresh = (x?.assets ?? []).filter((a) => !before.has(a.id));
     const p = x?.progress;
-    if (fresh.length && (!p || p.state !== "generating" && p.state !== "queued")) return fresh;
-    if (p?.state === "failed" && !fresh.length) throw new Error(p.error ?? "Generation failed.");
+    const making = p?.state === "generating" || p?.state === "queued";
+    if (fresh.length && !making) return fresh;
+    // The order ended without a new take. A line that has files from before still reads "ready",
+    // so that alone says nothing: once, the button then spun for 15 minutes.
+    if (p && !making) throw new Error(p.cancelled ? "The take was stopped before it was made; nothing was charged." : p.error ?? "Generation failed.");
     progress(`${p?.state === "queued" ? "queued" : "generating"} · ${Math.round((Date.now() - t0) / 1000)} s`);
   }
   throw new StillMaking("Taking longer than 15 minutes. It goes on on the server; the take shows up in Prep.");

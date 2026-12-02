@@ -127,8 +127,11 @@ export class GenerationService {
    * Create requests, reuse library matches and queue generation for the rest. `choices` is
    * the GM's pick from the offered matches; it is logged as accept/reject/generate, and an
    * accepted asset remembers the request text as an alias for later matching.
+   * `firstTake` and `family_id`: for one more take of something that has takes already. The new
+   * take is numbered after them, which gives it its own title and the prompt line that makes takes
+   * differ, and it joins their family.
    */
-  submit(input: AssetRequestInput, choices?: RequestChoices, o: { withoutOpener?: boolean } = {}): { group_id: string; requests: RequestView[]; estimated_credits: number } {
+  submit(input: AssetRequestInput, choices?: RequestChoices, o: { withoutOpener?: boolean; firstTake?: number; family_id?: string } = {}): { group_id: string; requests: RequestView[]; estimated_credits: number } {
     const p = this.preview(input, choices, o);
     const cap = this.cap;
     if (cap > 0 && p.estimated_credits > 0) {
@@ -137,7 +140,7 @@ export class GenerationService {
     }
     const now = new Date().toISOString();
     const group_id = newId();
-    const family_id = newId();
+    const family_id = o.family_id ?? newId();
     const out: RequestView[] = [];
     for (const { spec, plan } of p.specs) {
       const r: RequestRecord = {
@@ -156,7 +159,7 @@ export class GenerationService {
       };
       this.db.putRequest(r);
       this.logDecisions(r, plan, !!choices?.[specKey(spec)]);
-      for (let i = 0; i < plan.generate; i++) this.db.putJob(this.makeJob(r, i, now));
+      for (let i = 0; i < plan.generate; i++) this.db.putJob(this.makeJob(r, (o.firstTake ?? 0) + i, now));
       out.push(this.view(r.id)!);
     }
     this.pump();
@@ -298,6 +301,8 @@ export class GenerationService {
         });
       }
     }
+    // The pass itself can end the last waiting jobs (held back by the budget) without running any.
+    if (this.idle()) for (const w of this.idleWaiters.splice(0)) w();
   }
 
   /**

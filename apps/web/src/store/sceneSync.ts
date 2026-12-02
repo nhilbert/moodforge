@@ -61,8 +61,11 @@ export class SceneSync {
     // it, then sync what is stored now, so the caller gets this setup in step.
     if (this.running) return this.running.then(() => this.now());
     this.running = this.rounds()
-      .catch((e) => this.set(e instanceof ApiError && e.code === "offline" ? "waiting" : "error",
-        e instanceof ApiError && e.code === "offline" ? "Server not reachable: changes here are sent when it is back" : `Sync failed: ${(e as Error).message}`))
+      .catch((e) => {
+        this.failed = true;
+        this.set(e instanceof ApiError && e.code === "offline" ? "waiting" : "error",
+          e instanceof ApiError && e.code === "offline" ? "Server not reachable: changes here are sent when it is back" : `Sync failed: ${(e as Error).message}`);
+      })
       .finally(() => { this.running = null; });
     return this.running;
   }
@@ -81,8 +84,9 @@ export class SceneSync {
       const stored = readBase(id);
       // A base newer than the server's document belongs to a document that is gone: start without one.
       // No scenes here at all while the server has some is never taken as "deleted everything here":
-      // without a base the merge keeps the server's scenes.
-      const emptyHere = !mine.length && !!remote.scenes?.length;
+      // without a base the merge keeps the server's scenes. The one exception is the GM removing
+      // the last scene by hand, which is marked; without it that scene came back a second later.
+      const emptyHere = !mine.length && !!remote.scenes?.length && !setup.emptied_by_gm;
       const base = stored && stored.version <= remote.version && !emptyHere ? stored : null;
 
       const merged = remote.scenes === null || (base && base.version === remote.version)
@@ -112,8 +116,10 @@ export class SceneSync {
         await this.apply(next);
       }
       writeBase(id, { version, scenes: merged });
+      this.failed = false;
       // Files are fetched beside the sync, not in it: one slow or stalled download must not keep
       // the next sync (edits made here) from reaching the server.
+      if (this.fetchingFiles) this.set("fetching", this.fetchText); // the sync is done; what still runs is the fetch
       void this.fetchFiles();
       return;
     }
@@ -145,16 +151,31 @@ export class SceneSync {
     return mapSceneAssets(scenes, (sha) => here.get(sha)?.id ?? null);
   }
 
+  /** The last sync did not get through: its message stays until one does, whatever a fetch that still runs reports. */
+  private failed = false;
+  private fetchText = "Fetching sounds…";
+
   /** Fetches the files the scenes use and this browser only lists, so play works without the network. */
   private fetchingFiles: Promise<void> | null = null;
+  /** A sync asked for a fetch while one ran: its list of files is older than the scenes are now, so another follows. */
+  private fetchAgain = false;
   private fetchFiles(): Promise<void> {
-    this.fetchingFiles ??= this.fetchFilesNow().finally(() => { this.fetchingFiles = null; });
+    if (this.fetchingFiles) { this.fetchAgain = true; return this.fetchingFiles; }
+    this.fetchingFiles = (async () => {
+      do { this.fetchAgain = false; await this.fetchFilesNow(); } while (this.fetchAgain);
+    })().finally(() => { this.fetchingFiles = null; });
     return this.fetchingFiles;
   }
   private async fetchFilesNow() {
     const setup = await db.setup.get();
     const ids = (setup?.scenes ?? []).flatMap(sceneAssets);
-    const failed = await this.lib.fetchAll(ids, (done, total) => this.set("fetching", `Fetching sounds ${Math.min(done + 1, total)} of ${total}…`));
+    const failed = await this.lib.fetchAll(ids, (done, total) => {
+      this.fetchText = `Fetching sounds ${Math.min(done + 1, total)} of ${total}…`;
+      if (!this.failed) this.set("fetching", this.fetchText);
+    });
+    // A sync that failed meanwhile keeps its message. And when another round follows (a later sync
+    // listed more files), that one says how it ended.
+    if (this.failed || this.fetchAgain) return;
     this.set(failed ? "waiting" : "idle", failed ? `${failed} sound${failed === 1 ? "" : "s"} not fetched yet: they come when the server is reachable` : "Scenes are in step with your other devices");
   }
 }

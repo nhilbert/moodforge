@@ -55,17 +55,25 @@ export class LibraryService {
   }
 
   /**
-   * Gives every sound effect and ambience asset a category (guessed from its description)
-   * and records how many were changed. Runs on start; idempotent.
+   * Gives every sound effect and ambience asset without a category one (guessed from its
+   * description) and returns how many were changed. Runs on start; idempotent.
+   *
+   * Once per library it also puts right what an earlier guess got wrong (door categories, below).
+   * Only once: nothing records whether a category was guessed or chosen, so on later starts a door
+   * category is taken as chosen (by the planner, an upload or the GM) and left alone. Guessed again
+   * on every start, a chosen one changed with the next restart and its plan line no longer found
+   * its sound.
    */
   migrateCategories(): number {
+    const DOORS_DONE = "migration:door-categories";
+    const doors = !this.db.setting<boolean>(DOORS_DONE);
     let n = 0;
     for (const a of this.db.assets()) {
       if (a.kind === "music" || a.kind === "stinger") continue;
       // An earlier guess filed sounds under doors for a material alone ("coins on a wooden table");
       // the category is a hard filter in matching, so such sounds were never found. Guessed again.
       const text = a.description ?? a.title;
-      if (a.category?.startsWith("door-") && !mentionsDoor(text)) {
+      if (doors && a.category?.startsWith("door-") && !mentionsDoor(text)) {
         const next = guessCategory(text, a.kind);
         if (next !== a.category) { this.db.putAsset({ ...a, category: next }); n++; }
         continue;
@@ -74,6 +82,7 @@ export class LibraryService {
       this.db.putAsset({ ...a, category: guessCategory(a.description ?? a.title, a.kind) });
       n++;
     }
+    if (doors) this.db.putSetting(DOORS_DONE, true);
     if (n) this.onChange();
     return n;
   }

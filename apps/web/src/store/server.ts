@@ -317,7 +317,11 @@ export interface ItemExtra {
   credits: number;
   /** Credits of one more take ("Other take"), at today's lengths. */
   take_credits: number;
-  progress?: { state: "queued" | "generating" | "ready" | "failed"; done: number; total: number; error?: string };
+  /**
+   * Of the line's last order. `error`: why takes of it are missing, also when the line has files
+   * (state "ready"). `cancelled`: the missing takes were all stopped by the GM, which is no failure.
+   */
+  progress?: { state: "queued" | "generating" | "ready" | "failed"; done: number; total: number; error?: string; cancelled?: boolean };
   assets: Asset[];
 }
 

@@ -118,8 +118,11 @@ async function bringInNow(lib: Library, files: File[], kind: AssetKind, opts: Br
         const a = result[c.of];
         if (a) use(i, f.name, a, true); else if (out.bad.includes(audio[c.of].name)) out.bad.push(f.name);
       } else if (c.is === "same") {
-        // The server library's file, now in this browser too: stored from the file at hand, nothing is downloaded.
-        use(i, f.name, c.local ?? (await keepServerCopy(lib, c.server!, f)), true);
+        // The server library's file, now in this browser too: stored from the file at hand, nothing
+        // is downloaded. That also holds for a file this browser only lists so far (from a sync):
+        // the file at hand becomes its file, or the drop would be thrown away and the download still owed.
+        const local = c.local?.remote ? ((await lib.fill(c.local.id, f)) ?? c.local) : c.local;
+        use(i, f.name, local ?? (await keepServerCopy(lib, c.server!, f)), true);
       } else if (c.is === "like" && !asNew) {
         use(i, f.name, lib.get(c.like.id) ?? (await download(lib, c.like)), true);
       } else {

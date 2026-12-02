@@ -18,6 +18,12 @@ export interface Setup {
    * the name (store/sceneSync.ts). Without it, the name the server has is the one shown.
    */
   name_unsent?: boolean;
+  /**
+   * The GM removed the last scene by hand: the empty list is meant, and the sync may remove the
+   * scenes on the server too. Without it, no scenes here while the server has some is never read
+   * as "deleted everything" (store/sceneSync.ts). Dropped as soon as there is a scene again.
+   */
+  emptied_by_gm?: boolean;
 }
 
 let dbp: Promise<IDBDatabase> | null = null;
@@ -78,6 +84,7 @@ export const setup = {
     // Scenes of an adventure that this browser did not hold a moment ago start without a base:
     // the next sync then merges with nothing deleted on either side.
     if (s.adventure_id && before?.adventure_id !== s.adventure_id) forgetSyncBases((id) => id === s.adventure_id);
+    if (s.scenes.length && s.emptied_by_gm) { s = { ...s }; delete s.emptied_by_gm; }
     return req((await store("setup", "readwrite")).put(s));
   },
 };

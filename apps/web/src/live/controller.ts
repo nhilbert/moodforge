@@ -92,19 +92,27 @@ export class LiveController {
     let saved: Partial<LiveState> = {};
     try { saved = JSON.parse(localStorage.getItem(LS_KEY) || "{}"); } catch { /* fresh start */ }
     this.s = { ...DEFAULT, ...saved };
-    // A track that could not play becomes playable again when its file has arrived.
-    lib.onChange(() => { for (const id of this.unplayable.keys()) if (lib.get(id) && !lib.get(id)!.remote) this.unplayable.delete(id); });
+    // A track that could not play because its file was not here becomes playable when the file has arrived.
+    lib.onChange(() => {
+      let arrived = false;
+      for (const [id, m] of this.unplayable) if (m.waiting && lib.get(id) && !lib.get(id)!.remote) { this.unplayable.delete(id); arrived = true; }
+      // The table sits without music because no file came in time (a second device on a slow
+      // line): the first one that arrives starts it, without the GM having to press Skip.
+      if (arrived && this.engine && this.t.started && this.t.silenced === 0 && !this.t.nowPlaying) void this.playNext({ fadeOut: 0.2, fadeIn: 2 });
+    });
   }
 
   /**
-   * Tracks that failed to play (file not here yet and no network, or broken), with when. This is
-   * not a thumbs-down: they come back when their file arrives, or after two minutes.
+   * Tracks that failed to play, with when. This is not a thumbs-down. One whose file was not in
+   * this browser yet (`waiting`) comes back when the file arrives, or after two minutes for
+   * another try. One that failed although its file should be here (missing from storage, broken)
+   * stays out for the session: drawn again every round, it would cut the playing track each time.
    */
-  private unplayable = new Map<string, number>();
+  private unplayable = new Map<string, { at: number; waiting: boolean }>();
   private playable(id: string) {
-    const at = this.unplayable.get(id);
-    if (at === undefined) return true;
-    if (Date.now() - at > 120_000) { this.unplayable.delete(id); return true; }
+    const m = this.unplayable.get(id);
+    if (!m) return true;
+    if (m.waiting && Date.now() - m.at > 120_000) { this.unplayable.delete(id); return true; }
     return false;
   }
 
@@ -131,6 +139,9 @@ export class LiveController {
       this.s.mood = scenes[0]?.default_mood ?? this.s.mood;
       this.s.soundscapeId = null;
     }
+    // The background that played belonged to a scene that is gone (other scenes were loaded):
+    // the current scene's takes its place. Kept, it named a scene nothing could be saved to.
+    if (this.s.scapeSceneId && !this.scene(this.s.scapeSceneId)) { this.s.scapeSceneId = this.s.sceneId; this.s.soundscapeId = null; }
     this.changed();
   }
 
@@ -343,11 +354,12 @@ export class LiveController {
 
   private async onTrackError(assetId: string) {
     const a = this.lib.get(assetId);
-    this.unplayable.set(assetId, Date.now());
+    this.unplayable.set(assetId, { at: Date.now(), waiting: !!a?.remote });
     if (++this.errorStreak > 3) {
       this.errorStreak = 0;
       if (this.t.nowPlaying === assetId) this.t.nowPlaying = null;
-      this.toast("No music here can play right now (files not in this browser yet?)");
+      const coming = [...this.unplayable.values()].some((m) => m.waiting);
+      this.toast(coming ? "No music here is in this browser yet: it starts when the first file has arrived" : "No music here can play right now");
       this.changed(false);
       return;
     }
@@ -532,10 +544,17 @@ export class LiveController {
     const part: AmbienceElement = { ...el, id: newId(), default_on: true };
     // Asked for in a background that no longer plays (the place changed while it was generated or
     // fetched): saved there, heard when that background plays again.
-    if (at && (at.soundscapeId !== this.s.soundscapeId || at.scapeSceneId !== (this.s.scapeSceneId ?? this.s.sceneId))) {
-      const owner = this.scene(at.scapeSceneId);
+    const now = this.target(); // compared in the form `at` was taken in (no background: "", not null)
+    if (at && (at.soundscapeId !== now.soundscapeId || at.scapeSceneId !== now.scapeSceneId)) {
+      // The scene whose background it was asked for; if that is not among the scenes, the scene it was asked in.
+      const owner = this.scene(at.scapeSceneId) ?? this.scene(at.sceneId);
       const scape = owner?.soundscapes.find((x) => x.id === at.soundscapeId) ?? owner?.soundscapes[0];
-      if (!owner || !scape) return;
+      if (!owner || !scape) {
+        // Generated and paid for: it must not vanish without a word.
+        this.toast(`${part.label} is in your library, but the place it was made for is no longer loaded. Add it from the ambience finder.`);
+        this.changed(false);
+        return;
+      }
       scape.elements = [...scape.elements, part];
       await this.saveScene(owner.id, (s) => {
         const sp = s.soundscapes.find((x) => x.id === scape.id) ?? s.soundscapes[0];
@@ -695,8 +714,11 @@ export class LiveController {
     if (!assetId) return;
     if (!this.t.started) await this.start();
     if (key) { this.t.flash = { key, at: Date.now() }; this.changed(false); }
-    const r = await this.engine?.playFx(assetId);
-    if (r === "loading") this.toast("This sound is still downloading; press again in a moment");
+    // A file that is here only has to be read and decoded the first time, which takes a moment, not
+    // a download: it gets that moment. One still on its way from the server does not hold the key.
+    const here = !!this.lib.get(assetId) && !this.lib.get(assetId)!.remote;
+    const r = await this.engine?.playFx(assetId, here);
+    if (r === "loading") this.toast(here ? "This sound is still being prepared; press again in a moment" : "This sound is still downloading; press again in a moment");
     else if (r === "missing") this.toast("Sound not available here (not downloaded yet, and no connection?)");
   }
 

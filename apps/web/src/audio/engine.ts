@@ -45,6 +45,10 @@ function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
 const FETCH_WAIT_MS = 8000;
 /** A sound key plays at once or not at all: one that comes seconds late is worse than none. */
 const FX_WAIT_MS = 300;
+/** A sound whose file is in this browser is only read and decoded on its first use: that it may take. */
+const FX_DECODE_WAIT_MS = 1500;
+/** How long a background waits for its parts to start before it fades in without the late ones. */
+const PART_WAIT_MS = 400;
 
 // ---------------------------------------------------------------- music
 
@@ -126,16 +130,19 @@ class ElementPlayer {
 
   private target() { return faderToGain(this.level); }
 
-  async setOn(on: boolean, secs: number = T.elementFade) {
+  /** `secs` may be given as a function: it is asked when the part starts to sound, which can be after its file has arrived. */
+  async setOn(on: boolean, fadeSecs: number | (() => number) = T.elementFade) {
     if (on === this.on) return;
     this.on = on;
+    const secs = () => (typeof fadeSecs === "function" ? fadeSecs() : fadeSecs);
     if (on) {
       await this.run();
-      fade(this.eng.ctx, this.out.gain, this.target(), secs);
+      fade(this.eng.ctx, this.out.gain, this.target(), secs());
     } else {
-      fade(this.eng.ctx, this.out.gain, 0, secs);
+      const s = secs();
+      fade(this.eng.ctx, this.out.gain, 0, s);
       const gen = ++this.generation;
-      setTimeout(() => { if (!this.on && gen === this.generation) this.halt(); }, secs * 1000 + 100);
+      setTimeout(() => { if (!this.on && gen === this.generation) this.halt(); }, s * 1000 + 100);
     }
   }
   private generation = 0;
@@ -248,10 +255,14 @@ export class SoundscapePlayer {
 
   async start(on: Record<string, boolean>, levels: Record<string, number>, secs: number) {
     for (const el of this.scape.elements) this.add(el, on[el.id] ?? el.default_on, levels[el.id]);
-    await Promise.all(
-      [...this.elements.values()].filter((p) => p.on === false && (on[p.el.id] ?? p.el.default_on))
-        .map((p) => p.setOn(true, 0.05)),
-    );
+    // Parts whose files are loaded start within a moment and come up with the background's own
+    // fade. One whose file is still on its way must not keep the others silent until it is here:
+    // the background fades in without it, and it joins with the fade of a part switched on by hand.
+    let late = false;
+    const starting = [...this.elements.values()].filter((p) => p.on === false && (on[p.el.id] ?? p.el.default_on))
+      .map((p) => p.setOn(true, () => (late ? T.elementFade : 0.05)));
+    await within(Promise.all(starting), PART_WAIT_MS);
+    late = true;
     fade(this.eng.ctx, this.out.gain, 1, secs);
   }
 
@@ -479,12 +490,15 @@ export class AudioEngine {
 
   // ---- fx
 
-  /** "loading": the file is not here yet; it goes on loading, and the key plays once it is. */
-  async playFx(assetId: string): Promise<"played" | "loading" | "missing"> {
+  /**
+   * "loading": the sound is not ready yet; it goes on loading, and the key plays once it is.
+   * `here`: its file is in this browser, so the wait is for reading and decoding only.
+   */
+  async playFx(assetId: string, here = false): Promise<"played" | "loading" | "missing"> {
     const pending = this.buffer(assetId);
     let settled = false;
     void pending.then(() => { settled = true; });
-    const buf = await within(pending, FX_WAIT_MS);
+    const buf = await within(pending, here ? FX_DECODE_WAIT_MS : FX_WAIT_MS);
     if (!buf) return settled ? "missing" : "loading";
     const src = this.ctx.createBufferSource();
     src.buffer = buf;

@@ -255,7 +255,8 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
             : sc && <SceneProps sc={sc} index={idx} count={setup.scenes.length} edit={edit}
                 onRemove={async () => {
                   if (!(await ask({ title: `Remove the scene “${sc.name}”?`, body: ["Its files stay stored."], ok: "Remove", danger: true }))) return;
-                  void mutate((all) => { all.scenes.splice(idx, 1); });
+                  // The last scene of an adventure: the empty list is meant (see Setup.emptied_by_gm).
+                  void mutate((all) => { all.scenes.splice(idx, 1); if (!all.scenes.length && all.adventure_id) all.emptied_by_gm = true; });
                   setSceneId(setup.scenes[idx + 1]?.id ?? setup.scenes[idx - 1]?.id ?? "");
                   setSel(null);
                 }}

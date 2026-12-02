@@ -4,12 +4,13 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import type { RawPlan } from "@moodforge/domain";
+import { TAKE_VARIATIONS, type RawPlan } from "@moodforge/domain";
 import { createApp, type App } from "../src/app";
 import { readConfig } from "../src/config";
 import { extractPages } from "../src/adventures";
 import { RecordedPlanner } from "../src/planner/recorded";
 import { userMessage } from "../src/planner/prompt";
+import { GenerationError } from "../src/elevenlabs";
 import { FakeGenerator, wav } from "./helpers";
 
 const fixture = (f: string) => readFileSync(new URL(`../../../packages/domain/test/fixtures/${f}`, import.meta.url), "utf8");
@@ -190,6 +191,44 @@ describe("adventures", () => {
     expect(app.db.usage(new Date().toISOString().slice(0, 7)).spent).toBeGreaterThan(0);
   });
 
+  it("makes each further take differ from the ones the line has: its own title, its own prompt line, the same family", async () => {
+    const a = await planned();
+    const music = a.plan.places[0].items.find((i: any) => i.layer === "music" && i.state === "normal");
+    await api(`/api/adventures/${a.id}/generate`, { json: { items: [music.id] } });
+    await app.gen.whenIdle();
+    const first = (await api(`/api/adventures/${a.id}`)).body.adventure.extras[music.id].assets;
+    expect(first).toHaveLength(2); // the plan asks for two takes
+    for (let k = 0; k < 2; k++) {
+      expect((await api(`/api/adventures/${a.id}/items/${music.id}/takes`, { json: {} })).status).toBe(202);
+      await app.gen.whenIdle();
+    }
+    const all = (await api(`/api/adventures/${a.id}`)).body.adventure.extras[music.id].assets;
+    expect(all).toHaveLength(4);
+    expect(new Set(all.map((x: any) => x.title)).size).toBe(4); // once, every further take was named like the first
+    expect(all.map((x: any) => x.title.match(/#(\d+)$/)?.[1] ?? "1").sort()).toEqual(["1", "2", "3", "4"]);
+    expect(new Set(all.map((x: any) => x.family_id)).size).toBe(1);
+    const prompts = fake.calls.filter((c) => c.kind === "music").map((c) => (c.params as { prompt: string }).prompt);
+    expect(prompts).toHaveLength(4);
+    expect(new Set(prompts).size).toBe(4); // and was asked for with the first take's prompt, word for word
+    expect(TAKE_VARIATIONS.filter((v) => prompts[2].includes(v))).toHaveLength(1);
+    expect(TAKE_VARIATIONS.filter((v) => prompts[3].includes(v))).toHaveLength(1);
+  });
+
+  it("says when a further take failed although the line has files, and that stopped takes are not failures", async () => {
+    const a = await planned();
+    const coins = a.plan.places[0].items.find((i: any) => i.key === "coins");
+    await api(`/api/adventures/${a.id}/generate`, { json: { items: [coins.id] } });
+    await app.gen.whenIdle();
+    fake.failures.push(new GenerationError("ElevenLabs answered 500", false, 500));
+    await api(`/api/adventures/${a.id}/items/${coins.id}/takes`, { json: {} });
+    await app.gen.whenIdle();
+    const p = (await api(`/api/adventures/${a.id}`)).body.adventure.extras[coins.id];
+    // The line still has its first take and plays; the order for one more ended without one.
+    expect(p.assets).toHaveLength(1);
+    expect(p.progress).toMatchObject({ state: "ready", done: 0, total: 1, error: expect.stringMatching(/500/) });
+    expect(p.progress.cancelled).toBeUndefined();
+  });
+
   it("refuses new planner calls once this month's planner budget is spent, and reports what it cost", async () => {
     await app.close();
     await start({ PLANNER_BUDGET_USD_MONTH: "2" });
@@ -221,6 +260,12 @@ describe("adventures", () => {
     expect(app.db.jobs("failed")).toHaveLength(4);
     expect(app.db.jobs("failed").every((j) => /Cancelled/.test(j.error ?? ""))).toBe(true);
     expect((await api("/api/usage")).body.reserved).toBe(0);
+    // The lines whose takes were all stopped say so: the page must not show them as failures.
+    const stoppedView = (await api(`/api/adventures/${a.id}`)).body.adventure;
+    const stoppedLines = needed.map((id: string) => stoppedView.extras[id].progress).filter((p: any) => p.state === "failed");
+    expect(stoppedLines.length).toBeGreaterThan(0);
+    expect(stoppedLines.every((p: any) => p.cancelled === true && /Cancelled/.test(p.error))).toBe(true);
+    expect(needed.map((id: string) => stoppedView.extras[id].progress).filter((p: any) => p.state === "ready").every((p: any) => !p.cancelled)).toBe(true);
 
     // Removing a line cancels its takes that wait.
     const cellar = a.plan.places[1].items.filter((i: any) => i.layer !== "music" && i.status !== "on_demand");

@@ -6,14 +6,18 @@ import {
   type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanItem, type PlanPlace, type PlanStatus, type Vocals,
 } from "@moodforge/domain";
 import type { AdventureRecord, Db } from "./db";
-import { BudgetError, type GenerationService } from "./generation";
+import { BudgetError, CANCELLED, type GenerationService } from "./generation";
 import { PlannerError, type LlmPlanner, type MoodItem, type MusicPromptInput } from "./planner/types";
 
 export interface ItemProgress {
+  /** Of the line's last order. "ready" also when takes of it failed but the line has files: see `error`. */
   state: "queued" | "generating" | "ready" | "failed";
   done: number;
   total: number;
+  /** Why takes of the last order are missing, also when the line has files from before or from the other takes. */
   error?: string;
+  /** The takes that are missing were all stopped by the GM before they started: not a failure, nothing was charged. */
+  cancelled?: boolean;
 }
 
 export interface ItemExtra {
@@ -428,7 +432,12 @@ export class AdventureService {
     if (item.manual) throw new Conflict("This line holds music added by hand: there is nothing to generate another take from.");
     this.sync(r);
     if (this.isRunning(item)) throw new Conflict("A take of this line is already being made. Wait for it before asking for another.");
-    const sub = this.gen.submit({ ...itemRequest(item, place, r.setting), takes: 1, policy: "generate" }, undefined, { withoutOpener: true });
+    // Numbered after the takes the line has and in their family: a request of its own would be
+    // "take 1" again, with the first take's title and without the prompt line that makes takes differ.
+    const have = item.asset_ids.map((a) => this.db.asset(a)).filter((a): a is Asset => !!a);
+    const sub = this.gen.submit({ ...itemRequest(item, place, r.setting), takes: 1, policy: "generate" }, undefined, {
+      withoutOpener: true, firstTake: have.filter((a) => a.role !== "opener").length, family_id: have.find((a) => a.family_id)?.family_id,
+    });
     item.request_group = sub.group_id;
     if (item.status === "library") item.status = "generate";
     this.save(r);
@@ -466,11 +475,13 @@ export class AdventureService {
         const jobs = reqs.flatMap((q) => q.jobs);
         const failed = reqs.find((q) => q.status === "failed");
         const running = reqs.some((q) => !DONE.has(q.status));
+        const lost = jobs.filter((j) => j.status === "failed");
         progress = {
           state: running ? (jobs.some((j) => j.status === "running") ? "generating" : "queued") : failed && !assets.length ? "failed" : "ready",
           done: jobs.filter((j) => j.status === "done").length,
           total: jobs.length,
           error: failed?.error ?? jobs.find((j) => j.error)?.error,
+          cancelled: (lost.length > 0 && lost.every((j) => j.error === CANCELLED)) || undefined,
         };
       }
       const credits = assets.length ? 0 : this.gen.preview(itemRequest(item, place, r.setting)).estimated_credits;

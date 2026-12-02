@@ -128,6 +128,25 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
     return () => clearInterval(t);
   }, [running, adv?.id, adv?.planning.status]);
 
+  // A line whose order ended with takes missing although it has files (one more take failed, or
+  // one of several): it reads "Ready" all the same, so this is where the GM hears of it. Lines left
+  // without any file show as failed on their own; takes the GM stopped are not failures.
+  const ordered = useRef({ adv: "", lines: new Set<string>() });
+  useEffect(() => {
+    if (!adv) return;
+    if (ordered.current.adv !== adv.id) ordered.current = { adv: adv.id, lines: new Set() };
+    const short: string[] = [];
+    for (const [id, x] of Object.entries(adv.extras)) {
+      const p = x.progress;
+      if (p && (p.state === "queued" || p.state === "generating")) ordered.current.lines.add(id);
+      else if (ordered.current.lines.delete(id) && p?.state === "ready" && p.error && !p.cancelled) short.push(id);
+    }
+    if (!short.length) return;
+    const all = [...(adv.plan?.places.flatMap((p) => p.items) ?? []), ...(adv.plan?.defaults ?? [])];
+    const names = short.map((id) => `“${all.find((i) => i.id === id)?.label ?? "a line"}”`).join(", ");
+    setErr(new Error(`Not every take of ${names} was made: ${adv.extras[short[0]].progress!.error}. ${short.length === 1 ? "The line keeps" : "The lines keep"} the takes ${short.length === 1 ? "it has" : "they have"}.`));
+  }, [adv]);
+
   /** Runs a server action; on failure shows why, with "Try again". Returns whether it worked. */
   const act = async (label: string | null, f: () => Promise<AdventureView | void>): Promise<boolean> => {
     setErr(null);
@@ -165,7 +184,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
     const x = extra(i);
     if (x?.progress && (x.progress.state === "queued" || x.progress.state === "generating")) return "run";
     if (x?.assets.length) return i.status === "library" ? "lib" : "rdy";
-    if (x?.progress?.state === "failed") return "fail";
+    if (x?.progress?.state === "failed" && !x.progress.cancelled) return "fail"; // takes the GM stopped are not failures
     return i.status === "on_demand" ? "dem" : i.status === "library" ? "lib" : "gen";
   };
 
@@ -229,8 +248,9 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
         setBusy(`Storing locally ${++n}/${todo.length} · ${x.title}`);
         await download(lib, x);
       }
-      // Takes the GM stopped are not failures.
-      const failed = items.filter((i) => a.extras[i.id]?.progress?.state === "failed" && !/^Cancelled/.test(a.extras[i.id]?.progress?.error ?? ""));
+      // Takes the GM stopped are not failures. (The server says which lines those are; their
+      // error text starts with "3 of 3 take(s) failed", so it cannot be told from its beginning.)
+      const failed = items.filter((i) => a.extras[i.id]?.progress?.state === "failed" && !a.extras[i.id]?.progress?.cancelled);
       if (stopped.current && !failed.length) toast(`Stopped: ${stopped.current} waiting take${stopped.current === 1 ? "" : "s"} cancelled, nothing charged for them. What was finished is stored.`);
       else if (failed.length)
         setErr(new Error(`${failed.length === 1 ? "1 item" : `${failed.length} items`} could not be generated (${failed.map((i) => i.label).join(", ")}): ${a.extras[failed[0].id]?.progress?.error ?? "no reason given"}. Everything else is stored.`), () => void prepare(p));

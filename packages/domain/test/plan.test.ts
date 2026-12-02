@@ -159,6 +159,36 @@ describe("buildPlan", () => {
     expect(buildPlan(raw, ctx(), old).places[0].items.find((i) => i.key === "coins")!.removed).toBe(true);
   });
 
+  it("brings back a line the planner dropped and proposes again, also one the GM had edited", () => {
+    const first = buildPlan(raw, ctx());
+    const coins = first.places[0].items.find((i) => i.key === "coins")!;
+    Object.assign(coins, { prompt: "GM's coins", edited: true });
+    const wheel = first.places[0].items.find((i) => i.key === "wheel")!;
+    Object.assign(wheel, { removed: true, removed_by_gm: true, edited: true });
+    // The planner leaves both out once ...
+    const without: RawPlan = structuredClone(raw);
+    for (const list of ["music", "ambience", "sounds"] as const)
+      (without.places[0] as unknown as Record<string, { key: string }[]>)[list] = without.places[0][list].filter((x) => x.key !== "coins" && x.key !== "wheel");
+    const second = buildPlan(without, ctx(), first);
+    // ... which removes the line and says it was not the GM. (Without the mark, "removed and
+    // edited" read as taken out by the GM, and the line stayed out for good.)
+    expect(second.places[0].items.find((i) => i.key === "coins")).toMatchObject({ id: coins.id, removed: true, removed_by_gm: false });
+    expect(second.places[0].items.find((i) => i.key === "wheel")).toMatchObject({ removed: true, removed_by_gm: true });
+    // ... and proposes them again: the edited line is back with the GM's text, the one the GM took out stays out.
+    const third = buildPlan(raw, ctx(), second);
+    const back = third.places[0].items.filter((i) => i.key === "coins");
+    expect(back).toHaveLength(1);
+    expect(back[0]).toMatchObject({ id: coins.id, prompt: "GM's coins", edited: true });
+    expect(back[0].removed).toBeFalsy();
+    expect(neededItems(third).some((i) => i.id === coins.id)).toBe(coins.status !== "on_demand");
+    expect(third.places[0].items.find((i) => i.key === "wheel")).toMatchObject({ id: wheel.id, removed: true, removed_by_gm: true });
+    // A line dropped while it was already out by the old rule (a plan from before the marks) stays the GM's.
+    const old = structuredClone(first);
+    const c = old.places[0].items.find((i) => i.key === "coins")!;
+    Object.assign(c, { removed: true });
+    expect(buildPlan(without, ctx(), old).places[0].items.find((i) => i.key === "coins")).toMatchObject({ removed: true, removed_by_gm: true });
+  });
+
   it("pairs every key first, so a line matched by name cannot take another line's record", () => {
     const first = buildPlan(raw, ctx());
     const coins = first.places[0].items.find((i) => i.key === "coins")!;

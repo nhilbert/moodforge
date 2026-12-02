@@ -495,9 +495,12 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
       if (items.length < before) warnings.push(`${p.name}: ${before - items.length} guessed parts left out (only what the text describes)`);
       // A guessed line of an earlier plan is kept as removed, with its id and files, not erased.
       const known = new Set(oldItems.map((x) => x.id));
-      for (const g of guessed) if (known.has(g.id)) items.push({ ...g, removed: true });
+      for (const g of guessed) if (known.has(g.id)) items.push({ ...g, removed: true, removed_by_gm: g.removed_by_gm ?? false });
     }
-    for (const o of oldItems) if (!usedItem.has(o.id)) items.push({ ...o, removed: true });
+    // A line the planner no longer proposes is kept as removed, and says who removed it: without
+    // the mark, "removed and edited" would later read as taken out by the GM (the rule for old
+    // plans in `make`), and a line the GM only edited would stay out when the planner proposes it again.
+    for (const o of oldItems) if (!usedItem.has(o.id)) items.push({ ...o, removed: true, removed_by_gm: o.removed_by_gm ?? !!(o.removed && o.edited) });
     items.push(...(old?.items ?? []).filter((x) => x.manual));
 
     return {

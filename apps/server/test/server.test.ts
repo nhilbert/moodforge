@@ -47,10 +47,25 @@ describe("library", () => {
     const up = await api("/api/assets?kind=fx&filename=coins.wav&description=A%20handful%20of%20coins%20dropped%20on%20a%20wooden%20table", { method: "POST", body: wav(0.5, 300) });
     const door = await api("/api/assets?kind=fx&filename=door.wav&description=Heavy%20wooden%20door%20slams&category=door-wood", { method: "POST", body: wav(0.5, 310) });
     app.db.putAsset({ ...app.db.asset(up.body.asset.id)!, category: "door-wood" }); // as the old guess filed it
+    app.db.putSetting("migration:door-categories", undefined); // a library from before the correction existed
     await app.close();
     await start();
     expect(app.db.asset(up.body.asset.id)!.category).toBe("coins");
     expect(app.db.asset(door.body.asset.id)!.category).toBe("door-wood"); // a real door stays
+
+    // Only once per library. After that a door category was chosen by someone, also for a sound
+    // whose description names no door: it stays through every restart and its line still finds it.
+    const hinges = await api("/api/assets?kind=fx&filename=hinges.wav&description=Old%20rusty%20hinges%20creaking%20slowly&category=door-wood", { method: "POST", body: wav(0.5, 320) });
+    const slab = await api("/api/assets?kind=fx&filename=slab.wav&description=A%20stone%20slab%20grinding%20aside&category=door-stone", { method: "POST", body: wav(0.5, 330) });
+    const plain = await api("/api/assets?kind=fx&filename=rain.wav&description=Steady%20rain%20on%20a%20roof", { method: "POST", body: wav(0.5, 340) });
+    app.db.putAsset({ ...app.db.asset(plain.body.asset.id)!, category: undefined }); // a sound without a category still gets one
+    await app.close();
+    await start();
+    expect(app.db.asset(hinges.body.asset.id)!.category).toBe("door-wood");
+    expect(app.db.asset(slab.body.asset.id)!.category).toBe("door-stone");
+    expect(app.db.asset(plain.body.asset.id)!.category).toBeTruthy();
+    const found = await api("/api/match", { method: "POST", json: { kind: "fx", description: "Old rusty hinges creaking slowly", category: "door-wood" } });
+    expect(found.body.specs[0].plan.reuse).toEqual([hinges.body.asset.id]);
   });
 
   it("imports a file, measures it, serves it by signed URL and collapses duplicates", async () => {
@@ -333,6 +348,18 @@ describe("budget and auth", () => {
     await app.gen.whenIdle();
     expect(fake.calls.length).toBe(2); // the two already running
     expect(app.db.jobs("failed").filter((j) => /budget is used up/.test(j.error ?? ""))).toHaveLength(4);
+  });
+
+  it("does not leave a wait for the queue hanging when the budget ends the last waiting job", async () => {
+    fake.failures.push(new GenerationError("busy", true, 429));
+    await api("/api/requests", { method: "POST", json: { kind: "fx", description: "a creaking gate", duration_s: 1, policy: "generate" } });
+    await api("/api/settings", { method: "PATCH", json: { budget_credits_month: 1 } }); // while the take is being made
+    // The take fails once and waits for its second try. The next pass of the queue holds it back
+    // for the budget without running anything: that pass has to tell those who wait.
+    const idle = await Promise.race([app.gen.whenIdle().then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))]);
+    expect(idle).toBe(true);
+    expect(app.db.jobs("failed").some((j) => /budget is used up/.test(j.error ?? ""))).toBe(true);
+    expect(fake.calls).toHaveLength(1);
   });
 
   it("books a generation that was delivered but could not be stored, and does not generate it again", async () => {
