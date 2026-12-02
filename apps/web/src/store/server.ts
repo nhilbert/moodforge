@@ -180,7 +180,8 @@ export async function shareWithServer(lib: Library, a: Asset): Promise<Asset> {
 /** The file of a library asset, found by its content hash (the library's fetcher for files a browser only lists). */
 export async function fetchLibraryFile(a: Asset): Promise<Blob> {
   const { url } = await call<{ url: string }>(`/api/assets/sha256/${a.sha256}/url`);
-  const res = await fetch(at(url));
+  // A stalled download gives up after two minutes (it is tried again later) instead of blocking for good.
+  const res = await fetch(at(url), { signal: AbortSignal.timeout(120_000) });
   if (!res.ok) throw new ApiError(`Downloading “${a.title}” failed (${res.status}).`, "internal", res.status);
   return res.blob();
 }

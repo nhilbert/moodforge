@@ -33,6 +33,19 @@ export type EngineEvent =
   | { type: "interrupted" }
   | { type: "tick" };
 
+/** Resolves with the value, or undefined once `ms` passed (the work goes on in the background). */
+function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  return Promise.race([p, new Promise<undefined>((r) => setTimeout(() => r(undefined), ms))]);
+}
+
+/**
+ * How long a change waits for a file this browser does not have yet (a second device, files still
+ * coming). Until then what plays goes on; after it the change gives up on that file.
+ */
+const FETCH_WAIT_MS = 8000;
+/** A sound key plays at once or not at all: one that comes seconds late is worse than none. */
+const FX_WAIT_MS = 300;
+
 // ---------------------------------------------------------------- music
 
 class MusicVoice {
@@ -278,6 +291,8 @@ export class AudioEngine {
   private voices = new Set<MusicVoice>();
   /** Counts music transitions: one that waited for its file and is no longer the latest is dropped. */
   private musicSeq = 0;
+  /** The same for background changes. */
+  private scapeSeq = 0;
   private scape: SoundscapePlayer | null = null;
   private fxVoices = new Set<AudioBufferSourceNode>();
   private buffers = new Map<string, Promise<AudioBuffer | undefined>>();
@@ -371,13 +386,15 @@ export class AudioEngine {
    */
   async playMusic(assetId: string | null, o: { fadeOut: number; fadeIn: number; delay?: number; leadOut?: number }) {
     const n = ++this.musicSeq;
-    for (const v of this.music) v.stop(o.fadeOut);
-    this.music = this.music.filter((v) => !v.stopped);
-    if (!assetId) return;
-    const blob = await this.source.blob(assetId);
+    const stopOld = () => { for (const v of this.music) v.stop(o.fadeOut); this.music = this.music.filter((v) => !v.stopped); };
+    if (!assetId) { stopOld(); return; }
+    // The file first: what plays goes on until the next track is here (a file still downloading
+    // must not leave the table in silence). A file that does not come in time is given up.
+    const blob = await within(this.source.blob(assetId), FETCH_WAIT_MS);
     // Another transition (or a hard stop) came while this file was loading: it decides what plays.
     if (n !== this.musicSeq) return;
     if (!blob) { this.emit({ type: "track-error", assetId }); return; }
+    stopOld();
     const v = new MusicVoice(this.ctx, this.bus.music, assetId, blob, this.source.trim(assetId));
     this.voices.add(v);
     v.gone = () => this.voices.delete(v);
@@ -434,14 +451,18 @@ export class AudioEngine {
     on: Record<string, boolean> = {},
     levels: Record<string, number> = {},
   ) {
+    const n = ++this.scapeSeq;
+    if (s) {
+      // The new background's files first (up to a limit): the old one goes on meanwhile.
+      await within(this.preload(s.elements.flatMap((e) => e.assets)), FETCH_WAIT_MS);
+      if (n !== this.scapeSeq) return; // a newer change (or a hard stop) decides
+    }
     const old = this.scape;
     if (old) old.stop(secs);
     this.scape = null;
     if (!s) return;
     const p = new SoundscapePlayer(this, this.ambBoost, s);
     this.scape = p;
-    await this.preload(s.elements.flatMap((e) => e.assets));
-    if (this.scape !== p) { p.dispose(); return; }
     await p.start(on, levels, secs);
   }
 
@@ -458,9 +479,13 @@ export class AudioEngine {
 
   // ---- fx
 
-  async playFx(assetId: string) {
-    const buf = await this.buffer(assetId);
-    if (!buf) return false;
+  /** "loading": the file is not here yet; it goes on loading, and the key plays once it is. */
+  async playFx(assetId: string): Promise<"played" | "loading" | "missing"> {
+    const pending = this.buffer(assetId);
+    let settled = false;
+    void pending.then(() => { settled = true; });
+    const buf = await within(pending, FX_WAIT_MS);
+    if (!buf) return settled ? "missing" : "loading";
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     const g = this.ctx.createGain();
@@ -469,7 +494,7 @@ export class AudioEngine {
     this.fxVoices.add(src);
     src.onended = () => { this.fxVoices.delete(src); g.disconnect(); };
     src.start();
-    return true;
+    return "played";
   }
 
   // ---- silence (two-stage panic)
@@ -485,6 +510,7 @@ export class AudioEngine {
     this.silence.gain.cancelScheduledValues(this.ctx.currentTime);
     this.silence.gain.setValueAtTime(0, this.ctx.currentTime);
     this.musicSeq++;
+    this.scapeSeq++;
     for (const v of [...this.voices, ...this.music]) v.dispose();
     this.music = [];
     this.scape?.dispose();

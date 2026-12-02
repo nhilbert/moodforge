@@ -271,27 +271,45 @@ export class LiveController {
     const c = this.candidates();
     const h: History = { ...this.history, excluded: this.slotExcluded.get(this.slotKey(c.state)) ?? new Set() };
     const cur = this.t.nowPlaying ?? undefined;
+    // Files in this browser first: one still downloading would make the table wait.
+    const here = c.ids.filter((id) => !this.lib.get(id)?.remote);
+    const ids = here.length ? here : c.ids;
     const id = c.mode === "sequence"
-      ? nextInSequence(c.ids, h, cur)
-      : pickNext(c.ids.map((id) => ({ id, moods: this.lib.get(id)?.moods })), this.s.mood, h, Date.now(), cur)?.id;
+      ? nextInSequence(ids, h, cur)
+      : pickNext(ids.map((id) => ({ id, moods: this.lib.get(id)?.moods })), this.s.mood, h, Date.now(), cur)?.id;
     return this.lib.get(id);
   }
 
+  /** Counts track changes: a change still waiting for its file is superseded by a later one. */
+  private playSeq = 0;
+
   private async playNext(o: { fadeOut: number; fadeIn: number; delay?: number }, label?: string) {
     if (!this.engine) return;
-    this.logPlayed();
-    const prev = this.lib.get(this.t.nowPlaying)?.title;
+    const seq = ++this.playSeq;
     const next = this.choose();
-    this.t.nowPlaying = next?.id ?? null;
-    this.t.position = 0;
-    this.t.duration = (next?.duration_ms ?? 0) / 1000;
-    this.playStart = Date.now();
-    if (next) this.history.played.push({ id: next.id, at: Date.now() });
-    const secs = (o.delay ?? 0) + o.fadeIn;
-    if (prev && next) this.transition(label ?? `Music crossfading over the ambience from "${prev}"`, secs);
-    this.changed();
+    const opts = { ...o, leadOut: this.playingOpener ? T.openerHandover : this.fade("track") };
+    const commit = (withTransition: boolean) => {
+      this.logPlayed();
+      const prev = this.lib.get(this.t.nowPlaying)?.title;
+      this.t.nowPlaying = next?.id ?? null;
+      this.t.position = 0;
+      this.t.duration = (next?.duration_ms ?? 0) / 1000;
+      this.playStart = Date.now();
+      if (next) this.history.played.push({ id: next.id, at: Date.now() });
+      if (withTransition && prev && next) this.transition(label ?? `Music crossfading over the ambience from "${prev}"`, (o.delay ?? 0) + o.fadeIn);
+      this.changed();
+    };
+    if (next?.remote) {
+      // Not in this browser yet: the music that plays goes on and stays named until the file is here.
+      this.transition(`Fetching “${next.title}”; the music plays on`, 9);
+      this.changed(false);
+      await this.engine.playMusic(next.id, opts);
+      if (seq === this.playSeq && this.engine.nowPlaying?.assetId === next.id) commit(false);
+      return;
+    }
+    commit(true);
     // The next track starts as long before this one's sound ends as the crossfade lasts, so they overlap fully.
-    await this.engine.playMusic(next?.id ?? null, { ...o, leadOut: this.playingOpener ? T.openerHandover : this.fade("track") });
+    await this.engine.playMusic(next?.id ?? null, opts);
   }
 
   private logPlayed() {
@@ -677,8 +695,9 @@ export class LiveController {
     if (!assetId) return;
     if (!this.t.started) await this.start();
     if (key) { this.t.flash = { key, at: Date.now() }; this.changed(false); }
-    const ok = await this.engine?.playFx(assetId);
-    if (!ok) this.toast("Sound not available locally");
+    const r = await this.engine?.playFx(assetId);
+    if (r === "loading") this.toast("This sound is still downloading; press again in a moment");
+    else if (r === "missing") this.toast("Sound not available here (not downloaded yet, and no connection?)");
   }
 
   async pad(key: number) {

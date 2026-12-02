@@ -36,7 +36,6 @@ export class SceneSync {
   private listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<void> | null = null;
-  private again = false;
 
   constructor(private lib: Library) {}
 
@@ -55,11 +54,13 @@ export class SceneSync {
 
   /** Sync now. Resolves when this browser and the server agree, or when it could not be done (see status). */
   now(): Promise<void> {
-    if (this.running) { this.again = true; return this.running; }
+    // A run already going may be about other scenes (another adventure was opened since): wait for
+    // it, then sync what is stored now, so the caller gets this setup in step.
+    if (this.running) return this.running.then(() => this.now());
     this.running = this.rounds()
       .catch((e) => this.set(e instanceof ApiError && e.code === "offline" ? "waiting" : "error",
         e instanceof ApiError && e.code === "offline" ? "Server not reachable: changes here are sent when it is back" : `Sync failed: ${(e as Error).message}`))
-      .finally(() => { this.running = null; if (this.again) { this.again = false; this.request(300); } });
+      .finally(() => { this.running = null; });
     return this.running;
   }
 
@@ -98,7 +99,9 @@ export class SceneSync {
         await this.apply({ ...now, scenes: await this.local(merged, remote.assets) });
       }
       writeBase(id, { version, scenes: merged });
-      await this.fetchFiles();
+      // Files are fetched beside the sync, not in it: one slow or stalled download must not keep
+      // the next sync (edits made here) from reaching the server.
+      void this.fetchFiles();
       return;
     }
     this.set("error", "Sync did not settle; it tries again shortly");
@@ -130,7 +133,12 @@ export class SceneSync {
   }
 
   /** Fetches the files the scenes use and this browser only lists, so play works without the network. */
-  private async fetchFiles() {
+  private fetchingFiles: Promise<void> | null = null;
+  private fetchFiles(): Promise<void> {
+    this.fetchingFiles ??= this.fetchFilesNow().finally(() => { this.fetchingFiles = null; });
+    return this.fetchingFiles;
+  }
+  private async fetchFilesNow() {
     const setup = await db.setup.get();
     const ids = (setup?.scenes ?? []).flatMap(sceneAssets);
     const failed = await this.lib.fetchAll(ids, (done, total) => this.set("fetching", `Fetching sounds ${Math.min(done + 1, total)} of ${total}…`));
