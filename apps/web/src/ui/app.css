@@ -261,6 +261,12 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .retitle.b{font-size:.92rem;font-weight:700}
 .dt .etitle.h4{margin:0 0 2px}
 .dt .etitle.h4 h4{white-space:normal}
+/* The adventure's name in the steps bar (Adventure tab): a plain title with the pencil. Its class
+   "b" must not make it one of the older pill buttons (.pv .b above). */
+.steps .ttl:has(.etitle){max-width:34ch}
+.steps .ttl:has(.retitle){max-width:none}
+.steps .ttl .etitle{border:0;background:transparent;padding:0;border-radius:0;color:inherit;font-size:inherit;font-weight:inherit}
+.steps .ttl .retitle{display:block;width:min(30ch,78vw);font-size:1rem;font-weight:700;padding:5px 12px;color:var(--b-fg)}
 
 /* A playlist that plays in order: numbered tracks with up/down (Scenes) */
 .it.ord{grid-template-columns:minmax(0,1fr) auto auto}

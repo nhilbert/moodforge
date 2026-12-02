@@ -166,9 +166,12 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   // One document per adventure: the scenes as the game master made them, files named by content
   // hash. A save names the version it builds on; when another device saved in between, the answer
   // is 409 with the current document, and the browser merges and saves again.
+  // The answer also carries the adventure's name as it is now (renamed with PATCH /api/adventures/:id),
+  // so a device that syncs its scenes shows the name the others gave.
   if ((p = path.match(/^\/api\/scenes\/([\w-]+)$/))) {
     const key = `scenes:${p[1]}`;
-    const view = (x: ScenesDoc | undefined) => ({ version: x?.version ?? 0, updated_at: x?.updated_at ?? null, scenes: x?.scenes ?? null, assets: x ? referencedAssets(d, x.scenes) : [] });
+    const id = p[1];
+    const view = (x: ScenesDoc | undefined) => ({ version: x?.version ?? 0, updated_at: x?.updated_at ?? null, name: d.db.adventure(id)?.name, scenes: x?.scenes ?? null, assets: x ? referencedAssets(d, x.scenes) : [] });
     if (m === "GET") return json(res, 200, view(d.db.setting<ScenesDoc>(key)));
     if (m === "PUT") {
       const b = (await readJson(req)) as { base?: unknown; scenes?: unknown } | null;

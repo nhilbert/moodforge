@@ -58,6 +58,32 @@ afterEach(async () => {
 });
 
 describe("adventures", () => {
+  it("takes a new name, keeps it when planned again, and hands it out with the scenes", async () => {
+    const a = await planned();
+    expect(a.name).toBe("mill");
+    // Before a device saved scenes there is no document yet, but the name is known.
+    expect((await api(`/api/scenes/${a.id}`)).body).toMatchObject({ version: 0, scenes: null, name: "mill" });
+
+    const renamed = await api(`/api/adventures/${a.id}`, { method: "PATCH", json: { name: "  Die Mühle im Nebel  " } });
+    expect(renamed.body.adventure.name).toBe("Die Mühle im Nebel");
+    expect((await api("/api/adventures")).body.adventures.map((x: any) => x.name)).toEqual(["Die Mühle im Nebel"]);
+    // An empty name is not one: the adventure keeps what it is called.
+    expect((await api(`/api/adventures/${a.id}`, { method: "PATCH", json: { name: "   " } })).body.adventure.name).toBe("Die Mühle im Nebel");
+
+    await api(`/api/adventures/${a.id}/plan`, { method: "POST", json: {} });
+    await app.adventures.whenPlanned(a.id);
+    expect((await api(`/api/adventures/${a.id}`)).body.adventure.name).toBe("Die Mühle im Nebel");
+
+    // The other devices learn the name where they sync their scenes, also in the answer to a refused save.
+    await api(`/api/scenes/${a.id}`, { method: "PUT", json: { base: 0, scenes: [{ id: "camp" }] } });
+    expect((await api(`/api/scenes/${a.id}`)).body).toMatchObject({ version: 1, name: "Die Mühle im Nebel" });
+    const late = await api(`/api/scenes/${a.id}`, { method: "PUT", json: { base: 0, scenes: [] } });
+    expect(late.status).toBe(409);
+    expect(late.body.name).toBe("Die Mühle im Nebel");
+    // Scenes that belong to no adventure on this server have no name to give.
+    expect((await api("/api/scenes/some-other-key")).body.name).toBeUndefined();
+  });
+
   it("splits text at form feeds and reads PDF pages", async () => {
     expect((await extractPages(Buffer.from(text), "x.txt")).pages).toHaveLength(3);
     const long = Array.from({ length: 30 }, (_, i) => `Absatz ${i} `.repeat(30)).join("\n\n");

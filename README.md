@@ -75,6 +75,11 @@ sound keys, names) shows up on the phone and the other way round, merged so that
 Files a device does not have yet are fetched in the background or when they are first needed. **Open live screen**
 adds what is new in the plan to the scenes and leaves your changes alone.
 
+An adventure can be renamed: the pencil next to its name on the **Adventure** tab, or the **Adventure** field on the
+**Scenes** tab. The name is kept on the server, so your other devices show it with their next sync (at the latest a
+minute later, or when the app comes to the front). Renamed without a connection, it is sent when the server is back.
+Planning again keeps the name.
+
 **Settings** holds the server address and token, shows which keys the server has, the monthly budget and the
 defaults for new adventures, and has the test-tone demo (three scenes rendered in the browser, about 20 MB):
 **Build test-tone demo**, then **Play**, **Start session**.

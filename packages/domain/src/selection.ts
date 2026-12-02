@@ -1,6 +1,6 @@
 // Selection and anti-repetition (docs/domain-model.md, "Selection and anti-repetition").
-// score = tag_match + 0.3*rating - recency_penalty - family_penalty; pick by weighted random
-// among the top few.
+// score = tag_match + 0.3*rating (when liked) - recency_penalty - family_penalty; pick by weighted
+// random among the top few.
 //
 // What makes it a shuffle when tracks score the same (one playlist, the same mood or none):
 // - Equals are ranked "not heard for longest first", a track not heard yet in this session before
@@ -12,6 +12,11 @@
 // - In the draw, a track counts more the longer it has waited. In a long list the few have waited
 //   about equally long and the draw is even; in a list of three it keeps two tracks from taking
 //   turns while the third waits, without fixing the order for the evening.
+//
+// What counts against a track (a skip, a thumbs-down in another scene) is not part of the score:
+// it makes the track's wait count for less, so it comes round later than its equals, and still
+// comes round. In the score, the smallest minus put a track behind all its equals for good: in a
+// long list a track skipped once was not played again that evening.
 
 export interface Candidate {
   id: string;
@@ -42,6 +47,14 @@ export function rating(s: Stats | undefined): number {
   return Math.max(-1, Math.min(1, r));
 }
 
+/**
+ * How much of a track's wait counts when its rating is below zero: 1 without feedback or when
+ * liked, about 0.7 after one skip (it waits 1.4 times as long as its equals), at least 1/16.
+ * Never 0: whatever was skipped comes round again.
+ */
+export const waitCounts = (s: Stats | undefined): number => 2 ** (4 * Math.min(0, rating(s)));
+
+/** How well a track fits right now. A liked track scores higher; what counts against one is in `waitCounts`. */
 export function score(c: Candidate, mood: string, h: History, now: number, prevFamily?: string): number {
   // Without tags, mood is the only facet: a match counts fully, untagged is neutral.
   const tag = c.moods && c.moods.length ? (c.moods.includes(mood) ? 1 : 0) : 0.5;
@@ -50,7 +63,7 @@ export function score(c: Candidate, mood: string, h: History, now: number, prevF
   if (last && now - last.at < 30 * 60 * 1000) recency = 1;
   else if (h.played.slice(-3).some((p) => p.id === c.id)) recency = 0.5;
   const fam = prevFamily && c.family_id === prevFamily ? 0.5 : 0;
-  return tag + 0.3 * rating(h.stats.get(c.id)) - recency - fam;
+  return tag + 0.3 * Math.max(0, rating(h.stats.get(c.id))) - recency - fam;
 }
 
 /**
@@ -76,11 +89,15 @@ export function pickNext(
   h.played.forEach((p, i) => since.set(p.id, h.played.length - 1 - i));
   const NOT_YET = h.played.length + 1; // longer than any track that was heard
   const ranked = pool
-    .map((c) => ({ c, s: score(c, mood, h, now, prevFamily), waited: since.get(c.id) ?? NOT_YET, draw: rng() }))
-    // Best score first; among equals the one that waited longest; then the draw. Before, equals
+    .map((c) => {
+      const waited = since.get(c.id) ?? NOT_YET;
+      // `turn`: the wait as it counts, less for a track that was skipped.
+      return { c, s: score(c, mood, h, now, prevFamily), waited, turn: waited * waitCounts(h.stats.get(c.id)), draw: rng() };
+    })
+    // Best score first; among equals the one whose turn it is most; then the draw. Before, equals
     // kept their list order: a playlist ran from its top and, once the first tracks counted as
     // fresh again (30 minutes), never reached its end.
-    .sort((a, b) => b.s - a.s || b.waited - a.waited || a.draw - b.draw);
+    .sort((a, b) => b.s - a.s || b.turn - a.turn || a.draw - b.draw);
   // The few to draw from: at most half of the pool, or in a short list the track before this one
   // would come straight back (A B A) while another waits. Two to choose from are both kept.
   let few = ranked.length === 2 ? 2 : Math.min(topN, Math.ceil(ranked.length / 2));
@@ -93,7 +110,7 @@ export function pickNext(
   // Weighted random: shift scores to positive weights, keep the gap between them; the longer a
   // track has waited, the more it counts.
   const min = Math.min(...ranked.map((r) => r.s));
-  const weights = ranked.map((r) => (r.s - min + 0.25) * r.waited ** 2);
+  const weights = ranked.map((r) => (r.s - min + 0.25) * r.turn ** 2);
   const total = weights.reduce((a, b) => a + b, 0);
   let x = rng() * total;
   for (let i = 0; i < ranked.length; i++) {

@@ -5,12 +5,15 @@
 // on the server and takes over here what came from other devices. Files this browser lacks are
 // listed at once and fetched in the background, or the moment they are needed.
 //
+// The adventure's name is kept in step too, but not merged: the server holds the one name. A sync
+// shows it here; a name given here while the server was away is sent first.
+//
 // Only scenes that belong to an adventure are synced; scenes built from test tones are not.
 
 import { mapSceneAssets, mergeScenes, sceneAssets, type Asset, type Scene } from "@moodforge/domain";
 import * as db from "./db";
 import type { Library } from "./library";
-import { ApiError, scenesDoc, shareWithServer } from "./server";
+import { adventures, ApiError, scenesDoc, shareWithServer } from "./server";
 
 export interface SyncStatus {
   /** off: nothing to sync · waiting: the server is not reachable, changes are sent later */
@@ -92,11 +95,21 @@ export class SceneSync {
         if ("conflict" in r) continue;
         version = r.version;
       }
-      if (canon(merged) !== canon(mine)) {
+      // The name: one given here that the server has not got yet goes there, else the server's comes here.
+      // Only a name marked as not sent goes: a name that merely differs may be the old one, and
+      // sending it would undo what another device renamed.
+      const unsent = !!setup.name_unsent && remote.name !== undefined;
+      const name = remote.name === undefined ? setup.name
+        : unsent && setup.name.trim() && setup.name !== remote.name ? (await adventures.update(id, { name: setup.name })).name
+        : remote.name;
+      const changed = canon(merged) !== canon(mine);
+      if (changed || unsent || name !== setup.name) {
         // Other devices changed something: take it over, unless this browser changed again meanwhile.
         const now = await db.setup.get();
-        if (!now || now.adventure_id !== id || canon(now.scenes) !== snapshot) continue;
-        await this.apply({ ...now, scenes: await this.local(merged, remote.assets) });
+        if (!now || now.adventure_id !== id || canon(now.scenes) !== snapshot || now.name !== setup.name) continue;
+        const next: db.Setup = { ...now, name, scenes: changed ? await this.local(merged, remote.assets) : now.scenes };
+        if (unsent) delete next.name_unsent;
+        await this.apply(next);
       }
       writeBase(id, { version, scenes: merged });
       // Files are fetched beside the sync, not in it: one slow or stalled download must not keep

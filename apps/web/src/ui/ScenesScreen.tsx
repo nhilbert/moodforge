@@ -17,7 +17,7 @@ import {
 import { ACCEPT, type Library } from "../store/library";
 import * as db from "../store/db";
 import type { Setup } from "../store/db";
-import { labelServerCopy, shareWithServer, syncPlays, type Health } from "../store/server";
+import { adventures, labelServerCopy, shareWithServer, syncPlays, type Health } from "../store/server";
 import type { NavSlot } from "../main";
 import { GenerateButton } from "./Generate";
 import { EditableTitle } from "./EditableTitle";
@@ -129,6 +129,23 @@ export function mutateStored(fallback: Setup, save: (s: Setup) => Promise<void>,
   return run;
 }
 
+/**
+ * Renames what the live screen holds. A planned adventure has its one name on the server, for
+ * every device: the name goes there now, or with the next sync when the server cannot be reached
+ * (store/sceneSync.ts). An empty name is not taken.
+ */
+export async function renameSetup(setup: Setup, save: (s: Setup) => Promise<void>, name: string): Promise<void> {
+  if (!name.trim()) return;
+  const id = setup.adventure_id;
+  let sent = false;
+  if (id) try { name = (await adventures.update(id, { name })).name; sent = true; } catch { /* the next sync sends it */ }
+  await mutateStored(setup, save, (s) => {
+    if (s.adventure_id !== id) return; // other scenes were opened meanwhile
+    s.name = name.trim();
+    if (id && !sent) s.name_unsent = true; else delete s.name_unsent;
+  });
+}
+
 // ---------- screen ----------
 
 export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
@@ -220,7 +237,7 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
         <div class="col sleft">
           <div class="adv">
             <label class="hd5" for="advname">Adventure</label>
-            <DraftInput id="advname" type="text" value={setup.name} onCommit={(v) => void mutate((s) => { s.name = v; })} />
+            <DraftInput id="advname" type="text" value={setup.name} onCommit={(v) => void renameSetup(setup, save, v)} />
             {setup.adventure_id && <span class="muted">Built from a planned adventure. Changes here are kept in step with your other devices.</span>}
           </div>
           <div class="places">

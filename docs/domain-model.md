@@ -315,7 +315,7 @@ repeat).
 
 ```
 score = tag_match            # 0..1, facet overlap with slot query + mood
-      + 0.3 * rating         # -1..1, from feedback, see below
+      + 0.3 * rating         # 0..1, from feedback, see below; only a rating above zero counts here
       - recency_penalty      # 1.0 if played in this session in the last 30 min, 0.5 if in the last 3 tracks of any session
       - family_penalty       # 0.5 if the previous track was from the same family
 excluded if: status != active, banned element, vocals not allowed for this slot, thumbs down in this slot
@@ -324,11 +324,18 @@ excluded if: status != active, banned element, vocals not allowed for this slot,
 `rating` = (ups − 2·downs − 0.5·skips) / (plays + 3), clipped to −1..1. The weights are starting values to tune by ear,
 not derived from data.
 
+A rating below zero (skips, a thumbs-down in another slot) is not part of the score. It makes the track's wait count for
+less, see below: the wait is multiplied by 2^(4·rating), 0.71 after one skip, 0.5 when a track was skipped three times
+out of three, never less than 1/16. The track comes round later than its equals (after about 14 other tracks instead of
+11 in a list of twelve), and it does come round. (Until 2026-12-02 the minus was in the score, where the smallest one
+put a track behind all its equals for good: in a list longer than half an hour, a track skipped once was not played
+again that evening.)
+
 Most playlists are lists of equals (one mood, or no labels), so what happens between tracks with the same score decides
 whether "shuffle" is one (`packages/domain/src/selection.ts`):
 
-- Equals are ranked by how long they have waited: a track not heard yet in this session first, then the one heard
-  longest ago; a draw decides the rest. The place of a track in its list plays no part. (Until 2026-12-02 equals kept
+- Equals are ranked by how long they have waited (for a skipped track, by the part of its wait that counts): a track
+  not heard yet in this session first, then the one heard longest ago; a draw decides the rest. The place of a track in its list plays no part. (Until 2026-12-02 equals kept
   their list order: an evening began with one of the first three tracks, and a list longer than about 30 minutes never
   reached its end, because its first tracks counted as fresh again.)
 - "The top few" are at most three and at most half of what there is to choose from, so a track comes back only after
@@ -343,9 +350,9 @@ whether "shuffle" is one (`packages/domain/src/selection.ts`):
 - Thumbs down: asset is excluded from this slot immediately, its rating drops, and if it was generated, the planner gets
   its prompt as a negative example for this setting next time.
 - Thumbs up: rating rises; the prompt becomes a positive example for future recipes in this setting.
-- Skip: weak negative; the transition below runs.
+- Skip: weak negative, the track comes round later than its equals (above); the transition below runs.
 
-No machine learning. Feedback acts through the score and through examples in LLM prompts. That is enough for one GM and
+No machine learning. Feedback acts through the score, the wait and through examples in LLM prompts. That is enough for one GM and
 is inspectable.
 
 ### Endless playlists

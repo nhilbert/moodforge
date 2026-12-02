@@ -83,6 +83,11 @@ flowchart LR
   every change, when the app comes to the front, and once a minute. "Open live screen" no longer rebuilds scenes that
   exist: it syncs, then adds only what is new in the plan (`mergeBuiltScenes`, `Scene.plan_seen`). Scenes that belong to
   no adventure, and the test-tone demo, stay in their browser.
+  The adventure's name (2026-12-02) is kept in step too, but not merged: the server holds the one name
+  (`PATCH /api/adventures/:id`), and `GET /api/scenes/:adventure` hands it out with the scenes, so a sync shows it. A
+  rename goes to the server at once; made without a connection it is marked in the stored setup (`Setup.name_unsent`)
+  and the next sync sends it before it takes the server's name. A name that only differs from the server's is never
+  sent: it may be the old one on a device that has not synced since another renamed.
 - **Prepare session**: downloads the SessionManifest's files via presigned URLs and shows "42/42 files local".
   Precache, not runtime cache, because media byte-range requests bypass runtime caching (foundations report
   section 9).

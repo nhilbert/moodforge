@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   layerGain, gainToDisplay, LAYER_RANGE_DB,
   TRIANGLE, toPoint, toWeights, levels, faderToGain,
-  pickNext, nextInSequence, emptyHistory, rating, score,
+  pickNext, nextInSequence, emptyHistory, rating, score, waitCounts,
   nextSpotDelay, nextTake, everyText, newId,
 } from "../src";
 
@@ -212,6 +212,87 @@ describe("shuffle", () => {
     expect(o).not.toContain("2");
     expect(o).not.toContain("7");
     expect(new Set(o).size).toBe(8);
+  });
+
+  // What the GM does to track 1 each time it comes up, counted as the live screen counts it
+  // (a skip and a thumbs-up are noted while the track plays, the play when it ends).
+  function eveningWith(n: number, trackMin: number, hours: number, rng: () => number, does: (time: number) => "skip" | "up" | undefined) {
+    const c = list(n);
+    const h = emptyHistory();
+    const order: string[] = [];
+    for (let now = 0, came = 0; now < hours * 3_600_000;) {
+      const id = pickNext(c, "Calm", h, now, order.at(-1), rng)!.id;
+      h.played.push({ id, at: now });
+      const act = id === "1" ? does(++came) : undefined;
+      const st = h.stats.get(id) ?? { ups: 0, downs: 0, skips: 0, plays: 0 };
+      if (act === "skip") st.skips++;
+      if (act === "up") st.ups++;
+      st.plays++;
+      h.stats.set(id, st);
+      order.push(id);
+      now += act === "skip" ? 20_000 : trackMin * 60_000;
+    }
+    return order;
+  }
+  /** How many other tracks played between the first and the second time track 1 came up. */
+  const backAfter = (order: string[]) => { const a = order.indexOf("1"), b = order.indexOf("1", a + 1); return b < 0 ? Infinity : b - a - 1; };
+  const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+
+  it("a skipped track comes round again, later than the others", () => {
+    // Once, the small minus of a skip put the track behind all its equals for the rest of the
+    // evening: in a list longer than half an hour it was not played again.
+    for (const [n, min] of [[12, 4], [20, 3]]) {
+      const rng = seeded(n);
+      const plain = Array.from({ length: 40 }, () => backAfter(eveningWith(n, min, 3, rng, () => undefined)));
+      const skipped = Array.from({ length: 40 }, () => backAfter(eveningWith(n, min, 3, rng, (time) => (time === 1 ? "skip" : undefined))));
+      expect(Math.max(...skipped)).toBeLessThan(2 * n); // back within two rounds, every evening
+      expect(mean(skipped)).toBeGreaterThan(mean(plain) + n / 6); // and later than a track that was not skipped
+      expect(Math.min(...skipped)).toBeGreaterThanOrEqual(n - 1); // never ahead of its turn
+    }
+  });
+
+  it("a track skipped every time still gets its turn, less often", () => {
+    const rng = seeded(5);
+    let mine = 0, others = 0;
+    for (let e = 0; e < 20; e++) {
+      const p = plays(eveningWith(12, 4, 3, rng, () => "skip"), 12);
+      expect(p[0]).toBeGreaterThanOrEqual(2);
+      mine += p[0];
+      others += mean(p.slice(1));
+    }
+    // About three times for every four of another track.
+    expect(mine).toBeLessThan(0.85 * others);
+    expect(mine).toBeGreaterThan(0.6 * others);
+  });
+
+  it("a skip weighs little in a short list", () => {
+    const rng = seeded(9);
+    const o = Array.from({ length: 30 }, () => eveningWith(3, 4, 3, rng, (time) => (time === 1 ? "skip" : undefined))).flat();
+    const share = o.filter((id) => id === "1").length / o.length;
+    expect(share).toBeGreaterThan(0.28);
+    expect(share).toBeLessThan(1 / 3);
+  });
+
+  it("a thumbs-up brings a track back sooner, as before", () => {
+    const rng = seeded(11);
+    const plain = Array.from({ length: 40 }, () => backAfter(eveningWith(12, 4, 3, rng, () => undefined)));
+    const liked = Array.from({ length: 40 }, () => backAfter(eveningWith(12, 4, 3, rng, (time) => (time === 1 ? "up" : undefined))));
+    expect(mean(liked)).toBeLessThan(mean(plain) - 1);
+    expect(Math.min(...liked)).toBeGreaterThanOrEqual(7); // not within the half hour after it played
+  });
+
+  it("what counts against a track shortens its wait, and never to nothing", () => {
+    expect(waitCounts(undefined)).toBe(1);
+    expect(waitCounts({ ups: 1, downs: 0, skips: 0, plays: 1 })).toBe(1); // liked: in the score, not here
+    expect(waitCounts({ ups: 0, downs: 0, skips: 1, plays: 1 })).toBeCloseTo(Math.SQRT1_2); // one skip: waits 1.4 times as long
+    expect(waitCounts({ ups: 0, downs: 0, skips: 3, plays: 3 })).toBeCloseTo(0.5);
+    expect(waitCounts({ ups: 0, downs: 9, skips: 0, plays: 0 })).toBeCloseTo(1 / 16);
+    // A skip no longer lowers the score, a thumbs-up still raises it.
+    const h = emptyHistory();
+    h.stats.set("a", { ups: 0, downs: 0, skips: 1, plays: 1 });
+    h.stats.set("b", { ups: 1, downs: 0, skips: 0, plays: 1 });
+    expect(score({ id: "a" }, "Calm", h, 0)).toBe(score({ id: "c" }, "Calm", h, 0));
+    expect(score({ id: "b" }, "Calm", h, 0)).toBeGreaterThan(score({ id: "c" }, "Calm", h, 0));
   });
 });
 

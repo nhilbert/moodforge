@@ -15,6 +15,8 @@ import { Problem } from "./Problem";
 import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health } from "../store/server";
 import { ask } from "./Confirm";
 import { DraftInput, DraftTextarea } from "./Draft";
+import { EditableTitle } from "./EditableTitle";
+import { mutateStored } from "./ScenesScreen";
 import { planMusic } from "../store/planMusic";
 
 interface Props {
@@ -134,6 +136,21 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
     catch (e) { setErr(e, () => void act(label, f)); return false; }
     finally { if (label) setBusy(null); }
   };
+
+  // The name is the adventure's on the server, for every device. The scenes on the live screen,
+  // when they are this adventure's, show it at once; the other devices with their next sync.
+  const rename = (name: string) => adv && act(null, async () => {
+    const a = await api.update(adv.id, { name });
+    setList((l) => l.map((x) => (x.id === a.id ? { ...x, name: a.name } : x)));
+    if (setup.adventure_id === a.id) await mutateStored(setup, save, (s) => { if (s.adventure_id === a.id) { s.name = a.name; delete s.name_unsent; } });
+    return a;
+  });
+  // A sync brought the name another device gave the adventure on screen (or sent the one given here).
+  useEffect(() => {
+    if (!adv || setup.adventure_id !== adv.id || setup.name_unsent || setup.name === adv.name) return;
+    setAdv({ ...adv, name: setup.name });
+    setList((l) => l.map((x) => (x.id === adv.id ? { ...x, name: setup.name } : x)));
+  }, [setup.name, setup.name_unsent]);
 
   // ---- local files ----
   const localBySha = useMemo(() => {
@@ -272,7 +289,8 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
       };
       here = (await db.setup.get()) ?? here;
       const scenes = mergeBuiltScenes(here.adventure_id === adv.id ? here.scenes : [], buildScenes(fresh, local));
-      await save({ id: "current", name: adv.name, scenes, adventure_id: adv.id });
+      // The name stays what the sync above left here (the server's, or one typed here that is still to be sent).
+      await save(here.adventure_id === adv.id ? { ...here, scenes } : { id: "current", name: cur.name, scenes, adventure_id: adv.id });
     } finally { setBusy(null); }
     // Start at the place on screen if it is ready, else at the first ready place.
     const ready = (p: PlanPlace) => { const s = scopeItems(p); return s.length > 0 && s.every(isLocal); };
@@ -344,7 +362,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
       {nav()}
       <Steps
         step={step} done={!!plan && t.total > 0 && t.local === t.total}
-        title={adv?.name ?? "New adventure"} sub={[adv?.setting.name, adv ? `${adv.source.pages.length} ${adv.source.pages.length === 1 ? "page" : "pages"}` : ""].filter(Boolean).join(" · ")}
+        title={adv?.name ?? "New adventure"} onRename={adv ? (name) => void rename(name) : undefined} sub={[adv?.setting.name, adv ? `${adv.source.pages.length} ${adv.source.pages.length === 1 ? "page" : "pages"}` : ""].filter(Boolean).join(" · ")}
         canPlan={!!plan} onStep={(s) => { setStep(s); setSection(null); }}
         right={<>{right}{plan && (t.missing || t.toStore) && anyLocal
           ? <button class="btn" onClick={() => void openLive()} title="Open the live screen with the places that are stored locally">Play what is ready ▸</button> : null}</>}
@@ -415,12 +433,14 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
 
 // ---------- steps bar ----------
 
-function Steps({ step, done = false, title, sub, canPlan, onStep, right }: {
+function Steps({ step, done = false, title, onRename, sub, canPlan, onStep, right }: {
   step: 1 | 2; done?: boolean; title: string; sub: string; canPlan: boolean; onStep: (s: 1 | 2) => void; right: preact.ComponentChildren;
+  /** Given once there is an adventure: its name can be changed in place. */
+  onRename?: (name: string) => void;
 }) {
   return (
     <div class="steps">
-      <div class="ttl"><b>{title}</b>{sub}</div>
+      <div class="ttl">{onRename ? <EditableTitle value={title} onSave={onRename} label="Rename this adventure" /> : <b>{title}</b>}{sub}</div>
       <button class={`step ${step === 1 ? "on" : canPlan ? "done" : ""}`} onClick={() => onStep(1)}><i>{step === 1 || !canPlan ? 1 : "✓"}</i>Adventure</button>
       <button class={`step ${step === 2 && !done ? "on" : step === 2 ? "done" : ""}`} disabled={!canPlan} onClick={() => onStep(2)}><i>{done ? "✓" : 2}</i>Plan</button>
       <span class={`step ${done ? "on" : ""}`}><i>3</i>Ready to play</span>

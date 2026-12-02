@@ -13,6 +13,11 @@ export interface Setup {
   scenes: Scene[];
   /** Set when the scenes were built from a planned adventure in the prep view. */
   adventure_id?: string;
+  /**
+   * The adventure was renamed here while the server could not be reached: the next sync sends
+   * the name (store/sceneSync.ts). Without it, the name the server has is the one shown.
+   */
+  name_unsent?: boolean;
 }
 
 let dbp: Promise<IDBDatabase> | null = null;

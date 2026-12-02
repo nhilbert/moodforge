@@ -206,8 +206,11 @@ export async function fetchLibraryFile(a: Asset): Promise<Blob> {
   return res.blob();
 }
 
-/** The scenes of an adventure as the server keeps them for every device (files named by content hash). */
-export interface ScenesDoc { version: number; updated_at: string | null; scenes: Scene[] | null; assets: Asset[] }
+/**
+ * The scenes of an adventure as the server keeps them for every device (files named by content hash).
+ * `name`: what the adventure is called now; missing when the server has no adventure for these scenes.
+ */
+export interface ScenesDoc { version: number; updated_at: string | null; name?: string; scenes: Scene[] | null; assets: Asset[] }
 export const scenesDoc = {
   get: (key: string) => call<ScenesDoc>(`/api/scenes/${key}`),
   /** Saves on top of version `base`. `conflict` carries the current document when another device saved in between. */
