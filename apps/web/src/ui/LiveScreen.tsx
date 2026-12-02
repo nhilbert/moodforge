@@ -82,6 +82,12 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
         if (k === " ") { e.preventDefault(); void c.start(); }
         return;
       }
+      if (c.t.interrupted && k !== "escape") {
+        // Any key but Esc (which silences, as always) brings the sound back first and does nothing else.
+        if (k === " ") e.preventDefault();
+        void c.recover();
+        return;
+      }
       if (k >= "1" && k <= "8") void c.pad(+k);
       else if (k === "n" || k === "f" || k === "s") void c.setState(({ n: "normal", f: "fight", s: "success" } as const)[k]);
       else if (k === "k") void c.skip();
@@ -207,6 +213,13 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
       {listOpen && <Playlist c={c} close={() => setListOpen(false)} />}
       <PlaceBar c={c} />
 
+      {t.started && t.interrupted && (
+        <div class="gate" onClick={() => void c.recover()}><div class="box">
+          <h3>Sound paused by the device</h3>
+          <p>The phone was locked, a call came in, or another app took the audio. The session is still here.</p>
+          <button class="big" data-testid="recover" onClick={(e) => { e.stopPropagation(); void c.recover(); }}>Continue</button>
+        </div></div>
+      )}
       {!t.started && (
         <div class="gate"><div class="box">
           <h3>{sc.name}</h3>

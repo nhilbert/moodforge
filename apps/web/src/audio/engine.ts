@@ -29,6 +29,8 @@ export type EngineEvent =
   | { type: "track-ended"; assetId: string }
   | { type: "track-error"; assetId: string }
   | { type: "spot"; elementId: string }
+  /** The browser or device paused the sound (phone lock, call, media key, audio device change). */
+  | { type: "interrupted" }
   | { type: "tick" };
 
 // ---------------------------------------------------------------- music
@@ -40,10 +42,13 @@ class MusicVoice {
   private url: string;
   endingSent = false;
   stopped = false;
+  private disposed = false;
   /** Audible end in seconds (trailing silence after it), if measured. */
   endAt?: number;
   /** Seconds before the end at which "track-ending" is sent. */
   leadOut: number = T.trackLeadOut;
+  /** Called once when the voice is gone (the engine keeps every voice until then, fading ones too). */
+  gone?: () => void;
 
   constructor(private ctx: AudioContext, out: AudioNode, readonly assetId: string, blob: Blob, private trim = 1) {
     this.url = URL.createObjectURL(blob);
@@ -74,7 +79,10 @@ class MusicVoice {
   }
 
   dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
     this.stopped = true;
+    this.gone?.();
     this.el.pause();
     this.src.disconnect();
     this.gain.disconnect();
@@ -266,6 +274,10 @@ export class AudioEngine {
   readonly ambBoost: GainNode;
 
   private music: MusicVoice[] = [];
+  /** Every music voice until it is disposed, including those still fading out (a hard stop ends them too). */
+  private voices = new Set<MusicVoice>();
+  /** Counts music transitions: one that waited for its file and is no longer the latest is dropped. */
+  private musicSeq = 0;
   private scape: SoundscapePlayer | null = null;
   private fxVoices = new Set<AudioBufferSourceNode>();
   private buffers = new Map<string, Promise<AudioBuffer | undefined>>();
@@ -289,12 +301,27 @@ export class AudioEngine {
     }
     this.ambBoost.connect(this.bus.ambience);
     this.tickTimer = setInterval(() => this.tick(), 250);
+    // Phone lock, a call, another app taking the audio: the context stops running.
+    ctx.onstatechange = () => { if (this.started && ctx.state !== "running" && ctx.state !== "closed") this.emit({ type: "interrupted" }); };
   }
+
+  /** Set once the context ran: from then on a stop of it is an interruption. */
+  private started = false;
 
   on(f: Listener) { this.listeners.add(f); return () => this.listeners.delete(f); }
   emit(e: EngineEvent) { for (const f of this.listeners) f(e); }
 
-  async resume() { if (this.ctx.state !== "running") await this.ctx.resume(); }
+  async resume() { if (this.ctx.state !== "running") await this.ctx.resume(); this.started = true; }
+
+  /**
+   * Brings sound back after an interruption (call from a user gesture): the context runs again and
+   * music the browser paused plays on. Returns whether sound runs.
+   */
+  async recover(): Promise<boolean> {
+    try { await this.ctx.resume(); } catch { /* needs a gesture */ }
+    for (const v of this.music) if (!v.stopped && v.el.paused && !v.el.ended) await v.el.play().catch(() => undefined);
+    return this.ctx.state === "running";
+  }
 
   // ---- buffers
 
@@ -311,6 +338,8 @@ export class AudioEngine {
         }
       })();
       this.buffers.set(id, p);
+      // A sound that could not be loaded (file not here yet, offline) is tried again next time.
+      void p.then((buf) => { if (!buf && this.buffers.get(id) === p) this.buffers.delete(id); });
     }
     return p;
   }
@@ -341,12 +370,19 @@ export class AudioEngine {
    * the fade-out is delay = fadeOut + gap.
    */
   async playMusic(assetId: string | null, o: { fadeOut: number; fadeIn: number; delay?: number; leadOut?: number }) {
+    const n = ++this.musicSeq;
     for (const v of this.music) v.stop(o.fadeOut);
     this.music = this.music.filter((v) => !v.stopped);
     if (!assetId) return;
     const blob = await this.source.blob(assetId);
+    // Another transition (or a hard stop) came while this file was loading: it decides what plays.
+    if (n !== this.musicSeq) return;
     if (!blob) { this.emit({ type: "track-error", assetId }); return; }
     const v = new MusicVoice(this.ctx, this.bus.music, assetId, blob, this.source.trim(assetId));
+    this.voices.add(v);
+    v.gone = () => this.voices.delete(v);
+    // Paused by the browser or device, not by the engine (media key, lock screen, audio device change).
+    v.el.onpause = () => { if (!v.stopped && !v.el.ended) this.emit({ type: "interrupted" }); };
     v.endAt = this.source.end?.(assetId);
     if (o.leadOut !== undefined) v.leadOut = o.leadOut;
     v.el.onended = () => { if (!v.stopped) this.emit({ type: "track-ended", assetId }); };
@@ -448,7 +484,8 @@ export class AudioEngine {
   hardStop() {
     this.silence.gain.cancelScheduledValues(this.ctx.currentTime);
     this.silence.gain.setValueAtTime(0, this.ctx.currentTime);
-    for (const v of this.music) v.dispose();
+    this.musicSeq++;
+    for (const v of [...this.voices, ...this.music]) v.dispose();
     this.music = [];
     this.scape?.dispose();
     this.scape = null;

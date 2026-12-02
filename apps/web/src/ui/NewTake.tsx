@@ -29,6 +29,7 @@ export function NewTakeButton({ c, adventureId }: { c: LiveController; adventure
 export async function newTake(c: LiveController, adventureId?: string) {
   const sc = c.current;
   if (!sc) return;
+  const at = c.target();
   const state: GameState = c.s.state;
   const mood = c.s.mood;
   const np = c.lib.get(c.t.nowPlaying);
@@ -85,7 +86,7 @@ export async function newTake(c: LiveController, adventureId?: string) {
     const take = local.find((a) => a.role !== "opener") ?? local[0];
     c.setTakeStatus(null);
     if (!take) throw new Error("Nothing came back from the server.");
-    await c.addTake(take.id);
+    await c.addTake(take.id, at);
     // A take that did not come from a line of the plan is written into it, so the next build of the scenes keeps it.
     if (!(fromPlan && adv && item)) void planMusic(c.lib, adventureId, sc.id, state, { add: [take] }).catch(() => c.toast("The take plays here, but the adventure plan could not be updated"));
   } catch (e) {

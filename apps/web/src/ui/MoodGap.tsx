@@ -55,10 +55,11 @@ export function MoodGap({ c, adventureId }: { c: LiveController; adventureId?: s
 
   const use = async (ch: Choice) => {
     setErr(""); setBusy(ch.asset.id);
+    const at = c.target();
     try {
       const a = ch.where === "library" ? await download(c.lib, ch.asset) : ch.asset;
-      await c.addTake(a.id);
-      void planMusic(c.lib, adventureId, sc.id, c.s.state, { add: [a] }).catch(() => c.toast("It plays here, but the adventure plan could not be updated"));
+      await c.addTake(a.id, at);
+      void planMusic(c.lib, adventureId, at.sceneId, at.state, { add: [a] }).catch(() => c.toast("It plays here, but the adventure plan could not be updated"));
     } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
   };
 

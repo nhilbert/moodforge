@@ -42,8 +42,11 @@ export class Library {
   async blob(id: string) {
     const a = this.map.get(id);
     if (!a) return undefined;
-    const have = await db.files.get(a.file);
-    if (have || !a.remote) return have;
+    const got = await db.files.get(a.file);
+    // An empty file, or one of the wrong size, is left over from a write that failed: it counts as missing.
+    const have = got && got.size > 0 && (!a.bytes || got.size === a.bytes) ? got : undefined;
+    if (have) return have;
+    if (!a.remote && !(got && a.sha256)) return undefined;
     return this.fetchRemote(a);
   }
 
@@ -55,6 +58,8 @@ export class Library {
       if (!this.fetcher) return undefined;
       try {
         const blob = await this.fetcher(a);
+        // Only the file the library means is stored: a cut-off or wrong download is not.
+        if (a.sha256 && (await sha256(blob)) !== a.sha256) throw new Error("download does not match its content hash");
         await db.files.put(a.file, blob);
         const next: Asset = { ...(this.map.get(a.id) ?? a), bytes: blob.size };
         delete next.remote;
@@ -185,3 +190,8 @@ export class Library {
 
 /** Music and stingers get their audible end measured (crossfades start there, not at the file end). */
 function isMusic(a: Asset) { return a.kind === "music" || a.kind === "stinger"; }
+
+async function sha256(b: Blob): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", await b.arrayBuffer());
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}

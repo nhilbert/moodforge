@@ -49,6 +49,8 @@ export interface Transient {
   takeStatus?: string | null;
   /** A mood picked in play that none of the music for this scene and state is tagged with. */
   moodGap?: { sceneId: string; state: GameState; mood: string } | null;
+  /** The device paused the sound (phone lock, call, media key); a tap brings it back. */
+  interrupted?: boolean;
 }
 
 /** Sounds 1 to 8 have keys; further sounds in a scene's list are played by click. */
@@ -64,6 +66,9 @@ const DEFAULT: LiveState = {
   weights: [0.36, 0.44, 0.2], mode: "tri", xf: 0.45, fxFixed: 0.8, main: 0.7,
   soundscapeId: null, scapeSceneId: null, elOn: {}, elLevel: {}, extra: [], rated: {},
 };
+
+/** The scene, state and background something was asked for in (results that arrive later go there). */
+export interface Target { sceneId: string; state: GameState; scapeSceneId: string; soundscapeId: string }
 
 export class LiveController {
   s: LiveState;
@@ -87,6 +92,20 @@ export class LiveController {
     let saved: Partial<LiveState> = {};
     try { saved = JSON.parse(localStorage.getItem(LS_KEY) || "{}"); } catch { /* fresh start */ }
     this.s = { ...DEFAULT, ...saved };
+    // A track that could not play becomes playable again when its file has arrived.
+    lib.onChange(() => { for (const id of this.unplayable.keys()) if (lib.get(id) && !lib.get(id)!.remote) this.unplayable.delete(id); });
+  }
+
+  /**
+   * Tracks that failed to play (file not here yet and no network, or broken), with when. This is
+   * not a thumbs-down: they come back when their file arrives, or after two minutes.
+   */
+  private unplayable = new Map<string, number>();
+  private playable(id: string) {
+    const at = this.unplayable.get(id);
+    if (at === undefined) return true;
+    if (Date.now() - at > 120_000) { this.unplayable.delete(id); return true; }
+    return false;
   }
 
   // ---------------------------------------------------------------- plumbing
@@ -148,10 +167,21 @@ export class LiveController {
         else if (e.type === "track-ended") void this.onTrackEnding(e.assetId, true);
         else if (e.type === "track-error") void this.onTrackError(e.assetId);
         else if (e.type === "spot") { this.t.pinged[e.elementId] = Date.now(); this.changed(false); }
+        else if (e.type === "interrupted" && this.t.started && !this.t.interrupted) {
+          this.t.interrupted = true;
+          this.toast("The device paused the sound. Tap to continue.");
+          this.changed(false);
+        }
         else if (e.type === "tick") this.onTick();
       });
     }
     await this.engine.resume();
+    this.t.interrupted = false;
+    // Media keys and the lock screen control: pause = Silence (fade), play = resume.
+    try {
+      navigator.mediaSession?.setActionHandler("pause", () => { if (this.t.silenced === 0) this.silence(); });
+      navigator.mediaSession?.setActionHandler("play", () => { void this.resumeFromSilence(); });
+    } catch { /* not supported */ }
     this.applyLevels();
     this.engine.setMaster(this.s.main);
     this.t.started = true;
@@ -192,7 +222,8 @@ export class LiveController {
   private candidates(): { state: GameState; ids: string[]; mode: "sequence" | "shuffle" } {
     const sc = this.current;
     const slot = sc?.slots.find((x) => x.state === this.s.state);
-    const ok = (ids: string[]) => ids.filter((id) => this.lib.get(id)?.status === "active");
+    // Tracks that cannot play right now are left out: a slot left with none falls back to the normal music.
+    const ok = (ids: string[]) => ids.filter((id) => this.lib.get(id)?.status === "active" && this.playable(id));
     if (slot && ok(slot.pins).length) return { state: this.s.state, ids: ok(slot.pins), mode: slot.mode };
     const normal = sc?.slots.find((x) => x.state === "normal");
     return { state: "normal", ids: ok(normal?.pins ?? []), mode: normal?.mode ?? "shuffle" };
@@ -294,12 +325,25 @@ export class LiveController {
 
   private async onTrackError(assetId: string) {
     const a = this.lib.get(assetId);
-    this.toast(`Cannot play "${a?.title ?? assetId}"`);
-    if (++this.errorStreak > 3) { this.errorStreak = 0; return; }
-    const ex = this.slotExcluded.get(this.slotKey()) ?? new Set<string>();
-    ex.add(assetId);
-    this.slotExcluded.set(this.slotKey(), ex);
+    this.unplayable.set(assetId, Date.now());
+    if (++this.errorStreak > 3) {
+      this.errorStreak = 0;
+      if (this.t.nowPlaying === assetId) this.t.nowPlaying = null;
+      this.toast("No music here can play right now (files not in this browser yet?)");
+      this.changed(false);
+      return;
+    }
+    this.toast(`Cannot play "${a?.title ?? assetId}" now; playing another`);
     await this.playNext({ fadeOut: 0.2, fadeIn: 2 });
+  }
+
+  /** Brings sound back after the device paused it (from a tap or key). */
+  async recover() {
+    if (!this.engine) return;
+    const ok = await this.engine.recover();
+    this.t.interrupted = !ok;
+    if (ok) this.toast("Sound is back");
+    this.changed(false);
   }
 
   private onTick() {
@@ -466,8 +510,23 @@ export class LiveController {
    * fades it in. It stays until the background changes; a copy gets its own id, so the same part
    * can sit in two backgrounds.
    */
-  async addPart(el: AmbienceElement) {
+  async addPart(el: AmbienceElement, at?: Target) {
     const part: AmbienceElement = { ...el, id: newId(), default_on: true };
+    // Asked for in a background that no longer plays (the place changed while it was generated or
+    // fetched): saved there, heard when that background plays again.
+    if (at && (at.soundscapeId !== this.s.soundscapeId || at.scapeSceneId !== (this.s.scapeSceneId ?? this.s.sceneId))) {
+      const owner = this.scene(at.scapeSceneId);
+      const scape = owner?.soundscapes.find((x) => x.id === at.soundscapeId) ?? owner?.soundscapes[0];
+      if (!owner || !scape) return;
+      scape.elements = [...scape.elements, part];
+      await this.saveScene(owner.id, (s) => {
+        const sp = s.soundscapes.find((x) => x.id === scape.id) ?? s.soundscapes[0];
+        if (sp && !sp.elements.some((e) => e.id === part.id)) sp.elements.push(part);
+      });
+      this.toast(`${part.label} added to ${owner.name}; it plays there`);
+      this.changed();
+      return;
+    }
     // It joins the running background in its scene and is saved there, so it stays and reaches the other devices.
     const owner = this.scene(this.s.scapeSceneId) ?? this.current;
     const scape = owner?.soundscapes.find((x) => x.id === this.s.soundscapeId) ?? owner?.soundscapes[0];
@@ -492,8 +551,7 @@ export class LiveController {
    * played by click. Every change renumbers the list and saves it with the scene, so it is there
    * next session too.
    */
-  private async editPads(change: (pads: FxPad[]) => FxPad[]) {
-    const sc = this.current;
+  private async editPads(change: (pads: FxPad[]) => FxPad[], sc = this.current) {
     if (!sc) return;
     const sorted = [...sc.pads].sort((a, b) => a.key - b.key);
     const next = change(sorted).map((p, i) => ({ ...p, key: i + 1 }));
@@ -508,9 +566,11 @@ export class LiveController {
    * Adds a sound to the current scene: into `at` (a position, replacing what is there), else onto the
    * first empty key, else at the end of the list. Returns its position, or 0 when it is there already.
    */
-  async assignPad(assetId: string, label: string, at?: number): Promise<number> {
-    const sc = this.current;
+  async assignPad(assetId: string, label: string, at?: number, target?: Target): Promise<number> {
+    // A sound asked for in another scene (the place changed while it was made) goes to that scene.
+    const sc = target ? this.scene(target.sceneId) : this.current;
     if (!sc) return 0;
+    const elsewhere = sc.id !== this.s.sceneId;
     const already = sc.pads.find((p) => p.asset_id === assetId);
     if (already && already.key !== at) return 0;
     let pos = 0;
@@ -521,7 +581,8 @@ export class LiveController {
       if (i >= 0 && i < pads.length) pads[i] = pad; else pads.push(pad);
       pos = (i >= 0 && i < pads.length ? i : pads.length - 1) + 1;
       return pads;
-    });
+    }, sc);
+    if (elsewhere) { this.toast(`${label} added to the sounds of ${sc.name}`); return pos; }
     void this.engine?.preload([assetId]);
     this.toast(pos <= PAD_KEYS ? `${label} on key ${pos}` : `${label} added (no key: click to play)`);
     return pos;
@@ -569,6 +630,13 @@ export class LiveController {
     this.changed();
   }
 
+  /** Where something asked for now belongs: scene, state and running background at this moment. */
+  target(): Target {
+    return { sceneId: this.s.sceneId ?? "", state: this.s.state, scapeSceneId: this.s.scapeSceneId ?? this.s.sceneId ?? "", soundscapeId: this.s.soundscapeId ?? "" };
+  }
+  /** Whether that scene and state still play. */
+  isCurrent(at: Target) { return at.sceneId === this.s.sceneId && at.state === this.s.state; }
+
   setTakeStatus(text: string | null) { this.t.takeStatus = text; this.changed(false); }
   dismissMoodGap() { this.t.moodGap = null; this.changed(false); }
 
@@ -576,10 +644,11 @@ export class LiveController {
    * A new take for the music that plays now: joins the current state's slot of this scene (saved,
    * so it stays) and crossfades in at once.
    */
-  async addTake(assetId: string) {
-    const sc = this.current;
+  async addTake(assetId: string, at?: Target) {
+    // Saved where it was asked for; it crossfades in only if that scene and state still play.
+    const sc = at ? this.scene(at.sceneId) : this.current;
     if (!sc) return;
-    const state = this.s.state === "fight" || this.s.state === "success" ? this.s.state : "normal";
+    const state = at?.state ?? this.s.state;
     const put = (s: Scene) => {
       let slot = s.slots.find((x) => x.state === state);
       if (!slot) { slot = { state, pins: [], mode: "shuffle" }; s.slots.push(slot); }
@@ -587,6 +656,11 @@ export class LiveController {
     };
     put(sc);
     await this.saveScene(sc.id, put);
+    if (sc.id !== this.s.sceneId || state !== this.s.state) {
+      this.toast(`New take added to ${sc.name} · ${state}; it plays when that comes up`);
+      this.changed();
+      return;
+    }
     if (this.lib.get(assetId)?.moods?.includes(this.t.moodGap?.mood ?? "")) this.t.moodGap = null;
     this.forcedNext = assetId;
     await this.playNext({ fadeOut: this.fade("track"), fadeIn: this.fade("track") }, "New take crossfading in");
@@ -652,6 +726,7 @@ export class LiveController {
 
   async resumeFromSilence() {
     if (!this.engine) return;
+    if (this.t.interrupted) await this.recover();
     const was = this.t.silenced;
     this.t.silenced = 0;
     this.engine.unfade(was === 2 ? 0.3 : T.silenceFade);

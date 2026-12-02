@@ -13,7 +13,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { lengthInText, type AmbienceElement, type Asset, type AssetKind, type PlanItem, type Scene } from "@moodforge/domain";
 import { ensureLocal, matchesQuery, serverLibrary, variantSets, wholeLibrary, type VariantSet } from "../store/variants";
-import type { LiveController } from "../live/controller";
+import type { LiveController, Target } from "../live/controller";
 import { adventures as api, download, preview, requestAndFetch, type AdventureView } from "../store/server";
 import { ask } from "./Confirm";
 
@@ -55,22 +55,26 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
   };
 
   /** What happens with a chosen file: ambience fades in as a part, a sound plays and gets a pad. */
-  const use = async (label: string, assets: string[], item?: PlanItem) => {
+  // `at`: where it was asked for. Something that arrives after the place or state changed goes there
+  // and does not play here.
+  const use = async (label: string, assets: string[], at: Target, item?: PlanItem) => {
     if (kind === "ambience") {
-      await c.addPart(item ? planElement(item, assets) : { id: "", label, type: "continuous", assets, default_on: true, level: 0.6, pan_range: 0.7 });
+      await c.addPart(item ? planElement(item, assets) : { id: "", label, type: "continuous", assets, default_on: true, level: 0.6, pan_range: 0.7 }, at);
       return;
     }
-    await c.fx(assets[0]);
-    if (!(await c.assignPad(assets[0], label, replace)) && !replace) c.toast(`“${label}” is in this scene's sounds already`);
+    const here = at.sceneId === c.s.sceneId;
+    if (here) await c.fx(assets[0]);
+    if (!(await c.assignPad(assets[0], label, here ? replace : undefined, at)) && !replace) c.toast(`“${label}” is in this scene's sounds already`);
     onPlaced?.();
   };
 
   const proposals = kind === "ambience" ? ambienceProposals(c, sc, adv) : soundProposals(c, sc, adv);
 
   const take = (p: Proposal) => run(p.key, async () => {
+    const at = c.target();
     if (p.src === "local") {
-      if (p.el) await c.addPart(p.el);
-      else if (p.asset) await use(p.label, [p.asset]);
+      if (p.el) await c.addPart(p.el, at);
+      else if (p.asset) await use(p.label, [p.asset], at);
       return;
     }
     let assets = adv!.extras[p.item.id]?.assets ?? [];
@@ -87,7 +91,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
     busy(p.key, "downloading…");
     const local: Asset[] = [];
     for (const a of assets) local.push(await download(c.lib, a));
-    await use(p.label, local.map((a) => a.id), p.item);
+    await use(p.label, local.map((a) => a.id), at, p.item);
     setAdv(await api.get(adv!.id).catch(() => adv));
   });
 
@@ -110,18 +114,20 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
     .sort((a, b) => Number(matchesQuery({ title: b.title } as Asset, ql)) - Number(matchesQuery({ title: a.title } as Asset, ql)))
     .slice(0, 6);
   const addSet = (set: VariantSet) => run(`h:${set.key}`, async () => {
+    const at = c.target();
     if (set.items.some((f) => !f.local)) busy(`h:${set.key}`, "fetching…");
     const local: Asset[] = [];
     for (const f of set.items) local.push(await ensureLocal(c.lib, f));
     setQ("");
-    if (kind !== "ambience") { await use(set.title, [local[0].id]); return; }
+    if (kind !== "ambience") { await use(set.title, [local[0].id], at); return; }
     const spot = local[0].kind !== "ambience_bed";
     await c.addPart({
       id: "", label: set.title, type: spot ? "occasional" : "continuous", assets: local.map((a) => a.id),
       default_on: true, level: 0.6, pan_range: 0.7, interval_s: spot ? [6, 20] : undefined,
-    });
+    }, at);
   });
   const findOnServer = (text: string) => run("search", async () => {
+    const at = c.target();
     busy("search", "checking the library…");
     const input = { kind: kind === "ambience" ? ("ambience_bed" as const) : ("fx" as const), description: text };
     const pre = await preview(input);
@@ -136,7 +142,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
     const ids = got.flatMap((g) => g.assets.map((a) => a.id));
     if (!ids.length) throw new Error(got.find((g) => g.error)?.error ?? "Nothing came back from the server.");
     setQ("");
-    await use(text, ids);
+    await use(text, ids, at);
   });
 
   const what = kind === "ambience" ? "part" : "sound";

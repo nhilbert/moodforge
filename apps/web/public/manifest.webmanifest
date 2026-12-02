@@ -1,0 +1,10 @@
+{
+  "name": "moodforge",
+  "short_name": "moodforge",
+  "description": "Music, ambience and sounds for the game table.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1b1a24",
+  "theme_color": "#1b1a24",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

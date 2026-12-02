@@ -97,10 +97,16 @@ export const files = {
   async put(name: string, blob: Blob): Promise<void> {
     const dir = await opfsDir();
     if (dir) {
-      const fh = await dir.getFileHandle(name, { create: true });
-      const w = await fh.createWritable();
-      await w.write(blob);
-      await w.close();
+      try {
+        const fh = await dir.getFileHandle(name, { create: true });
+        const w = await fh.createWritable();
+        try { await w.write(blob); await w.close(); }
+        catch (e) { await w.abort().catch(() => undefined); throw e; }
+      } catch (e) {
+        // Disk full, quota, a closed tab: no empty or half-written file may stay behind and pass as stored.
+        await dir.removeEntry(name).catch(() => undefined);
+        throw e;
+      }
       return;
     }
     await req((await store("blobs", "readwrite")).put(blob, name));
