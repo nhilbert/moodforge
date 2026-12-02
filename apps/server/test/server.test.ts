@@ -438,7 +438,27 @@ describe("error answers", () => {
     expect(xiMessage(401, "invalid_api_key")).toMatch(/rejected the API key/);
     expect(xiMessage(400, "quota_exceeded: You have 3 credits")).toMatch(/credits are used up/);
     expect(xiMessage(422, "prompt violates terms")).toMatch(/Reword/);
-    expect(xiMessage(503, "no detail")).toMatch(/retrying/);
+    expect(xiMessage(503, "no detail")).toMatch(/not retried on its own/);
+  });
+
+  it("retries only ElevenLabs failures that cannot have been charged", async () => {
+    const { ElevenLabs } = await import("../src/elevenlabs");
+    const xi = (f: typeof fetch, timeoutMs = 5000) =>
+      new ElevenLabs({ apiKey: "dummy", baseUrl: "http://xi.invalid", musicModel: "m", sfxModel: "s", outputFormat: "mp3_44100_128", timeoutMs, fetch: f });
+    const failWith = async (f: typeof fetch, timeoutMs?: number) => {
+      try { await xi(f, timeoutMs).sfx({ text: "knock", loop: false }); } catch (e) { return e as { retry: boolean; message: string }; }
+      throw new Error("expected a failure");
+    };
+    const answer = (status: number, body = "") => (async () => new Response(body, { status })) as unknown as typeof fetch;
+    const neverSent = (async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }); }) as unknown as typeof fetch;
+    const reset = (async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } }); }) as unknown as typeof fetch;
+    const hangs = ((_u: unknown, init?: RequestInit) => new Promise((_r, rej) => init?.signal?.addEventListener("abort", () => rej(new DOMException("timeout", "TimeoutError"))))) as unknown as typeof fetch;
+    expect((await failWith(answer(429))).retry).toBe(true); // rate limit: nothing made
+    expect((await failWith(neverSent)).retry).toBe(true); // never reached ElevenLabs
+    for (const e of [await failWith(answer(500)), await failWith(answer(503)), await failWith(reset), await failWith(hangs, 20), await failWith(answer(200))]) {
+      expect(e.retry).toBe(false); // may have been made and charged
+      expect(e.message).toMatch(/not retried on its own/);
+    }
   });
 
   it("turns storage failures into a storage answer", async () => {

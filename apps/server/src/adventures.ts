@@ -42,6 +42,8 @@ export interface AdventureView extends AdventureRecord {
 }
 
 export class NotFound extends Error {}
+/** The planner's monthly dollar limit is reached: no new call to the model this month. */
+export class PlannerBudgetError extends Error {}
 export class Conflict extends Error {}
 /** The uploaded adventure cannot be used (not PDF or text, damaged, no text layer). */
 export class InvalidUpload extends Error {}
@@ -113,6 +115,8 @@ export class AdventureService {
     private readonly log: (m: string) => void = () => {},
     /** Setting a new adventure starts with (settings page). */
     private readonly defaults: () => AdventureSetting = () => DEFAULT_SETTING,
+    /** Monthly limit in US dollars for the planner's model; 0 = none (PLANNER_BUDGET_USD_MONTH). */
+    private readonly plannerBudgetUsd = 0,
   ) {
     this.recoverInterrupted();
   }
@@ -131,9 +135,26 @@ export class AdventureService {
     }
   }
 
+  /**
+   * Refuses a new call to the planner's model when this month's answers already cost the limit.
+   * Checked before a call, so one call can still pass it by its own cost.
+   */
+  private checkPlannerBudget() {
+    const cap = this.plannerBudgetUsd;
+    if (!(cap > 0)) return;
+    const spent = this.db.llmSpent(new Date().toISOString().slice(0, 7));
+    if (spent >= cap) throw new PlannerBudgetError(`The planner's budget for this month is used up: about $${spent} of $${cap} (PLANNER_BUDGET_USD_MONTH on the server).`);
+  }
+
+  /** What the planner's model cost this month, and its limit (0 = none). */
+  plannerUsage() {
+    return { spent_usd: this.db.llmSpent(new Date().toISOString().slice(0, 7)), cap_usd: this.plannerBudgetUsd };
+  }
+
   /** A music prompt for a hand-built scene (Scenes tab), written by the planner's model. */
   async musicPrompt(input: MusicPromptInput): Promise<string> {
     if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
+    this.checkPlannerBudget();
     try {
       return await this.planner.musicPrompt(input, AbortSignal.timeout(60_000));
     } catch (e) {
@@ -146,6 +167,7 @@ export class AdventureService {
   async musicMoods(items: MoodItem[]): Promise<Record<string, string>> {
     if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
     if (!items.length) return {};
+    this.checkPlannerBudget();
     try {
       return await this.planner.musicMoods(items, AbortSignal.timeout(5 * 60_000));
     } catch (e) {
@@ -218,6 +240,7 @@ export class AdventureService {
     const r = this.get(id);
     // Already running in this process: nothing to do. A stored mark without a live run is stale.
     if (r.planning.status === "running" && this.running.has(id)) return this.view(id);
+    this.checkPlannerBudget();
     r.planning = { status: "running", started_at: new Date().toISOString(), chars: 0, places: 0 };
     this.save(r);
     const ac = new AbortController();
@@ -320,7 +343,12 @@ export class AdventureService {
       if (item.status === "library") { item.status = "generate"; item.asset_ids = []; }
     }
     if (typeof patch.label === "string" && patch.label.trim()) item.label = patch.label.trim().slice(0, 120);
-    if (typeof patch.removed === "boolean") { item.removed = patch.removed; item.edited = true; }
+    if (typeof patch.removed === "boolean") {
+      item.removed = patch.removed;
+      item.edited = true;
+      // A removed line is not generated any more: what of it waits in the queue is cancelled.
+      if (patch.removed && item.request_group) this.gen.cancel([item.request_group]);
+    }
     this.save(r);
     return this.view(id);
   }
@@ -378,6 +406,14 @@ export class AdventureService {
     });
     this.save(r);
     return this.view(id);
+  }
+
+  /** Cancels everything of this adventure still waiting in the queue; returns how many takes. */
+  cancel(id: string): { adventure: AdventureView; cancelled: number } {
+    const r = this.get(id);
+    const groups = this.items(r).map(({ item }) => item.request_group).filter((g): g is string => !!g);
+    const cancelled = this.gen.cancel(groups);
+    return { adventure: this.view(id), cancelled };
   }
 
   /**

@@ -31,7 +31,12 @@ export interface AudioGenerator {
   sfx(p: SfxParams, signal?: AbortSignal): Promise<GenerateResult>;
 }
 
-/** Thrown for failures; `retry` says whether trying again later can help. */
+/**
+ * Thrown for failures; `retry` says whether the queue may try again on its own. Only failures where
+ * ElevenLabs certainly did not make (and charge) the sound are retried: a rate limit (429), or a
+ * request that never reached it. After a timeout, a server error or a connection lost while the
+ * sound came back, it may have been made and charged, so a person decides whether to ask again.
+ */
 export class GenerationError extends Error {
   constructor(message: string, readonly retry: boolean, readonly status?: number) {
     super(message);
@@ -93,17 +98,24 @@ export class ElevenLabs implements AudioGenerator {
       });
     } catch (e) {
       if (signal?.aborted) throw new GenerationError("aborted", true);
-      const timedOut = timeout.aborted;
-      throw new GenerationError(timedOut ? "ElevenLabs did not answer in time." : `ElevenLabs cannot be reached from the server (${(e as Error).message}).`, true);
+      if (timeout.aborted) throw new GenerationError(`ElevenLabs did not answer within ${Math.round((this.o.timeoutMs ?? 300_000) / 60_000)} minutes. ${MAY_BE_CHARGED}`, false);
+      const code = (e as { cause?: { code?: string } }).cause?.code ?? "";
+      // These fail before the request is sent: nothing was made or charged.
+      const notSent = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"].includes(code);
+      throw new GenerationError(`ElevenLabs cannot be reached from the server (${code || (e as Error).message}).${notSent ? "" : ` ${MAY_BE_CHARGED}`}`, notSent);
     }
     if (!res.ok) {
       const text = (await res.text().catch(() => "")).slice(0, 500);
-      // 429: rate or concurrency limit. 5xx: provider trouble. Both worth a later retry.
-      const retry = res.status === 429 || res.status >= 500;
-      throw new GenerationError(xiMessage(res.status, detail(text)), retry, res.status);
+      // 429: rate or concurrency limit, nothing made: retried later. 5xx: unknown whether it was made.
+      throw new GenerationError(xiMessage(res.status, detail(text)), res.status === 429, res.status);
     }
-    const audio = Buffer.from(await res.arrayBuffer());
-    if (!audio.length) throw new GenerationError("empty audio response", true);
+    let audio: Buffer;
+    try {
+      audio = Buffer.from(await res.arrayBuffer());
+    } catch (e) {
+      throw new GenerationError(`The connection broke while the sound came back (${(e as Error).message}). ${MAY_BE_CHARGED}`, false);
+    }
+    if (!audio.length) throw new GenerationError(`ElevenLabs sent an empty answer. ${MAY_BE_CHARGED}`, false);
     const cost = Number(res.headers.get("character-cost"));
     return {
       audio,
@@ -114,6 +126,8 @@ export class ElevenLabs implements AudioGenerator {
   }
 }
 
+const MAY_BE_CHARGED = "It may have been made and charged anyway, so it is not retried on its own: check the usage at elevenlabs.io, then ask again if needed.";
+
 /** What an ElevenLabs refusal means for the GM, with the provider's own words at the end. */
 export function xiMessage(status: number, d: string): string {
   const said = d && d !== "no detail" ? ` (ElevenLabs: ${d})` : "";
@@ -122,7 +136,7 @@ export function xiMessage(status: number, d: string): string {
   if (status === 403) return `The ElevenLabs key may not use this feature (plan or key permissions)${said}.`;
   if (status === 429) return `ElevenLabs is busy or the plan's limit of parallel generations is reached; retrying${said}.`;
   if (status === 400 || status === 422) return `ElevenLabs refused this description. Reword it and try again${said}.`;
-  if (status >= 500) return `ElevenLabs had a problem on its side (${status}); retrying${said}.`;
+  if (status >= 500) return `ElevenLabs had a problem on its side (${status})${said}. ${MAY_BE_CHARGED}`;
   return `ElevenLabs answered ${status}${said}.`;
 }
 

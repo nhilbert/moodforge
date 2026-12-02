@@ -36,6 +36,8 @@ export interface Config {
   rates: CreditRates;
   /** Monthly credit cap for generation; 0 = no cap. */
   budgetCreditsMonth: number;
+  /** Monthly limit in US dollars for the planner's model (plans, music prompts, moods); 0 = none. Environment only. */
+  plannerBudgetUsdMonth: number;
   /** Built browser app to serve from /, if present (one origin in production). */
   webDist?: string;
 }
@@ -96,6 +98,7 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
       sfx_default_s: DEFAULT_RATES.sfx_default_s,
     },
     budgetCreditsMonth: num("BUDGET_CREDITS_MONTH", 0),
+    plannerBudgetUsdMonth: num("PLANNER_BUDGET_USD_MONTH", 0),
     webDist: webDist && existsSync(webDist) ? webDist : undefined,
   };
 }

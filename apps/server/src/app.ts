@@ -50,10 +50,10 @@ function signingSecret(dataDir: string): string {
   return s;
 }
 
-function makePlanner(cfg: Config): LlmPlanner | null {
+function makePlanner(cfg: Config, db: Db): LlmPlanner | null {
   const p = cfg.planner;
   if (p.kind === "anthropic")
-    return new AnthropicPlanner({ apiKey: cfg.anthropicApiKey, model: p.model, effort: p.effort, baseURL: p.baseUrl, maxTokens: p.maxTokens });
+    return new AnthropicPlanner({ apiKey: cfg.anthropicApiKey, model: p.model, effort: p.effort, baseURL: p.baseUrl, maxTokens: p.maxTokens, onUsage: (u) => db.logLlm(u) });
   if (p.kind === "recorded" && p.recording) return new RecordedPlanner(p.recording, 3000);
   return null;
 }
@@ -88,8 +88,8 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
     log,
     ...opts.generation,
   });
-  const planner = opts.planner !== undefined ? opts.planner : makePlanner(cfg);
-  const adventures = new AdventureService(db, gen, planner, log, () => settings.defaults);
+  const planner = opts.planner !== undefined ? opts.planner : makePlanner(cfg, db);
+  const adventures = new AdventureService(db, gen, planner, log, () => settings.defaults, cfg.plannerBudgetUsdMonth);
   const server = createApi({
     db, lib, gen, adventures,
     settings,

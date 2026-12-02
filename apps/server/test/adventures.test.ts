@@ -148,6 +148,49 @@ describe("adventures", () => {
     expect(app.db.usage(new Date().toISOString().slice(0, 7)).spent).toBeGreaterThan(0);
   });
 
+  it("refuses new planner calls once this month's planner budget is spent, and reports what it cost", async () => {
+    await app.close();
+    await start({ PLANNER_BUDGET_USD_MONTH: "2" });
+    const a = await planned(); // under the limit: plans
+    app.db.logLlm({ purpose: "plan", model: "claude-opus-5-5", input_tokens: 100000, output_tokens: 60000, usd: 2.5 });
+    const again = await api(`/api/adventures/${a.id}/plan`, { method: "POST", json: {} });
+    expect(again.status).toBe(402);
+    expect(again.body).toMatchObject({ code: "budget", error: expect.stringMatching(/PLANNER_BUDGET_USD_MONTH/) });
+    expect(planner.calls).toHaveLength(1);
+    const prompt = await api("/api/music-prompt", { json: { scene: "Mill", state: "normal" } });
+    expect(prompt.status).toBe(402);
+    expect((await api("/api/usage")).body.planner).toEqual({ spent_usd: 2.5, cap_usd: 2 });
+  });
+
+  it("cancels what waits in the queue on Stop and when a line is removed; running takes finish", async () => {
+    await app.close();
+    fake = new FakeGenerator(150);
+    await start();
+    const a = await planned();
+    const mill = a.plan.places[0];
+    const needed = mill.items.filter((i: any) => i.status !== "on_demand").map((i: any) => i.id);
+    await api(`/api/adventures/${a.id}/generate`, { json: { items: needed } });
+    // 2 music takes and 6 sound takes; two of each lane start at once, four sound takes wait.
+    const stop = await api(`/api/adventures/${a.id}/cancel`, { json: {} });
+    expect(stop.status).toBe(200);
+    expect(stop.body.cancelled).toBe(4);
+    await app.gen.whenIdle();
+    expect(fake.calls).toHaveLength(4);
+    expect(app.db.jobs("failed")).toHaveLength(4);
+    expect(app.db.jobs("failed").every((j) => /Cancelled/.test(j.error ?? ""))).toBe(true);
+    expect((await api("/api/usage")).body.reserved).toBe(0);
+
+    // Removing a line cancels its takes that wait.
+    const cellar = a.plan.places[1].items.filter((i: any) => i.layer !== "music" && i.status !== "on_demand");
+    const calls = fake.calls.length;
+    await api(`/api/adventures/${a.id}/generate`, { json: { items: cellar.map((i: any) => i.id) } });
+    const last = cellar.at(-1);
+    await api(`/api/adventures/${a.id}/items/${last.id}`, { method: "PATCH", json: { removed: true } });
+    await app.gen.whenIdle();
+    const made = fake.calls.slice(calls).map((c) => (c.params as { text: string }).text);
+    expect(made.some((t) => t.includes(last.prompt))).toBe(false);
+  });
+
   it("marks plan items found in the library as library", async () => {
     const a = await planned();
     const coins = a.plan.places[0].items.find((i: any) => i.key === "coins");

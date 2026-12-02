@@ -47,6 +47,25 @@ async function fakeApi(answers: ((body: any, headers: Record<string, unknown>) =
 const input = { title: "Mill", pages, setting: { ...DEFAULT_SETTING, sound: "Folk" } };
 
 describe("AnthropicPlanner", () => {
+  it("counts every answer it paid for: a discarded first answer is in the cost and reported", async () => {
+    const api = await fakeApi([() => ({ status: 200, body: sse("not a plan") }), () => ({ status: 200, body: sse(raw) })]);
+    const reported: { purpose: string; usd: number }[] = [];
+    const p = new AnthropicPlanner({ apiKey: "test-key", model: "claude-opus-5-5", effort: "medium", baseURL: api.url, onUsage: (u) => reported.push(u) });
+    const res = await p.plan(input);
+    expect(api.seen).toHaveLength(2);
+    expect(res.usage).toMatchObject({ input_tokens: 2400, output_tokens: 6000, usd: 0.13 });
+    expect(reported.map((u) => [u.purpose, u.usd])).toEqual([["plan", 0.065], ["plan", 0.065]]);
+  });
+
+  it("counts a model without a known price at the highest price, so a budget errs on the safe side", async () => {
+    const api = await fakeApi([() => ({ status: 200, body: sse(raw) })]);
+    const reported: { usd: number }[] = [];
+    const p = new AnthropicPlanner({ apiKey: "test-key", model: "claude-future-9", effort: "medium", baseURL: api.url, onUsage: (u) => reported.push(u) });
+    const res = await p.plan(input);
+    expect(res.usage!.usd).toBeNull(); // not shown as a price
+    expect(reported[0].usd).toBe(0.13); // 1200 × $8 + 3000 × $40 per million
+  });
+
   it("sends one request with the schema in the prompt and reads the streamed plan", async () => {
     const api = await fakeApi([() => ({ status: 200, body: sse(raw) })]);
     const p = new AnthropicPlanner({ apiKey: "test-key", model: "claude-opus-5-5", effort: "medium", baseURL: api.url });

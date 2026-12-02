@@ -47,6 +47,10 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
   const [step, setStep] = useState<1 | 2>(1);
   const [placeId, setPlaceId] = useState<string>("");
   const [sel, setSel] = useState<string | null>(null);
+  /** Waiting for generation started here: the progress bar offers Stop. */
+  const [waiting, setWaiting] = useState(false);
+  /** Takes cancelled with Stop during the current wait. */
+  const stopped = useRef(0);
   const [section, setSection] = useState<PlanSection | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErrState] = useState<unknown>(null);
@@ -173,6 +177,8 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
       if (!ok) return;
     }
     setBusy("Waiting for generation…");
+    setWaiting(true);
+    stopped.current = 0;
     try {
       const get = () => poll(() => api.get(adv.id), setBusy);
       let a = await get();
@@ -192,11 +198,19 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
         setBusy(`Storing locally ${++n}/${todo.length} · ${x.title}`);
         await download(lib, x);
       }
-      const failed = items.filter((i) => a.extras[i.id]?.progress?.state === "failed");
-      if (failed.length)
+      // Takes the GM stopped are not failures.
+      const failed = items.filter((i) => a.extras[i.id]?.progress?.state === "failed" && !/^Cancelled/.test(a.extras[i.id]?.progress?.error ?? ""));
+      if (stopped.current && !failed.length) toast(`Stopped: ${stopped.current} waiting take${stopped.current === 1 ? "" : "s"} cancelled, nothing charged for them. What was finished is stored.`);
+      else if (failed.length)
         setErr(new Error(`${failed.length === 1 ? "1 item" : `${failed.length} items`} could not be generated (${failed.map((i) => i.label).join(", ")}): ${a.extras[failed[0].id]?.progress?.error ?? "no reason given"}. Everything else is stored.`), () => void prepare(p));
       else toast(p ? `${p.name} is stored locally` : "All needed sounds are stored locally");
-    } catch (e) { setErr(e, () => void prepare(p)); } finally { setBusy(null); }
+    } catch (e) { setErr(e, () => void prepare(p)); } finally { setBusy(null); setWaiting(false); }
+  };
+  /** Cancels what still waits in the queue; takes already being made finish (their credits are spent). */
+  const stopGenerating = async () => {
+    if (!adv) return;
+    try { const r = await api.cancel(adv.id); stopped.current += r.cancelled; setAdv(r.adventure); }
+    catch (e) { setErr(e); }
   };
 
   const openLive = async () => {
@@ -321,7 +335,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
         right={<>{right}{plan && (t.missing || t.toStore) && anyLocal
           ? <button class="btn" onClick={() => void openLive()} title="Open the live screen with the places that are stored locally">Play what is ready ▸</button> : null}</>}
       />
-      {busy && !err && <div class="bar" role="status">{busy}</div>}
+      {busy && !err && <div class="bar" role="status">{busy}{waiting && <button class="lnk" onClick={() => void stopGenerating()} title="Cancel the takes that have not started; the ones being made now finish">Stop</button>}</div>}
       {lost >= 3 && !err && <div class="bar" role="status">Lost the connection to the server. Planning and generation go on there; this page catches up when it is back.</div>}
       <Problem err={err} onRetry={retry ?? undefined} onDismiss={() => setErr(null)} />
       {step === 1 || !plan || !adv ? (

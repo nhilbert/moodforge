@@ -179,6 +179,13 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl }: 
                 : <span class="hint">from the server's .env</span>}
               {capProblem && cap !== "" && <span class="err-text" role="alert">{capProblem}</span>}
             </dd>
+            {usage.planner && (
+              <>
+                <dt>Planner (Claude)</dt>
+                <dd>about <b>${usage.planner.spent_usd.toFixed(2)}</b> in {usage.month}
+                  {usage.planner.cap_usd ? ` of $${usage.planner.cap_usd} (the server's limit)` : <span class="hint"> · no limit; set PLANNER_BUDGET_USD_MONTH on the server</span>}</dd>
+              </>
+            )}
           </dl>
         </section>
       )}

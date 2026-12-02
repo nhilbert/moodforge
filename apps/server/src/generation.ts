@@ -50,6 +50,9 @@ export interface Preview {
 /** Plays in this window count towards exposure (wear-out of music across evenings). */
 export const EXPOSURE_WINDOW_DAYS = 120;
 
+/** Error text of a job cancelled before it started. */
+export const CANCELLED = "Cancelled before it was generated.";
+
 const laneOf = (s: RequestSpec): Lane => (s.kind === "music" || s.kind === "stinger" ? "music" : "sfx");
 const month = (d = new Date()) => d.toISOString().slice(0, 7);
 
@@ -168,6 +171,28 @@ export class GenerationService {
     }
     if (byGm) for (const m of plan.matches) if (!plan.reuse.includes(m.asset.id)) this.db.logDecision({ ...base, asset_id: m.asset.id, score: m.score, decision: "reject" });
     if (plan.generate > 0) this.db.logDecision({ ...base, decision: "generate" });
+  }
+
+  /**
+   * Cancels the jobs of these request groups that have not started. Running ones finish: the call
+   * to ElevenLabs is already made, stopping it would not save its credits.
+   */
+  cancel(groupIds: string[]): number {
+    let n = 0;
+    const now = new Date().toISOString();
+    for (const g of new Set(groupIds)) {
+      for (const r of this.db.requestsInGroup(g)) {
+        for (const j of this.db.jobsFor(r.id)) {
+          if (j.status !== "queued") continue;
+          this.db.putJob({ ...j, status: "failed", error: CANCELLED, finished_at: now });
+          n++;
+        }
+        this.touchRequest(r.id);
+      }
+    }
+    if (n) this.o.log?.(`cancelled ${n} queued job(s)`);
+    if (this.idle()) for (const w of this.idleWaiters.splice(0)) w();
+    return n;
   }
 
   /** Generate one more take for an existing request (e.g. after a thumbs down). */

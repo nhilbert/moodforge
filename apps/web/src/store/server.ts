@@ -312,6 +312,8 @@ export const adventures = {
     call<One>(`/api/adventures/${id}/generate`, { method: "POST", body: JSON.stringify({ items }) }).then((r) => r.adventure),
   item: (id: string, item: string, patch: { status?: PlanStatus; prompt?: string; removed?: boolean; category?: string; mood?: string }) =>
     call<One>(`/api/adventures/${id}/items/${item}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
+  /** Cancels what of this adventure still waits in the queue; running takes finish. */
+  cancel: (id: string) => call<{ adventure: AdventureView; cancelled: number }>(`/api/adventures/${id}/cancel`, { method: "POST", body: "{}" }),
   take: (id: string, item: string) => call<One>(`/api/adventures/${id}/items/${item}/takes`, { method: "POST", body: "{}" }).then((r) => r.adventure),
   place: (id: string, place: string, patch: { mood?: string }) =>
     call<One>(`/api/adventures/${id}/places/${place}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
@@ -355,7 +357,11 @@ export interface ServerSettings {
     rates: { music_per_min: number; sfx_per_s: number };
   };
 }
-export interface Usage { month: string; spent: number; reserved: number; cap: number; left: number | null }
+export interface Usage {
+  month: string; spent: number; reserved: number; cap: number; left: number | null;
+  /** The planner's model (Claude), paid in US dollars: this month's cost and the server's limit (0 = none). */
+  planner?: { spent_usd: number; cap_usd: number };
+}
 
 export const settings = {
   get: () => call<ServerSettings>("/api/settings"),

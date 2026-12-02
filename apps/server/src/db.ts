@@ -106,6 +106,10 @@ export class Db {
         PRIMARY KEY (asset_id, session_id));
       -- Settings changed in the app (settings page); environment values are the defaults.
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      -- One row per answer from the planner's model (plan attempts, music prompts, mood batches): its cost.
+      CREATE TABLE IF NOT EXISTS llm_usage (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, purpose TEXT NOT NULL, model TEXT NOT NULL,
+        input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, usd REAL NOT NULL);
     `);
   }
 
@@ -268,6 +272,17 @@ export class Db {
   }
 
   // ---- usage ----
+
+  logLlm(u: { purpose: string; model: string; input_tokens: number; output_tokens: number; usd: number }) {
+    this.sql.prepare(`INSERT INTO llm_usage (at, purpose, model, input_tokens, output_tokens, usd) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(new Date().toISOString(), u.purpose, u.model, u.input_tokens, u.output_tokens, u.usd);
+  }
+
+  /** US dollars the planner's model cost in a month (YYYY-MM), every answer counted. */
+  llmSpent(month: string): number {
+    const r = this.sql.prepare(`SELECT COALESCE(SUM(usd), 0) AS c FROM llm_usage WHERE substr(at, 1, 7) = ?`).get(month) as { c: number };
+    return Math.round(r.c * 1000) / 1000;
+  }
 
   /** Credits charged in a month (YYYY-MM): every job with booked credits, also one that failed after delivery; and still reserved by queued or running jobs. */
   usage(month: string): { spent: number; reserved: number; jobs: number; estimated_jobs: number } {

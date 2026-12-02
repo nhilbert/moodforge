@@ -12,7 +12,7 @@ import {
 import type { Db } from "./db";
 import { BudgetError, type GenerationService } from "./generation";
 import type { LibraryService } from "./library";
-import { Conflict, InvalidUpload, NotFound, type AdventureService, type PlaylistPatch } from "./adventures";
+import { Conflict, InvalidUpload, NotFound, PlannerBudgetError, type AdventureService, type PlaylistPatch } from "./adventures";
 import { contentTypeOf, StorageError } from "./store/types";
 import { SettingsError, type ServerSettings } from "./settings";
 
@@ -48,6 +48,7 @@ export function describeError(e: unknown): { status: number; body: { error: stri
   if (e instanceof HttpError) return { status: e.status, body: { error: e.message, code: e.code ?? CODE_BY_STATUS[e.status] ?? "bad_request" } };
   if (e instanceof SettingsError) return { status: 400, body: { error: e.message, code: "bad_request" } };
   if (e instanceof BudgetError) return { status: 402, body: { error: e.message, code: "budget", needed: e.needed, left: Math.max(0, e.left) } };
+  if (e instanceof PlannerBudgetError) return { status: 402, body: { error: e.message, code: "budget" } };
   if (e instanceof NotFound) return { status: 404, body: { error: e.message, code: "not_found" } };
   if (e instanceof InvalidUpload) return { status: 422, body: { error: e.message, code: "invalid_file" } };
   if (e instanceof Conflict) return { status: 409, body: { error: e.message, code: "conflict" } };
@@ -206,6 +207,9 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/plan$/))) {
     return json(res, 202, { adventure: d.adventures.startPlanning(p[1]) });
   }
+  if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/cancel$/))) {
+    return json(res, 200, d.adventures.cancel(p[1]));
+  }
   if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/generate$/))) {
     const b = (await readJson(req)) as { items?: unknown } | null;
     const items = Array.isArray(b?.items) ? b!.items.filter((x): x is string => typeof x === "string") : undefined;
@@ -323,6 +327,10 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     if (!d.generatorReady) throw new HttpError(503, GENERATOR_OFF, "generator_off");
     return json(res, 202, { request: need(d.gen.addTake(p[1])) });
   }
+  if (m === "POST" && (p = path.match(/^\/api\/groups\/([\w-]+)\/cancel$/))) {
+    if (!d.gen.group(p[1]).length) throw new HttpError(404, "not found");
+    return json(res, 200, { cancelled: d.gen.cancel([p[1]]), requests: d.gen.group(p[1]) });
+  }
   if (m === "GET" && (p = path.match(/^\/api\/groups\/([\w-]+)$/))) {
     const requests = d.gen.group(p[1]);
     if (!requests.length) throw new HttpError(404, "not found");
@@ -335,7 +343,11 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   if (m === "GET" && path === "/api/usage") {
     const month = url.searchParams.get("month") ?? new Date().toISOString().slice(0, 7);
     const u = d.db.usage(month);
-    return json(res, 200, { month, ...u, cap: d.settings.budgetCreditsMonth, left: d.settings.budgetCreditsMonth ? d.settings.budgetCreditsMonth - u.spent - u.reserved : null });
+    return json(res, 200, {
+      month, ...u, cap: d.settings.budgetCreditsMonth, left: d.settings.budgetCreditsMonth ? d.settings.budgetCreditsMonth - u.spent - u.reserved : null,
+      // The planner's model is paid in dollars, separately from ElevenLabs credits; this month only.
+      planner: d.adventures.plannerUsage(),
+    });
   }
   throw new HttpError(404, "not found");
 }

@@ -5,10 +5,10 @@
 // (docs/architecture.md, "Rules for the LLM port").
 
 import Anthropic from "@anthropic-ai/sdk";
-import { checkRawPlan, type RawPlan } from "@moodforge/domain";
+import { checkRawPlan, type PlannerUsage, type RawPlan } from "@moodforge/domain";
 import { SYSTEM_PROMPT, userMessage } from "./prompt";
 import { cleanMusicPrompt, moodMessage, MOOD_SYSTEM, musicPromptMessage, MUSIC_PROMPT_SYSTEM, readMoods } from "./music-prompt";
-import { PlannerError, type LlmPlanner, type MoodItem, type MusicPromptInput, type PlannerInput, type PlannerProgress, type PlannerResult } from "./types";
+import { PlannerError, type LlmPlanner, type LlmUsage, type MoodItem, type MusicPromptInput, type PlannerInput, type PlannerProgress, type PlannerResult } from "./types";
 
 export interface AnthropicPlannerOptions {
   apiKey: string;
@@ -16,9 +16,11 @@ export interface AnthropicPlannerOptions {
   effort: "low" | "medium" | "high" | "xhigh" | "max";
   baseURL?: string;
   maxTokens?: number;
+  /** Called with the cost of every answer, also of answers that were discarded (budget, docs/architecture.md). */
+  onUsage?: (u: LlmUsage) => void;
 }
 
-/** USD per million tokens (input, output), list prices of 2026-11. Used only for the cost shown after planning. */
+/** USD per million tokens (input, output), list prices of 2026-11. Used for the cost shown and for the monthly planner budget. */
 const PRICES: Record<string, [number, number]> = {
   "claude-opus-5-5": [4, 20],
   "claude-opus-5": [5, 25],
@@ -27,6 +29,9 @@ const PRICES: Record<string, [number, number]> = {
   "claude-haiku-5-5": [0.1, 0.5],
   "claude-fable-5-2": [8, 40],
 };
+
+/** A model without a price here is counted at the highest price listed, so the budget errs on the safe side. */
+const PRICE_UNKNOWN: [number, number] = [8, 40];
 
 /** Models that accept the server-side refusal fallback in its "default" form. */
 const FALLBACK_DEFAULT = /^claude-(opus-5-5|opus-5|sonnet-5-5|fable-5)/;
@@ -45,8 +50,13 @@ export class AnthropicPlanner implements LlmPlanner {
 
   async plan(input: PlannerInput, onProgress?: (p: PlannerProgress) => void, signal?: AbortSignal): Promise<PlannerResult> {
     let last = "";
+    // The cost shown is that of every attempt: a discarded first answer was paid for too.
+    const total = { input_tokens: 0, output_tokens: 0, usd: 0 as number | null };
     for (let attempt = 1; attempt <= 2; attempt++) {
       const { text, usage } = await this.call(input, onProgress, signal);
+      total.input_tokens += usage.input_tokens;
+      total.output_tokens += usage.output_tokens;
+      total.usd = total.usd === null || usage.usd === null ? null : Math.round((total.usd + usage.usd) * 1000) / 1000;
       let parsed: unknown;
       try {
         parsed = JSON.parse(jsonPart(text));
@@ -55,7 +65,7 @@ export class AnthropicPlanner implements LlmPlanner {
         continue;
       }
       const problems = checkRawPlan(parsed);
-      if (!problems.length) return { raw: parsed as RawPlan, usage };
+      if (!problems.length) return { raw: parsed as RawPlan, usage: total };
       last = problems.slice(0, 3).join("; ");
     }
     throw new PlannerError(`The planner's answer could not be used (${last}). Try again.`);
@@ -78,6 +88,7 @@ export class AnthropicPlanner implements LlmPlanner {
     } catch (e) {
       throw apiError(e);
     }
+    this.report("music_prompt", msg.usage);
     if (msg.stop_reason === "refusal") throw new PlannerError("The model declined to write a prompt for this scene.");
     const text = cleanMusicPrompt(msg.content.map((b) => (b.type === "text" ? b.text : "")).join(""));
     if (!text) throw new PlannerError("The model wrote no prompt. Try again.");
@@ -104,6 +115,7 @@ export class AnthropicPlanner implements LlmPlanner {
       } catch (e) {
         throw apiError(e);
       }
+      this.report("moods", msg.usage);
       Object.assign(out, readMoods(msg.content.map((b) => (b.type === "text" ? b.text : "")).join(""), batch));
     }
     return out;
@@ -112,7 +124,7 @@ export class AnthropicPlanner implements LlmPlanner {
   /** Set after the API refused the refusal-fallback parameter once; later calls go without it. */
   private noFallback = false;
 
-  private async call(input: PlannerInput, onProgress?: (p: PlannerProgress) => void, signal?: AbortSignal): Promise<{ text: string; usage: PlannerResult["usage"] }> {
+  private async call(input: PlannerInput, onProgress?: (p: PlannerProgress) => void, signal?: AbortSignal): Promise<{ text: string; usage: PlannerUsage }> {
     const withFallback = !this.noFallback && FALLBACK_DEFAULT.test(this.model);
     try {
       return await this.request(input, withFallback, onProgress, signal);
@@ -126,7 +138,7 @@ export class AnthropicPlanner implements LlmPlanner {
     }
   }
 
-  private async request(input: PlannerInput, withFallback: boolean, onProgress?: (p: PlannerProgress) => void, signal?: AbortSignal) {
+  private async request(input: PlannerInput, withFallback: boolean, onProgress?: (p: PlannerProgress) => void, signal?: AbortSignal): Promise<{ text: string; usage: PlannerUsage }> {
     const stream = this.client.beta.messages.stream(
       {
         model: this.model,
@@ -152,20 +164,21 @@ export class AnthropicPlanner implements LlmPlanner {
     } catch (e) {
       throw apiError(e);
     }
+    const cost = this.report("plan", msg.usage);
     if (msg.stop_reason === "refusal") throw new PlannerError("The model declined to plan this text.");
     if (msg.stop_reason === "max_tokens") throw new PlannerError("The plan was longer than the output limit. Split the adventure or raise PLANNER_MAX_TOKENS.");
     const text = msg.content.map((b) => (b.type === "text" ? b.text : "")).join("");
-    const price = PRICES[this.model];
-    const u = msg.usage;
-    const inTok = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
-    return {
-      text,
-      usage: {
-        input_tokens: inTok,
-        output_tokens: u.output_tokens ?? 0,
-        usd: price ? Math.round(((inTok * price[0] + (u.output_tokens ?? 0) * price[1]) / 1e6) * 1000) / 1000 : null,
-      },
-    };
+    return { text, usage: { input_tokens: cost.input_tokens, output_tokens: cost.output_tokens, usd: PRICES[this.model] ? cost.usd : null } };
+  }
+
+  /** Reports the cost of one answer (onUsage) and returns it. */
+  private report(purpose: LlmUsage["purpose"], u: { input_tokens?: number | null; output_tokens?: number | null; cache_creation_input_tokens?: number | null; cache_read_input_tokens?: number | null }): LlmUsage {
+    const price = PRICES[this.model] ?? PRICE_UNKNOWN;
+    const input_tokens = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+    const output_tokens = u.output_tokens ?? 0;
+    const cost: LlmUsage = { purpose, model: this.model, input_tokens, output_tokens, usd: Math.round(((input_tokens * price[0] + output_tokens * price[1]) / 1e6) * 1000) / 1000 };
+    this.o.onUsage?.(cost);
+    return cost;
   }
 }
 

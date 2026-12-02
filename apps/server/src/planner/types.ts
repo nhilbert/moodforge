@@ -55,3 +55,12 @@ export interface LlmPlanner {
 }
 
 export class PlannerError extends Error {}
+
+/** The cost of one answer from the model, reported for every answer (also those that were discarded). */
+export interface LlmUsage {
+  purpose: "plan" | "music_prompt" | "moods";
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  usd: number;
+}

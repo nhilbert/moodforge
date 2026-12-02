@@ -96,6 +96,13 @@ Keys on the live screen: `1`–`8` sounds, `N` `F` `S` normal / fight / success,
   estimate. `GET /api/usage` sums the month, including takes that were delivered but could not be stored. The monthly
   cap is checked when a request comes in and again before each call to ElevenLabs, so queued jobs stop once it is
   reached. `BUDGET_CREDITS_MONTH` is a ceiling: the settings page can set a lower cap, not a higher one or none.
+- **Stop.** Takes that wait in the queue can be cancelled (Prep: Stop next to the progress; removing a line cancels
+  its waiting takes). Takes already being made finish: their credits are spent.
+- **Paid calls are not retried blindly.** Only a rate limit (429) or a request that never reached ElevenLabs is
+  retried on its own. After a timeout, a server error or a broken download the sound may have been made and
+  charged, so the job fails with a note to check the usage at elevenlabs.io before asking again.
+- **Planner cost.** Every answer of the planner's model is logged with its cost (also discarded ones);
+  `PLANNER_BUDGET_USD_MONTH` refuses new planner calls once the month's cost reaches it. Settings shows the month.
 - **More takes** of a plan line are made from the line as it is now (description, mood or category, today's length),
   one at a time per line.
 - **Loudness.** Measured on ingest with the same BS.1770 code as the browser. Files are stored unchanged; playback
@@ -116,7 +123,7 @@ API (JSON; `Authorization: Bearer $MOODFORGE_TOKEN` when a token is set):
 | `POST /api/requests/:id/takes` | One more take |
 | `GET /api/assets`, `POST /api/assets?kind=…&filename=…` | Library list; import your own file (raw body) |
 | `GET /api/assets/:id/url` | Time-limited download URL |
-| `GET /api/usage`, `GET /api/jobs` | Credits this month, job list |
+| `GET /api/usage`, `GET /api/jobs` | Credits this month (and the planner's cost in dollars), job list |
 
 Prep view (adventures):
 
@@ -127,7 +134,8 @@ Prep view (adventures):
 | `POST /api/adventures/:id/plan` | Start the planner (background; poll the adventure) |
 | `PATCH /api/adventures/:id/items/:item` | Status, description, remove |
 | `POST /api/adventures/:id/generate` | Generate the given items (`{"items":[…]}`) or everything needed; checks the budget first |
-| `POST /api/adventures/:id/items/:item/takes` | One more take |
+| `POST /api/adventures/:id/items/:item/takes` | One more take (from the line as it is now; refused while one is being made) |
+| `POST /api/adventures/:id/cancel`, `POST /api/groups/:id/cancel` | Cancel takes that wait in the queue |
 
 Example: `curl -s localhost:8787/api/requests -H 'content-type: application/json' -d '{"kind":"fx","description":"heavy wooden door slams"}'`
 
