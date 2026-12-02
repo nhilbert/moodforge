@@ -75,6 +75,23 @@ describe("library", () => {
     expect((await offered()).sort()).toEqual([loop.id, plain.id].sort());
   });
 
+  it("lets only one of two saves built on the same version through, even while both bodies are arriving", async () => {
+    const { request } = await import("node:http");
+    const port = Number(new URL(base).port);
+    // Both requests send their headers and the first bytes, then the rest of the body later.
+    const put = (name: string, restAfterMs: number) => new Promise<number>((done, fail) => {
+      const body = JSON.stringify({ base: 0, scenes: [{ id: name }] });
+      const r = request({ host: "127.0.0.1", port, path: "/api/scenes/race", method: "PUT", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(body) } },
+        (res) => { res.resume(); res.on("end", () => done(res.statusCode ?? 0)); });
+      r.on("error", fail);
+      r.write(body.slice(0, 5));
+      setTimeout(() => r.end(body.slice(5)), restAfterMs);
+    });
+    const statuses = await Promise.all([put("laptop", 100), put("phone", 200)]);
+    expect(statuses.sort()).toEqual([200, 409]);
+    expect((await api("/api/scenes/race")).body).toMatchObject({ version: 1, scenes: [{ id: "laptop" }] });
+  });
+
   it("keeps one scenes document per adventure and refuses a save built on an old version", async () => {
     const a = (await api("/api/assets?kind=fx&filename=knock.wav", { method: "POST", body: wav(0.3, 610) })).body.asset;
     const put = (base: number, scenes: unknown[]) => api("/api/scenes/adv-1", { method: "PUT", json: { base, scenes } });

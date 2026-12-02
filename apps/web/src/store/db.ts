@@ -52,9 +52,29 @@ export const assets = {
   delete: async (id: string) => req((await store("assets", "readwrite")).delete(id)),
 };
 
+// What this browser and the server last agreed on per adventure (store/sceneSync.ts). It is only
+// valid for the scenes it was agreed for: scenes that replace them (another adventure opened, the
+// test-tone demo, "Delete everything") do not descend from it, and a sync against it would read
+// every scene they lack as deleted here.
+export const syncBaseKey = (adventureId: string) => `moodforge.sync.${adventureId}`;
+function forgetSyncBases(which: (adventureId: string) => boolean) {
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k?.startsWith("moodforge.sync.") && which(k.slice("moodforge.sync.".length))) localStorage.removeItem(k);
+    }
+  } catch { /* storage blocked: there is no base to forget */ }
+}
+
 export const setup = {
   get: async (): Promise<Setup | undefined> => req((await store("setup")).get("current")),
-  put: async (s: Setup) => req((await store("setup", "readwrite")).put(s)),
+  async put(s: Setup) {
+    const before = await setup.get();
+    // Scenes of an adventure that this browser did not hold a moment ago start without a base:
+    // the next sync then merges with nothing deleted on either side.
+    if (s.adventure_id && before?.adventure_id !== s.adventure_id) forgetSyncBases((id) => id === s.adventure_id);
+    return req((await store("setup", "readwrite")).put(s));
+  },
 };
 
 export const events = {
@@ -106,6 +126,7 @@ export const files = {
 export async function clearAll(): Promise<void> {
   const d = await db();
   for (const n of ["assets", "setup", "events", "blobs"]) await req(d.transaction(n, "readwrite").objectStore(n).clear());
+  forgetSyncBases(() => true);
   try {
     const root = await navigator.storage.getDirectory();
     await root.removeEntry("audio", { recursive: true });

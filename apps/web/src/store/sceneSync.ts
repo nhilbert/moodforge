@@ -20,9 +20,8 @@ export interface SyncStatus {
 
 /** What this browser and the server last agreed on, per adventure. */
 interface Base { version: number; scenes: Scene[] }
-const baseKey = (id: string) => `moodforge.sync.${id}`;
-const readBase = (id: string): Base | null => { try { return JSON.parse(localStorage.getItem(baseKey(id)) ?? "null") as Base | null; } catch { return null; } };
-const writeBase = (id: string, b: Base) => { try { localStorage.setItem(baseKey(id), JSON.stringify(b)); } catch { /* no room or private mode: the next sync merges without a base, which only keeps more */ } };
+const readBase = (id: string): Base | null => { try { return JSON.parse(localStorage.getItem(db.syncBaseKey(id)) ?? "null") as Base | null; } catch { return null; } };
+const writeBase = (id: string, b: Base) => { try { localStorage.setItem(db.syncBaseKey(id), JSON.stringify(b)); } catch { /* no room or private mode: the next sync merges without a base, which only keeps more */ } };
 
 /** The same text for the same content, whatever order the fields were written in. */
 const canon = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) =>
@@ -77,7 +76,10 @@ export class SceneSync {
       const remote = await scenesDoc.get(id);
       const stored = readBase(id);
       // A base newer than the server's document belongs to a document that is gone: start without one.
-      const base = stored && stored.version <= remote.version ? stored : null;
+      // No scenes here at all while the server has some is never taken as "deleted everything here":
+      // without a base the merge keeps the server's scenes.
+      const emptyHere = !mine.length && !!remote.scenes?.length;
+      const base = stored && stored.version <= remote.version && !emptyHere ? stored : null;
 
       const merged = remote.scenes === null || (base && base.version === remote.version)
         ? mine // nobody else saved since we last agreed: this browser's scenes are the news

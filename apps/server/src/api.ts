@@ -163,12 +163,14 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   // is 409 with the current document, and the browser merges and saves again.
   if ((p = path.match(/^\/api\/scenes\/([\w-]+)$/))) {
     const key = `scenes:${p[1]}`;
-    const doc = d.db.setting<ScenesDoc>(key);
     const view = (x: ScenesDoc | undefined) => ({ version: x?.version ?? 0, updated_at: x?.updated_at ?? null, scenes: x?.scenes ?? null, assets: x ? referencedAssets(d, x.scenes) : [] });
-    if (m === "GET") return json(res, 200, view(doc));
+    if (m === "GET") return json(res, 200, view(d.db.setting<ScenesDoc>(key)));
     if (m === "PUT") {
       const b = (await readJson(req)) as { base?: unknown; scenes?: unknown } | null;
       if (typeof b?.base !== "number" || !Array.isArray(b.scenes) || b.scenes.length > 500) throw new HttpError(400, "base (version number) and scenes (list) required");
+      // Read, compare and write with no await in between: two saves that both build on one
+      // version must not both succeed (the body of either may still be arriving while the other is handled).
+      const doc = d.db.setting<ScenesDoc>(key);
       if ((doc?.version ?? 0) !== b.base) return json(res, 409, { error: "The scenes changed on another device.", code: "conflict", ...view(doc) });
       const next: ScenesDoc = { version: b.base + 1, updated_at: new Date().toISOString(), scenes: b.scenes };
       d.db.putSetting(key, next);

@@ -10,7 +10,12 @@
 import { GAME_STATES, type AmbienceElement, type FxPad, type MusicSlot, type Scene, type Soundscape } from "./types";
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
-const eq = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** The same text for the same content, whatever order the fields were written in (merges write fields in their own order). */
+const canon = (v: unknown): string => JSON.stringify(v ?? null, (_k, x: unknown) =>
+  x && typeof x === "object" && !Array.isArray(x)
+    ? Object.fromEntries(Object.entries(x as Record<string, unknown>).filter(([, y]) => y !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+    : x);
+const eq = (a: unknown, b: unknown) => canon(a) === canon(b);
 /** A single value: this side's if it changed it, else the other's. */
 const pick = <T>(base: T | undefined, mine: T, theirs: T): T => (eq(mine, base) ? theirs : mine);
 

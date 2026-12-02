@@ -87,6 +87,23 @@ describe("devices that have synced before", () => {
     expect(camp.slots[0]).toMatchObject({ pins: ["m2", "y", "x"], mode: "sequence" });
   });
 
+  it("lets a deletion stand when the base is an earlier merge result (fields in another order)", () => {
+    // The base this device stores is what a merge returned; merges write the fields of a part in
+    // their own order. A part or scene the other device then deletes must stay deleted here.
+    const local = structuredClone(base);
+    const agreed = mergeScenes(null, local, structuredClone(base));
+    const theirs = structuredClone(base);
+    theirs[0].soundscapes[0].elements = [];
+    theirs.splice(1, 1);
+    const merged = mergeScenes(agreed, local, theirs);
+    expect(merged.map((s) => s.id)).toEqual(["camp"]);
+    expect(merged[0].soundscapes[0].elements).toEqual([]);
+    // The same the other way round: deleted here, untouched there.
+    const mine = structuredClone(base);
+    mine[0].soundscapes[0].elements = [];
+    expect(mergeScenes(agreed, mine, structuredClone(base))[0].soundscapes[0].elements).toEqual([]);
+  });
+
   it("is settled after one round: merging the result again changes nothing", () => {
     const mine = structuredClone(base), theirs = structuredClone(base);
     mine[0].pads = eight("door", "coins", "fox"); theirs[0].pads = eight("door", "coins", "snort");
