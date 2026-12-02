@@ -13,10 +13,14 @@ export function EditableTitle({ value, onSave, as: Tag = "b", label = "Rename" }
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(value);
   const ref = useRef<HTMLInputElement>(null);
+  /** Set once Enter, Escape or leaving the field decided: the blur that follows (the field goes away) changes nothing. */
+  const finished = useRef(false);
   useEffect(() => { if (!editing) setText(value); }, [value, editing]);
-  useEffect(() => { if (editing) { ref.current?.focus(); ref.current?.select(); } }, [editing]);
+  useEffect(() => { if (editing) { finished.current = false; ref.current?.focus(); ref.current?.select(); } }, [editing]);
 
   const done = async (save: boolean) => {
+    if (finished.current) return;
+    finished.current = true;
     const t = text.trim();
     setEditing(false);
     if (save && t && t !== value) await onSave(t);
@@ -27,7 +31,11 @@ export function EditableTitle({ value, onSave, as: Tag = "b", label = "Rename" }
     return (
       <input ref={ref} class={`retitle ${Tag}`} type="text" value={text} maxLength={200} aria-label={label}
         onInput={(e) => setText((e.target as HTMLInputElement).value)}
-        onKeyDown={(e) => { if (e.key === "Enter") void done(true); if (e.key === "Escape") void done(false); }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") void done(true);
+          // Escape stays here: it cancels the rename and must not also silence the table or close a panel.
+          if (e.key === "Escape") { e.stopPropagation(); void done(false); }
+        }}
         onBlur={() => void done(true)} />
     );
   }

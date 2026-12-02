@@ -10,6 +10,7 @@ import type { Setup } from "../store/db";
 import { buildDemo } from "../store/demo";
 import { ApiError, health, serverUrl, tagMusicMoods, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
 import { ask } from "./Confirm";
+import { DraftInput, DraftTextarea } from "./Draft";
 import { Fragment } from "preact";
 import { FADE_DEFAULTS, FADE_RANGE, type LiveController } from "../live/controller";
 
@@ -218,10 +219,10 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl }: 
               </select>
             </dd>
             <dt><label for="dw">Campaign or world</label></dt>
-            <dd><input id="dw" type="text" value={d.name} placeholder="e.g. Eriador" onChange={(e) => void saveDefaults({ name: (e.target as HTMLInputElement).value })} /></dd>
+            <dd><DraftInput id="dw" type="text" value={d.name} placeholder="e.g. Eriador" onCommit={(v) => void saveDefaults({ name: v })} /></dd>
             <dt><label for="ds">How it should sound</label></dt>
-            <dd><textarea id="ds" rows={3} value={d.sound} placeholder="e.g. northern, sparse, old. Acoustic instruments only."
-              onChange={(e) => void saveDefaults({ sound: (e.target as HTMLTextAreaElement).value })} /></dd>
+            <dd><DraftTextarea id="ds" rows={3} value={d.sound} placeholder="e.g. northern, sparse, old. Acoustic instruments only."
+              onCommit={(v) => void saveDefaults({ sound: v })} /></dd>
             <dt>Library</dt>
             <dd><label class="chk"><input type="checkbox" checked={d.reuse_library} onChange={(e) => void saveDefaults({ reuse_library: (e.target as HTMLInputElement).checked })} /> Reuse matching sounds from the library first</label></dd>
             <dt>Ambience</dt>

@@ -14,6 +14,7 @@ import type { NavSlot } from "../main";
 import { Problem } from "./Problem";
 import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health } from "../store/server";
 import { ask } from "./Confirm";
+import { DraftInput, DraftTextarea } from "./Draft";
 import { planMusic } from "../store/planMusic";
 
 interface Props {
@@ -84,7 +85,14 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
   };
   useEffect(() => { void load(); }, []);
 
+  /**
+   * The adventure on screen. Answers that arrive later (a poll, a generation wait, an action) about
+   * another adventure are dropped, so switching adventures while one plans or generates sticks.
+   */
+  const shown = useRef<string | null>(null);
+  const update = (a: AdventureView) => { if (a.id === shown.current) setAdv(a); };
   const show = (a: AdventureView, fresh = false) => {
+    shown.current = a.id;
     setAdv(a);
     remember(a.id);
     if (fresh) {
@@ -102,11 +110,15 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
     const t = window.setInterval(async () => {
       try {
         const a = await api.get(adv.id);
+        if (a.id !== shown.current) return;
         const wasPlanning = adv.planning.status === "running";
         setAdv(a);
         setLost(0);
         if (wasPlanning && a.planning.status !== "running") {
-          if (a.plan) { show(a, true); toast(`Plan ready: ${a.plan.places.filter((p) => !p.removed).length} places`); }
+          // A failed run keeps the old plan: say that it failed, on the step in view, not "Plan ready".
+          // (A first plan that fails shows its error in the intake step already.)
+          if (a.planning.status === "failed") { if (a.plan) setErr(new Error(`Planning again failed: ${a.planning.error ?? "no reason given"}. The previous plan is unchanged.`)); }
+          else if (a.plan) { show(a, true); toast(`Plan ready: ${a.plan.places.filter((p) => !p.removed).length} places`); }
           setList(await api.list());
         }
       } catch { setLost((n) => n + 1); /* next tick; shown after a few misses */ }
@@ -118,7 +130,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
   const act = async (label: string | null, f: () => Promise<AdventureView | void>): Promise<boolean> => {
     setErr(null);
     if (label) setBusy(label);
-    try { const a = await f(); if (a) setAdv(a); return true; }
+    try { const a = await f(); if (a) update(a); return true; }
     catch (e) { setErr(e, () => void act(label, f)); return false; }
     finally { if (label) setBusy(null); }
   };
@@ -183,6 +195,8 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
       const get = () => poll(() => api.get(adv.id), setBusy);
       let a = await get();
       for (;;) {
+        // Another adventure was opened meanwhile: its generation goes on on the server; stop following it here.
+        if (a.id !== shown.current) return;
         const busyItems = items.filter((i) => { const pr = a.extras[i.id]?.progress; return pr && (pr.state === "queued" || pr.state === "generating"); });
         setAdv(a);
         if (!busyItems.length) break;
@@ -209,7 +223,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
   /** Cancels what still waits in the queue; takes already being made finish (their credits are spent). */
   const stopGenerating = async () => {
     if (!adv) return;
-    try { const r = await api.cancel(adv.id); stopped.current += r.cancelled; setAdv(r.adventure); }
+    try { const r = await api.cancel(adv.id); stopped.current += r.cancelled; update(r.adventure); }
     catch (e) { setErr(e); }
   };
 
@@ -245,7 +259,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
             if (await planMusic(lib, adv.id, sc.id, slot.state, { adopt: unknown, ...(order ? { order, mode: "sequence" as const } : {}) })) changed = true;
           }
         }
-        if (changed) { cur = await api.get(adv.id); setAdv(cur); }
+        if (changed) { cur = await api.get(adv.id); update(cur); }
       } catch { /* the scenes keep the music either way; the plan hears of it next time */ }
 
       // 3. What is new in the plan goes into the scenes. What the game master made of them stays:
@@ -342,7 +356,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
         <Intake
           srv={srv} adv={adv} list={list}
           onPick={(id) => void act(null, async () => { const a = await api.get(id); show(a, true); setStep(1); })}
-          onNew={() => { setAdv(null); setStep(1); }}
+          onNew={() => { shown.current = null; setAdv(null); setStep(1); }}
           onCreate={(body, name, setting) => act("Reading the file…", async () => {
             let a = await api.create(body, name);
             a = await api.update(a.id, { setting });
@@ -521,10 +535,10 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
         <span class="hd5">2 · The setting</span>
         <dl class="kv">
           <dt><label for="world">Campaign or world</label></dt>
-          <dd><input id="world" type="text" placeholder="e.g. Eriador" value={s.name} onChange={(e) => setS({ name: (e.target as HTMLInputElement).value })} /></dd>
+          <dd><DraftInput id="world" type="text" placeholder="e.g. Eriador" value={s.name} onCommit={(v) => setS({ name: v })} /></dd>
           <dt><label for="sound">How it should sound</label></dt>
-          <dd><textarea id="sound" rows={4} placeholder="e.g. northern, sparse, old. Acoustic instruments only. Music stays in the background under speech."
-            value={s.sound} onChange={(e) => setS({ sound: (e.target as HTMLTextAreaElement).value })} /></dd>
+          <dd><DraftTextarea id="sound" rows={4} placeholder="e.g. northern, sparse, old. Acoustic instruments only. Music stays in the background under speech."
+            value={s.sound} onCommit={(v) => setS({ sound: v })} /></dd>
           <dt><label for="vocals">Vocals</label></dt>
           <dd>
             <select id="vocals" value={s.vocals_default} onChange={(e) => setS({ vocals_default: (e.target as HTMLSelectElement).value as "none" })}>

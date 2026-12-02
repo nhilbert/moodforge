@@ -250,8 +250,20 @@ export async function poll<T>(f: () => Promise<T>, progress?: (text: string) => 
   }
 }
 
+/** Downloads in progress by content hash: two askers of the same file share one download (one stored copy). */
+const downloading = new Map<string, Promise<Asset>>();
+
 /** Copy one server asset into the browser library; returns the local asset. */
-export async function download(lib: Library, a: Asset): Promise<Asset> {
+export function download(lib: Library, a: Asset): Promise<Asset> {
+  if (!a.sha256) return downloadOnce(lib, a);
+  const running = downloading.get(a.sha256);
+  if (running) return running;
+  const p = downloadOnce(lib, a).finally(() => downloading.delete(a.sha256!));
+  downloading.set(a.sha256, p);
+  return p;
+}
+
+async function downloadOnce(lib: Library, a: Asset): Promise<Asset> {
   const local = lib.all().find((x) => x.sha256 && x.sha256 === a.sha256);
   if (local) {
     // Listed from the synced scenes but not fetched yet: fetch it now, this caller wants the file.

@@ -22,6 +22,7 @@ import { planMusic, PLAN_NOT_UPDATED, type PlaylistEdit } from "../store/planMus
 import { ensureLocal, matchesQuery, serverLibrary, titleStem, variantSets, wholeLibrary, type Found } from "../store/variants";
 import { ICONS, padIcon } from "./icons";
 import { ask } from "./Confirm";
+import { DraftInput, DraftTextarea } from "./Draft";
 
 interface Props {
   lib: Library;
@@ -219,7 +220,7 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
         <div class="col sleft">
           <div class="adv">
             <label class="hd5" for="advname">Adventure</label>
-            <input id="advname" type="text" value={setup.name} onChange={(e) => void mutate((s) => { s.name = (e.target as HTMLInputElement).value; })} />
+            <DraftInput id="advname" type="text" value={setup.name} onCommit={(v) => void mutate((s) => { s.name = v; })} />
             {setup.adventure_id && <span class="muted">Built from a planned adventure. Changes here are kept in step with your other devices.</span>}
           </div>
           <div class="places">
@@ -318,9 +319,9 @@ function SceneProps({ sc, index, count, edit, onRemove, onMove }: {
   return (
     <div class="sprops">
       <label class="hd5" for="scname">Name</label>
-      <input id="scname" class="big" type="text" value={sc.name} onChange={(e) => edit((s) => { s.name = (e.target as HTMLInputElement).value; })} />
+      <DraftInput id="scname" class="big" type="text" value={sc.name} onCommit={(v) => edit((s) => { s.name = v; })} />
       <label class="hd5" for="scsum">Short line</label>
-      <input id="scsum" type="text" value={sc.summary} placeholder="e.g. Harbour tavern, evening" onChange={(e) => edit((s) => { s.summary = (e.target as HTMLInputElement).value; })} />
+      <DraftInput id="scsum" type="text" value={sc.summary} placeholder="e.g. Harbour tavern, evening" onCommit={(v) => edit((s) => { s.summary = v; })} />
       <span class="hd5">Mood when the scene opens</span>
       <div class="moods">
         {Object.entries(DEFAULT_MOODS).map(([m, col]) => (
@@ -405,7 +406,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
         {sc.soundscapes.map((b, j) => (
           <div key={b.id}>
             <div class="grp">
-              <input class="bedname" type="text" value={b.name} aria-label="Background name" onChange={(e) => c.edit((s) => { s.soundscapes[j].name = (e.target as HTMLInputElement).value; })} />
+              <DraftInput class="bedname" type="text" value={b.name} aria-label="Background name" onCommit={(v) => c.edit((s) => { const x = s.soundscapes.find((y) => y.id === b.id); if (x) x.name = v; })} />
               <small>{j === 0 ? "plays when the scene opens" : "another background, one click away in play"}</small>
               {j > 0 && <button class="lnk" onClick={async () => { if (await ask({ title: `Remove the background “${b.name}”?`, ok: "Remove", danger: true })) void c.edit((s) => { s.soundscapes.splice(j, 1); }); }}>remove</button>}
             </div>
@@ -734,7 +735,7 @@ function PartDetail({ c }: { c: Ctx }) {
       <h4>{el.label}</h4>
       <dl class="kv">
         <dt><label for="pname">Name</label></dt>
-        <dd><input id="pname" type="text" value={el.label} onChange={(e) => set((x) => { x.label = (e.target as HTMLInputElement).value; })} /></dd>
+        <dd><DraftInput id="pname" type="text" value={el.label} onCommit={(v) => set((x) => { x.label = v; })} /></dd>
         <dt>Kind</dt>
         <dd>
           <div class="mode seg2">
@@ -746,9 +747,9 @@ function PartDetail({ c }: { c: Ctx }) {
           <>
             <dt>Every</dt>
             <dd class="inl">
-              <input type="number" min="0" value={el.interval_s?.[0] ?? 8} aria-label="Minimum seconds" onChange={(e) => set((x) => { const v = +(e.target as HTMLInputElement).value; x.interval_s = [v, Math.max(v, x.interval_s?.[1] ?? v)]; })} />
+              <DraftInput type="number" min="0" value={el.interval_s?.[0] ?? 8} aria-label="Minimum seconds" onCommit={(t) => set((x) => { const v = +t; x.interval_s = [v, Math.max(v, x.interval_s?.[1] ?? v)]; })} />
               to
-              <input type="number" min="0" value={el.interval_s?.[1] ?? 25} aria-label="Maximum seconds" onChange={(e) => set((x) => { const v = +(e.target as HTMLInputElement).value; x.interval_s = [Math.min(v, x.interval_s?.[0] ?? v), v]; })} />
+              <DraftInput type="number" min="0" value={el.interval_s?.[1] ?? 25} aria-label="Maximum seconds" onCommit={(t) => set((x) => { const v = +t; x.interval_s = [Math.min(v, x.interval_s?.[0] ?? v), v]; })} />
               seconds
             </dd>
           </>
@@ -792,7 +793,7 @@ function PadDetail({ c }: { c: Ctx }) {
       <h4 class="inl"><span class="padico"><I size={20} aria-hidden /></span>{p.label || a?.title || "Empty slot"}</h4>
       <dl class="kv">
         <dt><label for="plabel">Label</label></dt>
-        <dd><input id="plabel" type="text" value={p.label} placeholder={a?.title ?? "e.g. Door slam"} onChange={(e) => set((x) => { x.label = (e.target as HTMLInputElement).value; })} /></dd>
+        <dd><DraftInput id="plabel" type="text" value={p.label} placeholder={a?.title ?? "e.g. Door slam"} onCommit={(v) => set((x) => { x.label = v; })} /></dd>
         <dt><label for="picon">Icon</label></dt>
         <dd>
           <select id="picon" value={p.icon ?? ""} onChange={(e) => { const v = (e.target as HTMLSelectElement).value; void set((x) => { x.icon = v || undefined; }); }}>
