@@ -263,13 +263,20 @@ export function negationConflict(request: string, asset: string): boolean {
   return false;
 }
 
+/**
+ * Tags that say where a request was planned, not what it should sound like: the place it belongs
+ * to and that place's mood (music mood is a hard filter already). They do not count in the score,
+ * so the same sound planned for another place or adventure is reused, and a different sound of
+ * the same place is not.
+ */
+const WHERE_TAGS = /^(state|place|mood):/;
+
 export function matchScore(spec: RequestSpec, a: Asset): number {
   const wanted = splitNegation(spec.description).positive;
-  const tagText = (a.tags ?? []).map(tagValue).join(" ");
   // Compare against the description and every request text this asset was accepted for.
   const texts = [a.description ?? a.title, ...(a.aliases ?? [])];
-  const text = Math.max(...texts.map((t) => textSimilarity(wanted, `${splitNegation(t).positive} ${tagText}`)));
-  const want = spec.tags.filter((t) => !t.startsWith("state:")).map(norm);
+  const text = Math.max(...texts.map((t) => textSimilarity(wanted, splitNegation(t).positive)));
+  const want = spec.tags.filter((t) => !WHERE_TAGS.test(t)).map(norm);
   let score = text;
   if (want.length) {
     const have = new Set((a.tags ?? []).map(norm));

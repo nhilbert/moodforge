@@ -175,6 +175,38 @@ describe("research cases (asset-reuse report, 2026-12-01)", () => {
     expect([...n.negated]).toEqual(["bird"]);
     expect(n.positive).toBe("forest at night and wind");
   });
+  it("reuses the same sound planned for another place, and not a different sound of the same place", () => {
+    // Generated assets carry the tags of the place they were planned for.
+    const coins = { ...fx("coins", "A handful of coins dropped on a wooden table."), tags: ["place:mill", "mood:light-hearted"] };
+    const creak = { ...fx("creak", "Heavy wooden door creaks open."), tags: ["place:mill", "mood:tense"] };
+    const elsewhere = expandRequest({ kind: "fx", description: "A handful of coins dropped on a wooden table.", tags: ["place:cellar", "mood:tense"] })[0];
+    expect(planRequest(elsewhere, [coins]).reuse).toEqual(["coins"]);
+    const samePlace = expandRequest({ kind: "fx", description: "Heavy wooden door slams shut.", tags: ["place:mill", "mood:tense"] })[0];
+    expect(planRequest(samePlace, [creak]).reuse).toEqual([]); // offered, but not reused without asking
+    const tune = { ...asset({ id: "tune", kind: "music", description: "Light folk tune, fiddle and lute", moods: ["Calm"], vocals: "none" }), tags: ["place:mill", "state:normal"] };
+    const again = expandRequest({ kind: "music", state: "normal", mood: "Calm", description: "Light folk tune, fiddle and lute", tags: ["place:cellar"], takes: 1 })[0];
+    expect(planRequest(again, [tune]).reuse).toEqual(["tune"]);
+  });
+  it("does not call coins or footsteps a door because of a material", () => {
+    expect(guessCategory("A handful of coins dropped on a wooden table.")).toBe("coins");
+    expect(guessCategory("footsteps on a stone floor")).toBe("footsteps");
+    expect(guessCategory("sword hits a wooden shield")).not.toMatch(/^door-/);
+    expect(guessCategory("iron pot clatters on the floor")).not.toMatch(/^door-/);
+    expect(guessCategory("the main gate opens")).toBe("door-metal");
+    expect(guessCategory("a stone slab door grinds open")).toBe("door-stone");
+  });
+  it("negates every word joined by or/nor, and is not reused for the negated sound", () => {
+    expect([...splitNegation("forest at night, no birds or insects").negated].sort()).toEqual(["bird", "insect"]);
+    expect([...splitNegation("steady wind, no rain nor thunder").negated].sort()).toEqual(["rain", "thunder"]);
+    expect(ids("ambience_bed", "forest at night, no birds or insects", [fx("buzz", "forest at night with insects buzzing", "ambience_bed")])).toEqual([]);
+  });
+  it("matches singular and plural, and -ing forms", () => {
+    for (const [a, b] of [["horses", "horse"], ["waves", "wave"], ["trees", "tree"], ["flames", "flame"], ["voices", "voice"], ["wolves", "wolf"], ["dripping", "drip"], ["torches", "torch"], ["chiming", "chime"]])
+      expect(textSimilarity(a, b)).toBe(1);
+    expect(textSimilarity("falling", "fall")).toBe(1);
+    expect(textSimilarity("hissing", "hiss")).toBe(1);
+  });
+
   it("matches against accepted request texts (aliases)", () => {
     const hound = { ...fx("hound", "hound baying in the distance"), aliases: ["dog barking"] };
     const [spec] = expandRequest({ kind: "fx", description: "dog barking" });

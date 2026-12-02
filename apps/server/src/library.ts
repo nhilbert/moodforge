@@ -2,7 +2,7 @@
 // The same file stored twice collapses to one asset (content addressing).
 
 import { createHash } from "node:crypto";
-import { guessCategory, newId, type Asset } from "@moodforge/domain";
+import { guessCategory, mentionsDoor, newId, type Asset } from "@moodforge/domain";
 import { analyse } from "./audio";
 import type { Db } from "./db";
 import type { UrlSigner } from "./signer";
@@ -61,7 +61,16 @@ export class LibraryService {
   migrateCategories(): number {
     let n = 0;
     for (const a of this.db.assets()) {
-      if (a.kind === "music" || a.kind === "stinger" || a.category) continue;
+      if (a.kind === "music" || a.kind === "stinger") continue;
+      // An earlier guess filed sounds under doors for a material alone ("coins on a wooden table");
+      // the category is a hard filter in matching, so such sounds were never found. Guessed again.
+      const text = a.description ?? a.title;
+      if (a.category?.startsWith("door-") && !mentionsDoor(text)) {
+        const next = guessCategory(text, a.kind);
+        if (next !== a.category) { this.db.putAsset({ ...a, category: next }); n++; }
+        continue;
+      }
+      if (a.category) continue;
       this.db.putAsset({ ...a, category: guessCategory(a.description ?? a.title, a.kind) });
       n++;
     }

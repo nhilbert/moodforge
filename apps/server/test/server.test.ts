@@ -43,6 +43,16 @@ afterEach(async () => {
 });
 
 describe("library", () => {
+  it("files sounds an earlier guess put under doors for a material alone into their own category, once on start", async () => {
+    const up = await api("/api/assets?kind=fx&filename=coins.wav&description=A%20handful%20of%20coins%20dropped%20on%20a%20wooden%20table", { method: "POST", body: wav(0.5, 300) });
+    const door = await api("/api/assets?kind=fx&filename=door.wav&description=Heavy%20wooden%20door%20slams&category=door-wood", { method: "POST", body: wav(0.5, 310) });
+    app.db.putAsset({ ...app.db.asset(up.body.asset.id)!, category: "door-wood" }); // as the old guess filed it
+    await app.close();
+    await start();
+    expect(app.db.asset(up.body.asset.id)!.category).toBe("coins");
+    expect(app.db.asset(door.body.asset.id)!.category).toBe("door-wood"); // a real door stays
+  });
+
   it("imports a file, measures it, serves it by signed URL and collapses duplicates", async () => {
     const file = wav(1, 440);
     const up = await api("/api/assets?kind=fx&filename=knock.wav&tags=element:door", { method: "POST", body: file });

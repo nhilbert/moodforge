@@ -100,13 +100,24 @@ export const soundCategory = (id: string | undefined) => (id ? BY_ID.get(id) : u
  * at night" is insects, "horses grazing in a meadow" is horse, also for beds. A place named first
  * keeps the place: "forest at night with owls and crickets" stays forest.
  */
+/** Words that make a sound a door: without one of them, "wooden", "stone" or "iron" describe something else. */
+const DOOR_NOUNS = new Set(["door", "doors", "gate", "gates", "portcullis", "hatch", "trapdoor", "grate", "sarcophagus", "doorway", "shutter", "shutters"]);
+
+/** Whether a description names a door, gate or hatch (and not just a material such as wood or stone). */
+export function mentionsDoor(text: string): boolean {
+  return splitNegation(text).positive.split(" ").some((w) => DOOR_NOUNS.has(w));
+}
+
 export function guessCategory(text: string, kind?: string): string {
   // Negated words ("no birds") say what the sound is not, so they do not count.
   const words = [...new Set(splitNegation(text).positive.split(" ").filter(Boolean))];
+  const aDoor = words.some((w) => DOOR_NOUNS.has(w));
   const preferAmb = kind === "ambience_bed";
   let best = "other", bestScore = 0;
   let animal = "", animalScore = 0, animalAt = Infinity, placeAt = Infinity;
   for (const cat of SOUND_CATEGORIES) {
+    // "coins on a wooden table", "footsteps on a stone floor": materials only choose among doors.
+    if (cat.id.startsWith("door-") && !aDoor) continue;
     let hits = 0, first = Infinity;
     words.forEach((w, i) => {
       if (cat.words.includes(w) || (w.length > 3 && w.endsWith("s") && cat.words.includes(w.slice(0, -1)))) { hits++; if (i < first) first = i; }
