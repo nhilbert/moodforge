@@ -50,6 +50,9 @@ export interface Preview {
 /** Plays in this window count towards exposure (wear-out of music across evenings). */
 export const EXPOSURE_WINDOW_DAYS = 120;
 
+/** Error text of a job whose call to the provider was cut off by a restart. */
+export const INTERRUPTED = "Interrupted by a server restart while it was being made. ElevenLabs may have charged it, so it is not made again on its own (booked at its estimate): generate it again if it is missing.";
+
 /** Error text of a job cancelled before it started. */
 export const CANCELLED = "Cancelled before it was generated.";
 
@@ -61,6 +64,8 @@ export class GenerationService {
   private timer?: NodeJS.Timeout;
   private stopped = true;
   private readonly abort = new AbortController();
+  /** Jobs being run now, to wait for on shutdown. */
+  private inFlight = new Set<Promise<void>>();
   private idleWaiters: (() => void)[] = [];
 
   constructor(
@@ -76,21 +81,28 @@ export class GenerationService {
   }
 
   start() {
-    const n = this.db.requeueRunning();
-    if (n) this.o.log?.(`requeued ${n} interrupted job(s)`);
+    const cut = this.db.failInterrupted(INTERRUPTED);
+    for (const j of cut) this.touchRequest(j.request_id);
+    if (cut.length) this.o.log?.(`${cut.length} job(s) were interrupted by the last stop: not made again, booked at their estimate`);
     this.stopped = false;
     this.timer = setInterval(() => this.pump(), 1000);
     this.timer.unref();
     this.pump();
   }
 
-  /** Aborts running calls; their jobs go back to the queue for the next start. */
-  async stop() {
+  /**
+   * Stops the queue. Calls still waiting for ElevenLabs are cut off and their jobs fail (booked, not
+   * made again); takes being stored get up to `deadlineMs` to finish. Queued jobs wait for the next start.
+   */
+  async stop(deadlineMs = 8000) {
     this.stopped = true;
     clearInterval(this.timer);
+    // Calls still waiting for ElevenLabs are cut off (they are failed and booked, see run());
+    // takes that came back and are being stored get time to finish, so they are not lost.
     this.abort.abort();
-    for (let i = 0; i < 50 && this.running.music + this.running.sfx > 0; i++) await new Promise((r) => setTimeout(r, 20));
+    if (this.inFlight.size) await Promise.race([Promise.allSettled([...this.inFlight]), new Promise((r) => setTimeout(r, deadlineMs))]);
   }
+
 
   /**
    * Match and estimate without storing anything. With choices: the plan for the GM's pick.
@@ -275,7 +287,10 @@ export class GenerationService {
         this.db.putJob(started);
         this.touchRequest(job.request_id);
         this.running[lane]++;
-        void this.run(started).finally(() => {
+        const run = this.run(started);
+        this.inFlight.add(run);
+        void run.finally(() => {
+          this.inFlight.delete(run);
           this.running[lane]--;
           if (this.stopped) return;
           this.pump();
@@ -354,7 +369,9 @@ export class GenerationService {
         return;
       }
       if (this.stopped) {
-        this.db.putJob({ ...job, status: "queued", attempts: job.attempts - 1, started_at: undefined });
+        // Cut off by a stop: the call was made and may have been charged. Not made again on its own.
+        this.db.putJob({ ...job, status: "failed", error: INTERRUPTED, credits: job.estimated_credits, credits_source: "estimate", finished_at: new Date().toISOString() });
+        this.touchRequest(r.id);
         return;
       }
       const err = e instanceof GenerationError ? e : new GenerationError((e as Error).message, false);

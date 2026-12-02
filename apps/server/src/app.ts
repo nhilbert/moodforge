@@ -4,6 +4,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Server } from "node:http";
 import { createApi } from "./api";
 import { Backup, restoreIfMissing } from "./backup";
@@ -66,9 +67,26 @@ export function createStore(cfg: Config): ObjectStore {
 
 export const dbPath = (cfg: Config) => join(cfg.dataDir, "moodforge.sqlite");
 
+/**
+ * Only one server may use a data folder: a second one would treat the first one's running jobs as
+ * its own. The lock is an exclusive SQLite lock on a file of its own; the operating system releases
+ * it when the process ends, also after a crash, so it never goes stale.
+ */
+function lockDataDir(dataDir: string): DatabaseSync {
+  const lock = new DatabaseSync(join(dataDir, "server.lock"));
+  try {
+    lock.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;");
+  } catch {
+    lock.close();
+    throw new Error(`Another moodforge server is already using ${dataDir}. Stop it first (two servers on one data folder would generate the same takes twice).`);
+  }
+  return lock;
+}
+
 export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App> {
   const log = opts.log ?? ((m: string) => console.log(m));
   mkdirSync(cfg.dataDir, { recursive: true });
+  const lock = lockDataDir(cfg.dataDir);
   const store = createStore(cfg);
   if (await restoreIfMissing(dbPath(cfg), store)) log("library index restored from storage backup");
   const db = new Db(dbPath(cfg));
@@ -112,6 +130,7 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
       await new Promise<void>((res) => server.close(() => res()));
       await backup.flush();
       db.close();
+      lock.close();
     },
   };
 }

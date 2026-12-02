@@ -90,7 +90,9 @@ Keys on the live screen: `1`–`8` sounds, `N` `F` `S` normal / fight / success,
   (the live screen plays the opener once, then the takes). Normal music: three takes. Music takes are 240 s by default
   (Settings, per state; about 6,400 credits per take at the default rate). Ambience beds: two looping 30 s takes that
   alternate. Success: two 30 s stingers.
-- **Queue.** Jobs persist in SQLite and survive a restart. Music runs at most two at a time (Creator plan), sound
+- **Queue.** Jobs persist in SQLite. Queued jobs survive a restart; a take that was being made when the server
+  stopped is not made again on its own (ElevenLabs may have charged it): it fails, is booked at its estimate, and
+  can be asked for again. Only one server may use a data folder. Music runs at most two at a time (Creator plan), sound
   effects in their own lane. Rate limits and provider errors are retried.
 - **Cost.** Sound effects report their credits; music cost is estimated (`XI_MUSIC_CREDITS_PER_MIN`) and marked as an
   estimate. `GET /api/usage` sums the month, including takes that were delivered but could not be stored. The monthly

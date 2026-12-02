@@ -220,11 +220,17 @@ export class Db {
     return r ? (JSON.parse(r.data) as JobRecord) : undefined;
   }
 
-  /** Jobs left running by a stopped process go back to the queue. */
-  requeueRunning(): number {
+  /**
+   * Jobs a stopped process left running. Their call to the provider was made and may have been
+   * charged, so they are not run again on their own: they fail with that note and are booked at
+   * their estimate (the monthly cap errs on the safe side). The request shows them as failed; the
+   * GM asks again if the take is missing.
+   */
+  failInterrupted(error: string): JobRecord[] {
     const running = this.jobs("running");
-    for (const j of running) this.putJob({ ...j, status: "queued", started_at: undefined });
-    return running.length;
+    const now = new Date().toISOString();
+    for (const j of running) this.putJob({ ...j, status: "failed", error, credits: j.estimated_credits, credits_source: "estimate", finished_at: now });
+    return running;
   }
 
   // ---- adventures ----

@@ -343,21 +343,49 @@ describe("budget and auth", () => {
 });
 
 describe("restart", () => {
-  it("puts interrupted jobs back in the queue", async () => {
+  it("does not make an interrupted take again on its own, books it, and keeps what waited in the queue", async () => {
     const slow = new FakeGenerator(10_000);
     await app.close();
     fake = slow;
     await start();
-    await api("/api/requests", { method: "POST", json: { kind: "fx", description: "creaking beam" } });
+    // Two takes run at once (sound lane), the third waits.
+    await api("/api/requests", { method: "POST", json: { kind: "fx", description: "creaking beam", takes: 3, policy: "generate" } });
     await new Promise((r) => setTimeout(r, 50));
-    expect(app.db.jobs("running")).toHaveLength(1);
+    expect(app.db.jobs("running")).toHaveLength(2);
     await app.close();
-    expect(slow.calls).toHaveLength(1);
+    expect(slow.calls).toHaveLength(2);
     fake = new FakeGenerator();
     await start();
     await app.gen.whenIdle();
-    expect(app.db.jobs("done")).toHaveLength(1);
-    expect(app.db.jobs("done")[0].attempts).toBe(1);
+    expect(fake.calls).toHaveLength(1); // only the take that never reached the provider
+    const failed = app.db.jobs("failed");
+    expect(failed).toHaveLength(2);
+    expect(failed.every((j) => /Interrupted by a server restart/.test(j.error ?? "") && j.credits === j.estimated_credits)).toBe(true);
+    expect((await api("/api/usage")).body.spent).toBe(failed.reduce((n, j) => n + (j.credits ?? 0), 0) + 28);
+  });
+
+  it("books a job that was running when the process died, at the next start", async () => {
+    await app.close();
+    fake = new FakeGenerator(10_000);
+    await start();
+    await api("/api/requests", { method: "POST", json: { kind: "fx", description: "creaking beam" } });
+    await new Promise((r) => setTimeout(r, 50));
+    // A crash: nothing is cleaned up, the job stays "running" in the database.
+    const [job] = app.db.jobs("running");
+    await app.close();
+    const { Db } = await import("../src/db");
+    const db = new Db(join(dir, "moodforge.sqlite"));
+    db.putJob({ ...job, status: "running" });
+    db.close();
+    fake = new FakeGenerator();
+    await start();
+    await app.gen.whenIdle();
+    expect(fake.calls).toHaveLength(0);
+    expect(app.db.jobs("failed")[0]).toMatchObject({ id: job.id, credits: job.estimated_credits, error: expect.stringMatching(/not made again/) });
+  });
+
+  it("lets only one server use a data folder", async () => {
+    await expect(createApp(readConfig({ DATA_DIR: dir }), { generator: fake, log: () => undefined })).rejects.toThrow(/already using/);
   });
 });
 

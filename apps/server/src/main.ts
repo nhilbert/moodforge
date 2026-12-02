@@ -20,6 +20,6 @@ app.server.listen(cfg.port, cfg.host, async () => {
 
 for (const sig of ["SIGINT", "SIGTERM"] as const)
   process.on(sig, () => {
-    console.log("stopping; running jobs go back to the queue");
+    console.log("stopping; takes being made are cut off and not made again (they may have been charged); queued ones wait for the next start");
     void app.close().then(() => process.exit(0));
   });
