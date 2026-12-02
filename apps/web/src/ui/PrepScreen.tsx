@@ -370,7 +370,11 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
               if (c && !(await ask({ title: `Generate “${i.label}” now?`, body: [`About ${fmt(c)} ElevenLabs credits (estimate).`], ok: "Generate" }))) return;
               void act(null, () => api.generate(adv.id, [i.id]));
             }}
-            onTake={(i) => void act(null, () => api.take(adv.id, i.id)).then(() => toast("Generating another take"))}
+            onTake={async (i) => {
+              const c = extra(i)?.take_credits ?? 0;
+              if (!(await ask({ title: `Another take of “${i.label}”?`, body: [`Made from the description as it is now${c ? `: about ${fmt(c)} ElevenLabs credits (estimate)` : ""}.`], ok: "Generate" }))) return;
+              if (await act(null, () => api.take(adv.id, i.id))) toast("Generating another take");
+            }}
             onListen={(i) => void listen(i).catch((e) => setErr(e))}
           />
           <SourceColumn adv={adv} place={place} section={section} sel={sel} onMark={(id) => setSel(id)} />

@@ -269,13 +269,13 @@ export class Db {
 
   // ---- usage ----
 
-  /** Credits charged in a month (YYYY-MM), and still reserved by queued or running jobs. */
+  /** Credits charged in a month (YYYY-MM): every job with booked credits, also one that failed after delivery; and still reserved by queued or running jobs. */
   usage(month: string): { spent: number; reserved: number; jobs: number; estimated_jobs: number } {
     const spent = this.sql
-      .prepare(`SELECT COALESCE(SUM(credits), 0) AS c, COUNT(*) AS n FROM jobs WHERE status = 'done' AND substr(finished_at, 1, 7) = ?`)
+      .prepare(`SELECT COALESCE(SUM(credits), 0) AS c, COUNT(*) AS n FROM jobs WHERE credits IS NOT NULL AND substr(finished_at, 1, 7) = ?`)
       .get(month) as { c: number; n: number };
     const est = this.sql
-      .prepare(`SELECT COUNT(*) AS n FROM jobs WHERE status = 'done' AND substr(finished_at, 1, 7) = ? AND json_extract(data, '$.credits_source') = 'estimate'`)
+      .prepare(`SELECT COUNT(*) AS n FROM jobs WHERE credits IS NOT NULL AND substr(finished_at, 1, 7) = ? AND json_extract(data, '$.credits_source') = 'estimate'`)
       .get(month) as { n: number };
     const reserved = this.sql
       .prepare(`SELECT COALESCE(SUM(estimated_credits), 0) AS c FROM jobs WHERE status IN ('queued', 'running')`)

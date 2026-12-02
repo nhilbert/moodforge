@@ -90,9 +90,12 @@ export async function newTake(c: LiveController, adventureId?: string) {
     if (!(fromPlan && adv && item)) void planMusic(c.lib, adventureId, sc.id, state, { add: [take] }).catch(() => c.toast("The take plays here, but the adventure plan could not be updated"));
   } catch (e) {
     c.setTakeStatus(null);
-    c.toast(`New take failed: ${(e as Error).message}`);
+    c.toast(e instanceof StillMaking ? e.message : `New take failed: ${(e as Error).message}`);
   }
 }
+
+/** The take was ordered and may still arrive: this is not a failure, and asking again would pay twice. */
+class StillMaking extends Error {}
 
 /** The plan item behind this place's slot for a state: the one the playing track came from, else the first with music, else the adventure's default. */
 function planItem(adv: AdventureView, placeId: string, state: GameState, np: Asset | undefined): PlanItem | undefined {
@@ -110,14 +113,25 @@ function planItem(adv: AdventureView, placeId: string, state: GameState, np: Ass
 /** Polls until the item has an asset that was not there before; returns the new ones. */
 async function waitForNew(advId: string, itemId: string, before: Set<string>, progress: (t: string) => void): Promise<Asset[]> {
   const t0 = Date.now();
+  let lostSince = 0;
   while (Date.now() - t0 < 15 * 60_000) {
     await new Promise((r) => setTimeout(r, 2000));
-    const x = (await api.get(advId)).extras[itemId];
+    // A status check that does not come through (Wi-Fi at the table) is tried again for a minute:
+    // the take is being made on the server either way.
+    let view;
+    try { view = await api.get(advId); lostSince = 0; }
+    catch {
+      lostSince ||= Date.now();
+      if (Date.now() - lostSince > 60_000) throw new StillMaking("Lost the connection to the server. The take is still being made there and shows up in Prep when it is ready; no need to ask again.");
+      progress(`reconnecting · ${Math.round((Date.now() - t0) / 1000)} s`);
+      continue;
+    }
+    const x = view.extras[itemId];
     const fresh = (x?.assets ?? []).filter((a) => !before.has(a.id));
     const p = x?.progress;
     if (fresh.length && (!p || p.state !== "generating" && p.state !== "queued")) return fresh;
     if (p?.state === "failed" && !fresh.length) throw new Error(p.error ?? "Generation failed.");
     progress(`${p?.state === "queued" ? "queued" : "generating"} · ${Math.round((Date.now() - t0) / 1000)} s`);
   }
-  throw new Error("Taking longer than 15 minutes. It goes on on the server; the take shows up in Prep.");
+  throw new StillMaking("Taking longer than 15 minutes. It goes on on the server; the take shows up in Prep.");
 }

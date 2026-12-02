@@ -96,6 +96,13 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl }: 
 
   const s = cfg?.server;
   const d = cfg?.defaults;
+  // The server's BUDGET_CREDITS_MONTH is a ceiling: the cap can be set lower, never higher or off.
+  const ceiling = cfg?.budget.env_credits_month ?? 0;
+  const capNum = Number(cap);
+  const capProblem = cap.trim() === "" || !Number.isInteger(capNum) || capNum < 0 ? "Enter a whole number of credits, 0 or more."
+    : ceiling && capNum === 0 ? `The server allows at most ${fmt(ceiling)} credits per month; "no cap" is not possible.`
+    : ceiling && capNum > ceiling ? `The server allows at most ${fmt(ceiling)} credits per month.`
+    : "";
   const left = usage && usage.cap ? Math.max(0, usage.cap - usage.spent - usage.reserved) : null;
 
   return (
@@ -154,7 +161,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl }: 
       {cfg && usage && (
         <section class="card">
           <h2>Budget</h2>
-          <p class="hint">Generation stops before a request would go over the monthly cap. Reused library sounds cost nothing.</p>
+          <p class="hint">A request that would go over the monthly cap is refused, and queued jobs are held back once it is reached. Reused library sounds cost nothing.</p>
           <div class="meter">
             <div class="mbar"><i style={{ width: `${usage.cap ? Math.min(100, (100 * (usage.spent + usage.reserved)) / usage.cap) : 0}%` }} /></div>
             <span><b>{fmt(usage.spent)}</b> credits used in {usage.month}{usage.reserved ? `, ${fmt(usage.reserved)} reserved for running jobs` : ""}
@@ -163,12 +170,14 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl }: 
           <dl class="form">
             <dt><label for="cap">Monthly cap</label></dt>
             <dd class="inl">
-              <input id="cap" type="number" min="0" step="1000" value={cap} onInput={(e) => setCap((e.target as HTMLInputElement).value)} />
-              <span>credits (0 = no cap)</span>
-              <button class="btn" disabled={cap === "" || Number(cap) === cfg.budget.credits_month} onClick={() => void saveCap(Math.max(0, Number(cap)))}>Save</button>
+              <input id="cap" type="number" min={ceiling ? 1 : 0} max={ceiling || undefined} step="1000" value={cap} aria-describedby="cap-note"
+                aria-invalid={!!capProblem} onInput={(e) => setCap((e.target as HTMLInputElement).value)} />
+              <span id="cap-note">{ceiling ? `credits (at most ${fmt(ceiling)}, the server's limit)` : "credits (0 = no cap)"}</span>
+              <button class="btn" disabled={!!capProblem || Number(cap) === cfg.budget.credits_month} onClick={() => void saveCap(Number(cap))}>Save</button>
               {cfg.budget.source === "app"
                 ? <button class="lnk" onClick={() => void saveCap(null)}>Use the server's value ({cfg.budget.env_credits_month ? fmt(cfg.budget.env_credits_month) : "no cap"})</button>
                 : <span class="hint">from the server's .env</span>}
+              {capProblem && cap !== "" && <span class="err-text" role="alert">{capProblem}</span>}
             </dd>
           </dl>
         </section>

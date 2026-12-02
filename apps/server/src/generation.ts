@@ -89,11 +89,14 @@ export class GenerationService {
     for (let i = 0; i < 50 && this.running.music + this.running.sfx > 0; i++) await new Promise((r) => setTimeout(r, 20));
   }
 
-  /** Match and estimate without storing anything. With choices: the plan for the GM's pick. */
-  preview(input: AssetRequestInput, choices?: RequestChoices): Preview {
+  /**
+   * Match and estimate without storing anything. With choices: the plan for the GM's pick.
+   * `withoutOpener`: fight music without its opener (one more take of the fight music itself).
+   */
+  preview(input: AssetRequestInput, choices?: RequestChoices, o: { withoutOpener?: boolean } = {}): Preview {
     const library = this.db.assets({ status: "active" });
     const exposure = this.db.exposure(new Date(Date.now() - EXPOSURE_WINDOW_DAYS * 86_400_000).toISOString());
-    const specs = expandRequest(input, this.o.musicLengths?.()).map((spec) => ({
+    const specs = this.specs(input, o).map((spec) => ({
       spec,
       plan: planRequest(spec, library, { rates: this.o.rates, exposure, choice: choices?.[specKey(spec)] }),
     }));
@@ -110,8 +113,8 @@ export class GenerationService {
    * the GM's pick from the offered matches; it is logged as accept/reject/generate, and an
    * accepted asset remembers the request text as an alias for later matching.
    */
-  submit(input: AssetRequestInput, choices?: RequestChoices): { group_id: string; requests: RequestView[]; estimated_credits: number } {
-    const p = this.preview(input, choices);
+  submit(input: AssetRequestInput, choices?: RequestChoices, o: { withoutOpener?: boolean } = {}): { group_id: string; requests: RequestView[]; estimated_credits: number } {
+    const p = this.preview(input, choices, o);
     const cap = this.cap;
     if (cap > 0 && p.estimated_credits > 0) {
       const left = cap - p.budget.spent - p.budget.reserved;
@@ -143,6 +146,17 @@ export class GenerationService {
     }
     this.pump();
     return { group_id, requests: out, estimated_credits: p.estimated_credits };
+  }
+
+  private specs(input: AssetRequestInput, o: { withoutOpener?: boolean } = {}): RequestSpec[] {
+    const all = expandRequest(input, this.o.musicLengths?.());
+    const rest = o.withoutOpener ? all.filter((s) => s.role !== "opener") : all;
+    return rest.length ? rest : all;
+  }
+
+  /** Credits of one more take of a request (fight music without its opener), at today's lengths; no library lookup. */
+  takeCredits(input: AssetRequestInput): number {
+    return this.specs({ ...input, takes: 1 }, { withoutOpener: true }).reduce((n, s) => n + estimateTakeCredits(s, this.o.rates), 0);
   }
 
   private logDecisions(r: RequestRecord, plan: RequestPlan, byGm: boolean) {
@@ -230,6 +244,7 @@ export class GenerationService {
       while (this.running[lane] < limit) {
         const job = this.db.nextJob(lane, now);
         if (!job) break;
+        if (this.overBudget(job)) continue;
         // Marked running synchronously, so the next loop pass cannot pick it again.
         const started = { ...job, status: "running" as const, attempts: job.attempts + 1, started_at: new Date().toISOString() };
         this.db.putJob(started);
@@ -245,16 +260,37 @@ export class GenerationService {
     }
   }
 
+  /**
+   * The cap is checked again right before each call to the provider, not only when a request is
+   * accepted: estimates can be low, and the cap can be lowered while jobs wait. A job that would
+   * pass it is not generated; it fails with a message and can be asked for again later.
+   */
+  private overBudget(job: JobRecord): boolean {
+    const cap = this.cap;
+    if (cap <= 0) return false;
+    const spent = this.db.usage(month()).spent;
+    const inFlight = this.db.jobs("running").reduce((n, j) => n + j.estimated_credits, 0);
+    if (spent + inFlight + job.estimated_credits <= cap) return false;
+    const error = `Not generated: the monthly credit budget is used up (${spent} of ${cap} credits spent, about ${job.estimated_credits} more needed).`;
+    this.db.putJob({ ...job, status: "failed", error, finished_at: new Date().toISOString() });
+    this.touchRequest(job.request_id);
+    this.o.log?.(`job ${job.id} held back: ${error}`);
+    return true;
+  }
+
   private async run(job: JobRecord) {
     const r = this.db.request(job.request_id);
     if (!r) return;
     const t0 = Date.now();
+    /** Credits of a generation the provider delivered: booked even if storing it fails. */
+    let delivered: { credits: number; source: "provider" | "estimate" } | undefined;
     try {
       const res =
         job.lane === "music"
           ? await this.gen.music(job.params as never, this.abort.signal)
           : await this.gen.sfx(job.params as never, this.abort.signal);
       const credits = res.credits ?? job.estimated_credits;
+      delivered = { credits, source: res.credits !== undefined ? "provider" : "estimate" };
       const spec = r.spec;
       const { asset } = await this.lib.ingest(res.audio, res.format, {
         kind: spec.kind,
@@ -284,6 +320,14 @@ export class GenerationService {
       this.db.putRequest(this.withStatus(cur));
       this.o.log?.(`job ${job.id} ${spec.kind} take ${job.take} done in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${credits} credits`);
     } catch (e) {
+      if (delivered) {
+        // Paid for, but not stored (disk full, storage unreachable). Generating it again would pay again.
+        const error = `Generated, but storing it failed: ${(e as Error).message}`;
+        this.db.putJob({ ...job, status: "failed", error, credits: delivered.credits, credits_source: delivered.source, finished_at: new Date().toISOString() });
+        this.o.log?.(`job ${job.id} ${error}`);
+        this.touchRequest(r.id);
+        return;
+      }
       if (this.stopped) {
         this.db.putJob({ ...job, status: "queued", attempts: job.attempts - 1, started_at: undefined });
         return;

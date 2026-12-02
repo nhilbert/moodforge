@@ -480,13 +480,15 @@ function Detail({ c }: { c: Ctx }) {
       </div>
     );
   if (sel.k === "track" || sel.k === "opener") return <TrackDetail c={c} />;
-  if (sel.k === "part") return <PartDetail c={c} />;
-  if (sel.k === "pad") return <PadDetail c={c} key={sel.key} />;
+  // Each panel is keyed by what it edits: a panel opened for another target starts fresh
+  // (no cost check, search or busy state carried over from the previous one).
+  if (sel.k === "part") return <PartDetail c={c} key={`${c.sc.id}:${sel.bed}:${sel.el}`} />;
+  if (sel.k === "pad") return <PadDetail c={c} key={`${sc.id}:pad:${sel.key}`} />;
   if (sel.k === "add-music") {
     const st = sel.state;
     const slot = sc.slots.find((x) => x.state === st)!;
     return (
-      <AddPanel c={c} eyebrow="Add to music" title={`${STATE_LABEL[st]} music`} kinds={st === "success" ? ["stinger", "music"] : ["music"]}
+      <AddPanel key={`${c.sc.id}:music:${st}`} c={c} eyebrow="Add to music" title={`${STATE_LABEL[st]} music`} kinds={st === "success" ? ["stinger", "music"] : ["music"]}
         inScene={[...slot.pins, ...(slot.opener ? [slot.opener] : [])]}
         fileKind={st === "success" ? "stinger" : "music"} genKind="music" state={st}
         onAdd={async (assets) => {
@@ -505,7 +507,7 @@ function Detail({ c }: { c: Ctx }) {
         }} />
     );
   }
-  return <AddPart c={c} bedId={sel.bed} />;
+  return <AddPart key={`${c.sc.id}:part:${sel.bed}`} c={c} bedId={sel.bed} />;
 }
 
 function AddPart({ c, bedId }: { c: Ctx; bedId: string }) {

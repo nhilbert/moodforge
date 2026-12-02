@@ -31,7 +31,7 @@ git-ignored, so keys stay on your machine. `.env.example` lists every setting wi
 ```
 ELEVENLABS_API_KEY=sk_...                # ElevenLabs → Developers → API keys
 ANTHROPIC_API_KEY=sk-ant-...             # planner; console.anthropic.com → API keys
-BUDGET_CREDITS_MONTH=60000               # optional cap; 0 = none
+BUDGET_CREDITS_MONTH=60000               # monthly ceiling; the app can only set it lower. 0 = none
 ```
 
 Claude Code may show a note that it does not use `ANTHROPIC_API_KEY` for its own login; that is expected.
@@ -86,13 +86,18 @@ Keys on the live screen: `1`–`8` sounds, `N` `F` `S` normal / fight / success,
   to calibrate the thresholds later, and an accepted request text becomes an alias of the asset.
 - **Wear-out.** The browser reports which files played in which session (`POST /api/plays`). Music heard in more
   than four sessions within 120 days counts as half a take, so a fresh take is generated beside it.
-- **Lessons from the sample check.** Fight music becomes one 15 s crescendo opener plus three steady 60 s fight takes
-  (the live screen plays the opener once, then the takes). Normal music: three 60 s takes. Ambience beds: two looping
-  30 s takes that alternate. Success: two short stingers.
+- **Lessons from the sample check.** Fight music becomes one 15 s crescendo opener plus three steady fight takes
+  (the live screen plays the opener once, then the takes). Normal music: three takes. Music takes are 240 s by default
+  (Settings, per state; about 6,400 credits per take at the default rate). Ambience beds: two looping 30 s takes that
+  alternate. Success: two 30 s stingers.
 - **Queue.** Jobs persist in SQLite and survive a restart. Music runs at most two at a time (Creator plan), sound
   effects in their own lane. Rate limits and provider errors are retried.
 - **Cost.** Sound effects report their credits; music cost is estimated (`XI_MUSIC_CREDITS_PER_MIN`) and marked as an
-  estimate. `GET /api/usage` sums the month; `BUDGET_CREDITS_MONTH` refuses requests that would pass the cap.
+  estimate. `GET /api/usage` sums the month, including takes that were delivered but could not be stored. The monthly
+  cap is checked when a request comes in and again before each call to ElevenLabs, so queued jobs stop once it is
+  reached. `BUDGET_CREDITS_MONTH` is a ceiling: the settings page can set a lower cap, not a higher one or none.
+- **More takes** of a plan line are made from the line as it is now (description, mood or category, today's length),
+  one at a time per line.
 - **Loudness.** Measured on ingest with the same BS.1770 code as the browser. Files are stored unchanged; playback
   levels them to -23 LUFS.
 - **Storage.** `STORAGE=local` keeps files in `apps/server/data/objects` (git-ignored). `STORAGE=s3` keeps them in a

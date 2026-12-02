@@ -288,6 +288,38 @@ describe("reuse decisions (asset-reuse research)", () => {
 });
 
 describe("budget and auth", () => {
+  it("stops generating when sounds cost more than estimated: the cap is checked before each call", async () => {
+    await app.close();
+    await start({ BUDGET_CREDITS_MONTH: "100" });
+    // Eight 1 s sounds are estimated at 12 credits each (96, accepted); the fake charges 28 each.
+    for (let i = 0; i < 8; i++)
+      expect((await api("/api/requests", { method: "POST", json: { kind: "fx", description: `knock number ${i}`, duration_s: 1, policy: "generate" } })).status).toBe(202);
+    await app.gen.whenIdle();
+    const u = (await api("/api/usage")).body;
+    expect(fake.calls.length).toBeLessThan(8);
+    expect(u.spent).toBeLessThanOrEqual(100 + 2 * 28); // at most what was already running when the cap was reached
+    expect(app.db.jobs("failed").some((j) => /budget is used up/.test(j.error ?? ""))).toBe(true);
+  });
+
+  it("holds back queued jobs when the cap is lowered", async () => {
+    const r = await api("/api/requests", { method: "POST", json: { kind: "fx", description: "glass breaking", duration_s: 1, takes: 6, policy: "generate" } });
+    expect(r.status).toBe(202);
+    await api("/api/settings", { method: "PATCH", json: { budget_credits_month: 1 } });
+    await app.gen.whenIdle();
+    expect(fake.calls.length).toBe(2); // the two already running
+    expect(app.db.jobs("failed").filter((j) => /budget is used up/.test(j.error ?? ""))).toHaveLength(4);
+  });
+
+  it("books a generation that was delivered but could not be stored, and does not generate it again", async () => {
+    (app.lib as { ingest: unknown }).ingest = async () => { throw new Error("disk full"); };
+    await api("/api/requests", { method: "POST", json: { kind: "fx", description: "a single bell", duration_s: 1, policy: "generate" } });
+    await app.gen.whenIdle();
+    expect(fake.calls).toHaveLength(1);
+    const [job] = app.db.jobs("failed");
+    expect(job).toMatchObject({ credits: 28, error: expect.stringMatching(/storing it failed: disk full/) });
+    expect((await api("/api/usage")).body.spent).toBe(28);
+  });
+
   it("refuses a request over the monthly cap", async () => {
     await app.close();
     await start({ BUDGET_CREDITS_MONTH: "100" });
@@ -330,22 +362,35 @@ describe("restart", () => {
 });
 
 describe("settings page", () => {
-  it("overrides the budget from the environment, survives a restart and can be reset", async () => {
+  it("treats the environment budget as a ceiling the app can only lower; the lower cap survives a restart", async () => {
     await app.close();
     await start({ BUDGET_CREDITS_MONTH: "100" });
     let s = await api("/api/settings");
     expect(s.body.budget).toEqual({ credits_month: 100, source: "env", env_credits_month: 100 });
     expect(s.body.server.elevenlabs.key).toBe(false);
     expect(JSON.stringify(s.body)).not.toMatch(/apiKey|api_key"/);
-    s = await api("/api/settings", { method: "PATCH", json: { budget_credits_month: 0 } });
-    expect(s.body.budget.source).toBe("app");
+    // Neither "no cap" nor more than the environment allows.
+    for (const v of [0, 101, -5, 12.5, "50"]) expect((await api("/api/settings", { method: "PATCH", json: { budget_credits_month: v } })).status).toBe(400);
+    s = await api("/api/settings", { method: "PATCH", json: { budget_credits_month: 40 } });
+    expect(s.body.budget).toMatchObject({ credits_month: 40, source: "app" });
     await app.close();
     await start({ BUDGET_CREDITS_MONTH: "100" });
-    // No cap now: the request that the environment cap refused goes through.
-    expect((await api("/api/requests", { method: "POST", json: { kind: "ambience_bed", description: "wind in pines" } })).status).toBe(202);
+    expect((await api("/api/settings")).body.budget.credits_month).toBe(40);
+    // A request the lower cap refuses.
+    expect((await api("/api/requests", { method: "POST", json: { kind: "ambience_bed", description: "wind in pines" } })).status).toBe(402);
     s = await api("/api/settings", { method: "PATCH", json: { budget_credits_month: null } });
     expect(s.body.budget.credits_month).toBe(100);
-    expect((await api("/api/settings", { method: "PATCH", json: { budget_credits_month: -5 } })).status).toBe(400);
+    // Without a budget in the environment the app sets any cap, 0 = none.
+    await app.close();
+    await start();
+    expect((await api("/api/settings", { method: "PATCH", json: { budget_credits_month: 0 } })).body.budget.credits_month).toBe(0);
+  });
+
+  it("changes nothing when part of a settings change is refused", async () => {
+    const before = (await api("/api/settings")).body.music_lengths.normal_s;
+    const r = await api("/api/settings", { method: "PATCH", json: { music_lengths: { normal_s: 99 }, budget_credits_month: -1 } });
+    expect(r.status).toBe(400);
+    expect((await api("/api/settings")).body.music_lengths.normal_s).toBe(before);
   });
 
   it("generates music at the lengths set per state", async () => {

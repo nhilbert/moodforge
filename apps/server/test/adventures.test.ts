@@ -116,6 +116,38 @@ describe("adventures", () => {
     expect(generated).toBe(2 + 2 + 3 + 1); // music takes, wheel bed takes, drip spot takes, coins
   });
 
+  it("makes another take from the line as it is now, and one at a time", async () => {
+    const a = await planned();
+    const coins = a.plan.places[0].items.find((i: any) => i.key === "coins");
+    await api(`/api/adventures/${a.id}/generate`, { json: { items: [coins.id] } });
+    await app.gen.whenIdle();
+    await api(`/api/adventures/${a.id}/items/${coins.id}`, { method: "PATCH", json: { prompt: "A single heavy iron key dropped on stone" } });
+    const take = () => api(`/api/adventures/${a.id}/items/${coins.id}/takes`, { json: {} });
+    const both = await Promise.all([take(), take()]); // a double click
+    expect(both.map((r) => r.status).sort()).toEqual([202, 409]);
+    await app.gen.whenIdle();
+    expect(fake.calls).toHaveLength(2);
+    expect((fake.calls[1].params as { text: string }).text).toContain("iron key");
+    const after = (await api(`/api/adventures/${a.id}`)).body.adventure;
+    expect(after.extras[coins.id].assets).toHaveLength(2);
+  });
+
+  it("makes another music take at today's length, and says what it costs", async () => {
+    const a = await planned();
+    const music = a.plan.places[0].items.find((i: any) => i.layer === "music" && i.state === "normal");
+    await api(`/api/adventures/${a.id}/generate`, { json: { items: [music.id] } });
+    await app.gen.whenIdle();
+    await api("/api/settings", { method: "PATCH", json: { music_lengths: { normal_s: 60 } } });
+    const view = (await api(`/api/adventures/${a.id}`)).body.adventure;
+    expect(view.extras[music.id].take_credits).toBe(1600);
+    const calls = fake.calls.length;
+    expect((await api(`/api/adventures/${a.id}/items/${music.id}/takes`, { json: {} })).status).toBe(202);
+    await app.gen.whenIdle();
+    expect(fake.calls).toHaveLength(calls + 1);
+    expect((fake.calls.at(-1)!.params as { length_ms: number }).length_ms).toBe(60_000);
+    expect(app.db.usage(new Date().toISOString().slice(0, 7)).spent).toBeGreaterThan(0);
+  });
+
   it("marks plan items found in the library as library", async () => {
     const a = await planned();
     const coins = a.plan.places[0].items.find((i: any) => i.key === "coins");

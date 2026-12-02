@@ -48,7 +48,14 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label
   const [category, setCategory] = useState("");
   const [mo, setMo] = useState(MUSIC_MOODS.includes(mood as never) ? mood! : "");
   const [intensity, setIntensity] = useState<Intensity | "">("");
-  const [pre, setPre] = useState<Preview | null>(null);
+  /**
+   * The last library check and the exact request it was made for. It is shown, and can be sent,
+   * only while the panel would still ask for that same request: a different target (state, kind)
+   * or a changed field makes it stale, so the cost on screen is always the cost of what is sent.
+   */
+  const [checked, setChecked] = useState<{ preview: Preview; input: AssetRequestInput } | null>(null);
+  /** Answers to an older check that arrive late are dropped. */
+  const seq = useRef(0);
   /** Ticked library assets per spec; undefined = not decided yet (server's pre-selection). */
   const [picked, setPicked] = useState<Record<string, string[]> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -70,17 +77,21 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label
     ...(!music && kind !== "ambience_bed" && len ? { duration_s: Number(len) } : {}),
     ...(music ? { mood: mo || undefined, intensity: intensity || undefined } : { category: category || undefined }),
   });
+  const pre = checked && JSON.stringify(checked.input) === JSON.stringify(input()) ? checked.preview : null;
   const choices = (p: Record<string, string[]> | null): RequestChoices | undefined =>
     p ? Object.fromEntries(Object.entries(p).map(([k, use]) => [k, { use }])) : undefined;
-  const reset = () => { setPre(null); setPicked(null); };
+  const reset = () => { seq.current++; setChecked(null); setPicked(null); };
 
   const find = async (p: Record<string, string[]> | null = picked, desc = text) => {
     setErr(null);
+    const n = ++seq.current;
+    const asked = input(desc);
     try {
-      const r = await preview(input(desc), choices(p));
-      setPre(r);
+      const r = await preview(asked, choices(p));
+      if (n !== seq.current) return;
+      setChecked({ preview: r, input: asked });
       setPicked(Object.fromEntries(r.specs.map((x) => [specKey(x.spec), p?.[specKey(x.spec)] ?? x.plan.reuse])));
-    } catch (e) { setErr(e); }
+    } catch (e) { if (n === seq.current) setErr(e); }
   };
   /** Claude turns the scene (a place) into a music prompt; the library check follows at once. */
   const write = async () => {
@@ -115,12 +126,14 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label
     } catch (e) { setErr(e); setPlaying(null); }
   };
   const go = async () => {
+    if (!pre || !checked) return;
+    const asked = checked.input;
     setErr(null);
     audio.current?.pause();
     setPlaying(null);
     setBusy("Starting…");
     try {
-      const r = await requestAndFetch(lib, input(), setBusy, choices(picked));
+      const r = await requestAndFetch(lib, asked, setBusy, choices(picked));
       const errors = r.map((x) => x.error).filter(Boolean);
       await onDone(r, text.trim());
       if (errors.length) setErr(new Error(`Not everything could be generated: ${errors.join("; ")}`));

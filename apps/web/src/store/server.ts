@@ -275,6 +275,8 @@ export async function download(lib: Library, a: Asset): Promise<Asset> {
 
 export interface ItemExtra {
   credits: number;
+  /** Credits of one more take ("Other take"), at today's lengths. */
+  take_credits: number;
   progress?: { state: "queued" | "generating" | "ready" | "failed"; done: number; total: number; error?: string };
   assets: Asset[];
 }

@@ -19,6 +19,8 @@ export interface ItemProgress {
 export interface ItemExtra {
   /** Credits still to spend if this item is generated now (0 when filled or fully matched). */
   credits: number;
+  /** Credits of one more take ("Other take"), at today's lengths. */
+  take_credits: number;
   progress?: ItemProgress;
   assets: Asset[];
 }
@@ -378,18 +380,19 @@ export class AdventureService {
     return this.view(id);
   }
 
-  /** One more take for an item that already has assets. */
+  /**
+   * One more take for an item that already has assets. It is made from the line as it is now
+   * (description, mood or category, today's music length), not from the request that made the
+   * first takes. Refused while a take of the line is still being made, so a second click cannot buy a second take.
+   */
   anotherTake(id: string, itemId: string): AdventureView {
     const r = this.get(id);
     const { item, place } = this.find(r, itemId);
     if (item.manual) throw new Conflict("This line holds music added by hand: there is nothing to generate another take from.");
-    const reqs = item.request_group ? this.gen.group(item.request_group) : [];
-    const target = reqs.filter((q) => q.spec.role !== "opener").at(-1);
-    if (target) this.gen.addTake(target.id);
-    else {
-      const sub = this.gen.submit({ ...itemRequest(item, place, r.setting), takes: 1, policy: "generate" });
-      item.request_group = sub.group_id;
-    }
+    this.sync(r);
+    if (this.isRunning(item)) throw new Conflict("A take of this line is already being made. Wait for it before asking for another.");
+    const sub = this.gen.submit({ ...itemRequest(item, place, r.setting), takes: 1, policy: "generate" }, undefined, { withoutOpener: true });
+    item.request_group = sub.group_id;
     if (item.status === "library") item.status = "generate";
     this.save(r);
     return this.view(id);
@@ -434,7 +437,7 @@ export class AdventureService {
         };
       }
       const credits = assets.length ? 0 : this.gen.preview(itemRequest(item, place, r.setting)).estimated_credits;
-      extras[item.id] = { credits, progress, assets };
+      extras[item.id] = { credits, take_credits: item.manual ? 0 : this.gen.takeCredits(itemRequest(item, place, r.setting)), progress, assets };
     }
     return { ...r, extras, planner_ready: !!this.planner };
   }

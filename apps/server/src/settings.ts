@@ -1,11 +1,15 @@
 // Settings the GM changes in the app (settings page): the monthly credit budget and the
 // defaults for new adventures. The environment (.env) gives the starting values; a value
 // saved in the app wins until it is reset. Keys stay in the environment and are never sent.
+//
+// A monthly budget set in the environment (BUDGET_CREDITS_MONTH) is a ceiling: the app can set a
+// lower cap, never a higher one and never "no cap". Whoever holds the token cannot lift it.
 
 import { DEFAULT_MUSIC_LENGTHS, DEFAULT_SETTING, MUSIC_MAX_S, MUSIC_MIN_S, type AdventureSetting, type MusicLengths, type Vocals } from "@moodforge/domain";
 import type { Db } from "./db";
 
 export interface SettingsView {
+  /** env_credits_month > 0 is the ceiling the app cannot go above (0 = none). */
   budget: { credits_month: number; source: "app" | "env"; env_credits_month: number };
   defaults: AdventureSetting;
   /** Length of one music take per state, in seconds; the music model takes 10 to 300 s. */
@@ -20,7 +24,9 @@ export class ServerSettings {
   constructor(private readonly db: Db, private readonly envBudget: number) {}
 
   get budgetCreditsMonth(): number {
-    return this.db.setting<number>("budget_credits_month") ?? this.envBudget;
+    const saved = this.db.setting<number>("budget_credits_month");
+    if (this.envBudget > 0) return saved && saved > 0 ? Math.min(saved, this.envBudget) : this.envBudget;
+    return saved ?? 0;
   }
 
   get defaults(): AdventureSetting {
@@ -42,6 +48,16 @@ export class ServerSettings {
 
   /** budget: a number of credits (0 = no cap) or null to go back to the environment value. */
   update(b: { budget_credits_month?: unknown; defaults?: unknown; music_lengths?: unknown }): SettingsView {
+    // Everything is checked before anything is saved: a refused request changes nothing.
+    if (b.budget_credits_month !== undefined) {
+      const v = b.budget_credits_month;
+      if (v !== null && (typeof v !== "number" || !Number.isInteger(v) || v < 0))
+        throw new SettingsError("budget_credits_month must be a whole number of credits (0 = no cap) or null");
+      if (typeof v === "number" && this.envBudget > 0 && (v === 0 || v > this.envBudget))
+        throw new SettingsError(`The server allows at most ${this.envBudget} credits per month (BUDGET_CREDITS_MONTH); the cap can only be set lower.`);
+    }
+    if (b.defaults !== undefined && (!b.defaults || typeof b.defaults !== "object")) throw new SettingsError("defaults must be an object");
+    let lengths: MusicLengths | undefined;
     if (b.music_lengths !== undefined) {
       if (!b.music_lengths || typeof b.music_lengths !== "object") throw new SettingsError("music_lengths must be an object");
       const m = b.music_lengths as Record<string, unknown>;
@@ -53,16 +69,11 @@ export class ServerSettings {
           throw new SettingsError(`${k} must be between ${MUSIC_MIN_S} and ${MUSIC_MAX_S} seconds`);
         next[k] = Math.round(v);
       }
-      this.db.putSetting("music_lengths", next);
+      lengths = next;
     }
-    if (b.budget_credits_month !== undefined) {
-      const v = b.budget_credits_month;
-      if (v === null) this.db.putSetting("budget_credits_month", undefined);
-      else if (typeof v === "number" && Number.isFinite(v) && v >= 0) this.db.putSetting("budget_credits_month", Math.round(v));
-      else throw new SettingsError("budget_credits_month must be a number of credits (0 = no cap) or null");
-    }
+    if (lengths) this.db.putSetting("music_lengths", lengths);
+    if (b.budget_credits_month !== undefined) this.db.putSetting("budget_credits_month", b.budget_credits_month === null ? undefined : b.budget_credits_month);
     if (b.defaults !== undefined) {
-      if (!b.defaults || typeof b.defaults !== "object") throw new SettingsError("defaults must be an object");
       const d = b.defaults as Record<string, unknown>;
       const cur = this.defaults;
       this.db.putSetting("adventure_defaults", {
