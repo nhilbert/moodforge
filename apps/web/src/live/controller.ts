@@ -3,7 +3,7 @@
 // feedback/play history used for selection.
 
 import {
-  T, emptyHistory, layerGain, levels, newId, nextInSequence, pickNext,
+  T, emptyHistory, layerGain, levels, moodFit, newId, nextInSequence, pickNext,
   type AmbienceElement, type Asset, type FxPad, type GameState, type History, type Scene, type SessionEvent,
   type Soundscape, type Verdict, type Weights,
 } from "@moodforge/domain";
@@ -282,11 +282,16 @@ export class LiveController {
     const c = this.candidates();
     const h: History = { ...this.history, excluded: this.slotExcluded.get(this.slotKey(c.state)) ?? new Set() };
     const cur = this.t.nowPlaying ?? undefined;
-    // Files in this browser first: one still downloading would make the table wait.
-    const here = c.ids.filter((id) => !this.lib.get(id)?.remote);
-    const ids = here.length ? here : c.ids;
+    // Strict: only the tracks tagged with the mood, while there are any (Norman, 2026-12-04).
+    // Before, the mood was one term in the score: a fitting track heard in the last half hour, or one
+    // that had waited less, lost to untagged and other tracks.
+    const fit = moodFit(c.ids, (id) => this.lib.get(id)?.moods, this.s.mood, h.excluded);
+    // Files in this browser first: one still downloading would make the table wait. Only among the
+    // fitting ones: a fitting track still on its way beats one that does not fit.
+    const here = fit.filter((id) => !this.lib.get(id)?.remote);
+    const ids = here.length ? here : fit;
     const id = c.mode === "sequence"
-      ? nextInSequence(ids, h, cur)
+      ? nextInSequence(c.ids, h, cur, new Set(ids))
       : pickNext(ids.map((id) => ({ id, moods: this.lib.get(id)?.moods })), this.s.mood, h, Date.now(), cur)?.id;
     return this.lib.get(id);
   }
@@ -452,9 +457,17 @@ export class LiveController {
     this.s.mood = m;
     this.log({ type: "mood", mood: m });
     const c = this.candidates();
-    const fits = c.ids.some((id) => this.lib.get(id)?.moods?.includes(m));
+    const skipped = this.slotExcluded.get(this.slotKey(c.state)) ?? new Set<string>();
+    const fits = c.ids.some((id) => !skipped.has(id) && this.lib.get(id)?.moods?.includes(m));
     this.t.moodGap = fits || !this.s.sceneId ? null : { sceneId: this.s.sceneId, state: c.state, mood: m };
-    this.toast(fits ? `Playlist re-ranked for ${m}` : `No ${m} music here: the closest fit plays`);
+    // A track that already fits the new mood plays on.
+    const np = this.t.nowPlaying;
+    if (fits && np && c.ids.includes(np) && this.lib.get(np)?.moods?.includes(m)) {
+      this.toast(`${m}: this track fits, it plays on`);
+      this.changed();
+      return;
+    }
+    this.toast(fits ? `${m} music next` : `No ${m} music here: the other music plays`);
     await this.playNext({ fadeOut: T.moodCrossfade, fadeIn: T.moodCrossfade });
   }
 
@@ -647,6 +660,24 @@ export class LiveController {
       pads.splice(to - 1, 0, p);
       return pads;
     });
+  }
+
+  /**
+   * The playlist in a new order (the whole list of the slot that plays now). Order counts only when
+   * it plays in order, so a playlist that shuffled now plays in order. Returns the slot's state.
+   */
+  async reorderPlaylist(pins: string[]): Promise<GameState | null> {
+    const sc = this.current;
+    const st = this.candidates().state;
+    const slot = sc?.slots.find((x) => x.state === st);
+    if (!sc || !slot) return null;
+    const wasShuffle = slot.mode !== "sequence";
+    const put = (s: Scene) => { const x = s.slots.find((y) => y.state === st); if (x) { x.pins = [...pins]; x.mode = "sequence"; } };
+    put(sc);
+    await this.saveScene(sc.id, put);
+    if (wasShuffle) this.toast("The playlist now plays in this order");
+    this.changed();
+    return st;
   }
 
   /** Changes one scene in the saved setup the same way as in memory, then lets the app reload it. */

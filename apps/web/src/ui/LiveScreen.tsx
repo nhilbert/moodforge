@@ -138,15 +138,8 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
       <div class="body">
         <div class="pin">
           <section class="hero">
-            <div class="hrow"><span class="eye">{sc.summary}</span><button class="moodbtn" onClick={() => setMoodOpen(!moodOpen)}>{s.mood} ▾</button></div>
             <h2>{sc.name}</h2>
-            {moodOpen && (
-              <div class="moodmenu" data-overlay>
-                {Object.entries(DEFAULT_MOODS).filter(([m]) => m !== s.mood).map(([m, col]) => (
-                  <button key={m} onClick={() => { setMoodOpen(false); void c.setMood(m); }}><span class="mdot" style={{ background: col }} />{m}</button>
-                ))}
-              </div>
-            )}
+            <MoodSeg c={c} open={moodOpen} setOpen={setMoodOpen} />
             <MoodGap c={c} adventureId={adventureId} />
             <div class="layer" style={{ "--lc": "var(--c-music)" }}>
               <span class="tag">Music</span>
@@ -210,7 +203,7 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
         </div>
       </div>
 
-      {listOpen && <Playlist c={c} close={() => setListOpen(false)} />}
+      {listOpen && <Playlist c={c} adventureId={adventureId} close={() => setListOpen(false)} />}
       <PlaceBar c={c} />
 
       {t.started && t.interrupted && (
@@ -406,5 +399,43 @@ function PadButton({ label, icon, k, hit, onClick }: { label: string; icon?: str
     <button class={`pad ${hit ? "hit" : ""}`} onClick={onClick} title={k ? `${label} (key ${k})` : label}>
       <span class="pi"><Ico size={22} strokeWidth={1.75} aria-hidden /></span><span class="pl">{label}</span>{k ? <kbd>{k}</kbd> : null}
     </button>
+  );
+}
+
+/**
+ * The mood, as a segment like Normal / Fight / Success: the moods this scene's music (for the state
+ * that plays) is tagged with, with how many tracks each; the other moods behind "Other moods".
+ */
+function MoodSeg({ c, open, setOpen }: { c: LiveController; open: boolean; setOpen: (o: boolean) => void }) {
+  const pl = c.playlist();
+  const count = new Map<string, number>();
+  for (const id of pl.ids) if (!pl.skipped.has(id)) for (const m of c.lib.get(id)?.moods ?? []) count.set(m, (count.get(m) ?? 0) + 1);
+  const all = Object.keys(DEFAULT_MOODS);
+  const here = all.filter((m) => count.has(m) || m === c.s.mood);
+  const others = all.filter((m) => !here.includes(m));
+  const pick = (m: string) => { setOpen(false); void c.setMood(m); };
+  return (
+    <>
+      <div class="moodrow">
+        <div class="moodseg" role="radiogroup" aria-label="Mood">
+          {here.map((m) => (
+            <button key={m} role="radio" aria-checked={m === c.s.mood} class={`${m === c.s.mood ? "on" : ""} ${count.has(m) ? "" : "none"}`}
+              style={{ "--mc": DEFAULT_MOODS[m] }} onClick={() => pick(m)}
+              title={count.has(m) ? `${count.get(m)} track${count.get(m) === 1 ? "" : "s"} here` : "No music for this mood here"}>
+              <span class="mdot" />{m}
+            </button>
+          ))}
+        </div>
+        {others.length > 0 && <button class="moodmore" aria-expanded={open} onClick={() => setOpen(!open)} title="Other moods" aria-label="Other moods">More ▾</button>}
+      </div>
+      {open && (
+        <div class="moodmenu" data-overlay>
+          <span class="mm-say">No music here yet:</span>
+          {others.map((m) => (
+            <button key={m} onClick={() => pick(m)}><span class="mdot" style={{ background: DEFAULT_MOODS[m] }} />{m}</button>
+          ))}
+        </div>
+      )}
+    </>
   );
 }

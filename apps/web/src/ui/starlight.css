@@ -82,7 +82,6 @@ body{background-color:var(--b-bg);background-image:var(--sky);background-attachm
 .big{border-radius:999px;font-family:var(--serif);font-style:italic;font-weight:600;font-size:1.35rem;padding:10px 30px;border:1px solid var(--accent)}
 .btn,.setup .b,.pv .b,.ask-b,.pb-step,.pb-all,.openamb,.ret button,.moodmenu button,.moods button{border-radius:999px}
 .btn:hover:not(:disabled),.pad:hover:not(:disabled),.pl:hover,.prop:hover:not(:disabled){border-color:var(--accent)}
-.moodbtn{font-family:var(--serif);font-style:italic;font-size:1rem;padding:4px 14px;box-shadow:0 0 12px color-mix(in oklab,var(--mood) 45%,transparent)}
 .ask-b.danger,.btn.ok{border-radius:999px}
 
 /* music states */
@@ -201,8 +200,7 @@ kbd{border-radius:6px}
   /* One thin ring instead of the double frame; the scene name and mood share the first line */
   .card,.hero{border-radius:18px;box-shadow:inset 0 0 0 1px var(--hair),var(--shadow)}
   .hero{padding:8px 10px;gap:6px}
-  .hero h2{font-size:1.45rem;line-height:1.15;padding-right:110px}
-  .hero .hrow{top:9px;right:10px}
+  .hero h2{font-size:1.45rem;line-height:1.15}
   /* The music row without its own frame and side label */
   .hero .layer{grid-template-columns:minmax(0,1fr) auto;padding:2px 0 0;background:transparent;border:0;box-shadow:none;gap:2px 8px}
   .hero .layer .tag{display:none}

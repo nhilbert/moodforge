@@ -269,13 +269,17 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .steps .ttl .etitle{border:0;background:transparent;padding:0;border-radius:0;color:inherit;font-size:inherit;font-weight:inherit}
 .steps .ttl .retitle{display:block;width:min(30ch,78vw);font-size:1rem;font-weight:700;padding:5px 12px;color:var(--b-fg)}
 
-/* A playlist that plays in order: numbered tracks with up/down (Scenes) */
+/* A playlist: tracks with a grip to drag them (ui/reorder.ts); numbered when it plays in order (Scenes) */
 .it.ord{grid-template-columns:minmax(0,1fr) auto auto}
 .it.ord .ordn{color:var(--b-dim);font-variant-numeric:tabular-nums;margin-right:2px}
 .it .mv{display:inline-flex;gap:2px;flex:none}
 .it .mv button{width:26px;height:26px;padding:0;border:1px solid var(--b-line);background:transparent;border-radius:8px;font-size:.85rem;line-height:1;color:var(--b-fg)}
 .it .mv button:disabled{opacity:.3}
 .it .mv button:not(:disabled):hover{border-color:var(--b-fg)}
+.it .mv .grip{width:32px;height:32px;border:0;font-size:1.1rem;color:var(--b-dim);cursor:grab;user-select:none}
+.it .mv .grip:active{cursor:grabbing}
+.it .mv .grip:hover,.it .mv .grip:focus-visible{color:var(--b-fg);background:var(--b-sunk)}
+.it.drag{position:relative;z-index:1;background:var(--b-card);border-color:var(--b-dim);box-shadow:0 8px 22px rgb(0 0 0 / .25)}
 
 /* A set of variants in the add panel (Scenes): one row, its members when opened */
 .vset{display:grid;gap:4px}

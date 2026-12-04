@@ -120,10 +120,49 @@ export function pickNext(
   return ranked[ranked.length - 1].c;
 }
 
-/** Next pinned track in sequence mode, skipping excluded ones. */
-export function nextInSequence(pins: string[], h: History, currentId?: string): string | undefined {
-  const pool = pins.filter((p) => !h.excluded.has(p));
-  if (!pool.length) return undefined;
-  const i = currentId ? pool.indexOf(currentId) : -1;
-  return pool[(i + 1) % pool.length];
+/**
+ * The tracks a mood leaves to choose from (strict): those tagged with the mood that are not set
+ * aside; when none is, all of them, so the music never stops. An untagged track does not fit a mood.
+ */
+export function moodFit(ids: string[], moodsOf: (id: string) => string[] | undefined, mood: string, excluded: Set<string>): string[] {
+  const fit = ids.filter((id) => !excluded.has(id) && !!moodsOf(id)?.includes(mood));
+  return fit.length ? fit : ids;
+}
+
+/**
+ * Next pinned track in sequence mode, skipping excluded ones and, with `allowed`, those not in it
+ * (the tracks the mood leaves). Counts on from the current track's place in the whole list, so a
+ * mood change keeps the order: the next fitting track after the one playing.
+ */
+export function nextInSequence(pins: string[], h: History, currentId?: string, allowed?: Set<string>): string | undefined {
+  const n = pins.length;
+  const i = currentId ? pins.indexOf(currentId) : -1;
+  for (let k = 1; k <= n; k++) {
+    const p = pins[(i + k + n) % n];
+    if (!h.excluded.has(p) && (!allowed || allowed.has(p))) return p;
+  }
+  return undefined;
+}
+
+/**
+ * The whole list after a track was dragged within a part of it (the playlist shows the tracks that
+ * fit the mood, then the others): `part` in its new order. The track lands right before the one
+ * that now follows it in the part, or right after the one before it when it is last there.
+ */
+export function placeWithin(all: string[], part: string[], id: string): string[] {
+  const k = part.indexOf(id);
+  if (k < 0 || !all.includes(id)) return all;
+  const rest = all.filter((x) => x !== id);
+  const after = part[k + 1], before = part[k - 1];
+  const at = after !== undefined && rest.includes(after) ? rest.indexOf(after)
+    : before !== undefined && rest.includes(before) ? rest.indexOf(before) + 1 : rest.length;
+  rest.splice(at, 0, id);
+  return rest;
+}
+
+/** Moves one entry of a list from one place to another. */
+export function moveItem<T>(list: T[], from: number, to: number): T[] {
+  const next = [...list];
+  next.splice(to, 0, ...next.splice(from, 1));
+  return next;
 }

@@ -11,7 +11,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
-  DEFAULT_MOODS, GAME_STATES, MUSIC_MOODS, newId,
+  DEFAULT_MOODS, GAME_STATES, MUSIC_MOODS, moveItem, newId,
   type AmbienceElement, type Asset, type AssetKind, type FxPad, type GameState, type Scene, type Soundscape,
 } from "@moodforge/domain";
 import { ACCEPT, type Library } from "../store/library";
@@ -27,6 +27,7 @@ import { ICONS, padIcon } from "./icons";
 import { ask } from "./Confirm";
 import { DraftInput, DraftTextarea } from "./Draft";
 import { bringInAsking, broughtNotes, DropZone, useFileDrag } from "./FileDrop";
+import { GRIP, useReorder } from "./reorder";
 
 interface Props {
   lib: Library;
@@ -397,23 +398,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
               {st === "fight" && slot.opener && (
                 <Line sel={is({ k: "opener" })} onSel={() => setSel({ k: "opener" })} name={title(slot.opener)} tags={["opener, once at fight start"]} chip="Ready" />
               )}
-              {slot.pins.map((id, k) => {
-                const a = lib.get(id);
-                // "In order" plays from the top: the list is numbered and each track can move up or down.
-                const ordered = slot.mode === "sequence" && slot.pins.length > 1;
-                const move = (to: number) => {
-                  const next = [...slot.pins];
-                  next.splice(to, 0, ...next.splice(k, 1));
-                  void c.edit((s) => { s.slots.find((x) => x.state === st)!.pins = next; });
-                  c.plan(st, { order: assetsOf(next) });
-                };
-                return (
-                  <Line key={id} sel={is({ k: "track", state: st, id })} onSel={() => setSel({ k: "track", state: st, id })} name={title(id)}
-                    tags={[a?.moods?.[0] ?? "", a?.vocals && a.vocals !== "none" ? (a.vocals === "wordless" ? "wordless choir" : "lyrics") : "", a?.duration_ms ? dur(a.duration_ms) : ""]}
-                    chip={a ? "Ready" : "Missing"}
-                    order={ordered ? { n: k + 1, up: k > 0 ? () => move(k - 1) : undefined, down: k < slot.pins.length - 1 ? () => move(k + 1) : undefined } : undefined} />
-                );
-              })}
+              <SlotTracks c={c} st={st} pins={slot.pins} ordered={slot.mode === "sequence"} />
               {!slot.pins.length && (
                 <div class="none">{st === "normal" ? "No music of its own: only the ambience plays." : normalEmpty ? `Nothing of its own, and no normal music: ${STATE_LABEL[st]} stays quiet.` : `Nothing of its own: the normal music keeps playing.`}</div>
               )}
@@ -488,20 +473,45 @@ async function addMusic(c: Ctx, st: GameState, assets: Asset[]) {
 const dur = (ms: number) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 
+/**
+ * The tracks of one state's music. Each can be dragged into a new order (or moved with ↑ ↓ on its
+ * grip); order counts only when the music plays in order, so a dragged shuffle list plays in order.
+ */
+function SlotTracks({ c, st, pins, ordered }: { c: Ctx; st: GameState; pins: string[]; ordered: boolean }) {
+  const { lib, sel, setSel } = c;
+  const r = useReorder(pins, (from, to) => {
+    const next = moveItem(pins, from, to);
+    void c.edit((s) => { const x = s.slots.find((y) => y.state === st)!; x.pins = next; x.mode = "sequence"; });
+    c.plan(st, { order: next.map((id) => lib.get(id)).filter((a): a is Asset => !!a), mode: "sequence" });
+  });
+  const is = (s: Sel) => JSON.stringify(s) === JSON.stringify(sel);
+  return (
+    <div data-rows style={{ display: "contents" }}>
+      {r.shown.map((id, k) => {
+        const a = lib.get(id);
+        const name = a?.title ?? "(file missing in this browser)";
+        return (
+          <Line key={id} sel={is({ k: "track", state: st, id })} onSel={() => setSel({ k: "track", state: st, id })} name={name}
+            tags={[a?.moods?.[0] ?? "", a?.vocals && a.vocals !== "none" ? (a.vocals === "wordless" ? "wordless choir" : "lyrics") : "", a?.duration_ms ? dur(a.duration_ms) : ""]}
+            chip={a ? "Ready" : "Missing"}
+            order={pins.length > 1 ? { n: ordered ? k + 1 : undefined, grip: r.handle(k, name), drag: r.dragging === k } : undefined} />
+        );
+      })}
+    </div>
+  );
+}
+
 function Line({ name, tags, chip, sel, onSel, order }: {
   name: string; tags: string[]; chip: "Ready" | "Empty" | "Missing"; sel: boolean; onSel: () => void;
-  /** Position in a playlist that plays in order, with what moves the track (absent at the ends). */
-  order?: { n: number; up?: () => void; down?: () => void };
+  /** Position in a playlist that plays in order (n), and the grip that drags the track. */
+  order?: { n?: number; grip: Record<string, unknown>; drag: boolean };
 }) {
   return (
-    <div class={`it ${sel ? "sel" : ""} ${order ? "ord" : ""}`} onClick={(e) => { if (!(e.target as HTMLElement).closest(".mv")) onSel(); }} role="button" tabIndex={0}
+    <div data-row class={`it ${sel ? "sel" : ""} ${order ? "ord" : ""} ${order?.drag ? "drag" : ""}`} onClick={(e) => { if (!(e.target as HTMLElement).closest(".mv")) onSel(); }} role="button" tabIndex={0}
       onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && !(e.target as HTMLElement).closest(".mv")) { e.preventDefault(); onSel(); } }}>
-      <span class="n">{order && <b class="ordn">{order.n}.</b>} {name} {tags.filter(Boolean).map((t) => <em key={t}>{t}</em>)}</span>
+      <span class="n">{order?.n && <b class="ordn">{order.n}.</b>} {name} {tags.filter(Boolean).map((t) => <em key={t}>{t}</em>)}</span>
       {order && (
-        <span class="mv">
-          <button disabled={!order.up} onClick={order.up} aria-label={`Move ${name} up`} title="Play earlier">↑</button>
-          <button disabled={!order.down} onClick={order.down} aria-label={`Move ${name} down`} title="Play later">↓</button>
-        </span>
+        <span class="mv"><button class="grip" {...order.grip}>{GRIP}</button></span>
       )}
       <span class={`st ${chip === "Ready" ? "lib" : chip === "Missing" ? "fail" : "dem"}`}>{chip}</span>
     </div>

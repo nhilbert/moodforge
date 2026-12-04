@@ -46,13 +46,21 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 .pin{grid-area:pin;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
 .hero{border-radius:16px;padding:14px 16px;background:color-mix(in oklab,var(--mood) 15%,var(--b-card));border:1px solid color-mix(in oklab,var(--mood) 30%,var(--b-line));display:grid;grid-template-columns:minmax(0,1fr);gap:10px;transition:background .6s;min-width:0}
 .eye{font-size:.76rem;letter-spacing:.08em;text-transform:uppercase;color:var(--b-dim);font-weight:600}
-.hrow{display:flex;justify-content:space-between;align-items:center;gap:12px}
-.hrow .eye{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hero h2{font-size:clamp(1.7rem,2.7vw,2.4rem);line-height:1.02;margin:0;font-weight:800;letter-spacing:-.02em;text-wrap:balance}
-.moodbtn{flex:none;border:0;border-radius:999px;padding:5px 12px;background:var(--mood);color:#fff;font-weight:600;font-size:.84rem}
 .moodmenu{display:flex;flex-wrap:wrap;gap:6px}
 .moodmenu button{border:1px solid var(--b-line);background:var(--b-card);border-radius:999px;padding:6px 12px;font-size:.85rem}
 .moodmenu .mdot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
+/* The mood segment under the scene name (LiveScreen MoodSeg): the moods this scene's music carries */
+.moodrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.moodseg{display:inline-flex;gap:2px;padding:3px;border:1px solid var(--b-line);border-radius:999px;background:var(--b-sunk);max-width:100%;overflow-x:auto;scrollbar-width:none}
+.moodseg button{flex:none;display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 14px;border:0;border-radius:999px;background:transparent;color:var(--b-fg);font-weight:700;font-size:.88rem;white-space:nowrap}
+.moodseg .mdot{width:9px;height:9px;border-radius:50%;background:var(--mc)}
+.moodseg button.on{background:color-mix(in oklab,var(--mc) 38%,var(--b-card));box-shadow:inset 0 0 0 1.5px var(--mc)}
+.moodseg button.none .mdot{background:transparent;box-shadow:inset 0 0 0 1.5px var(--mc)}
+.moodseg button:not(.on):hover{background:color-mix(in oklab,var(--mc) 16%,transparent)}
+.moodmore{flex:none;border:1px dashed var(--b-line);background:transparent;color:var(--b-dim);border-radius:999px;min-height:36px;padding:0 14px;font-weight:700;font-size:.84rem;white-space:nowrap}
+.moodmore:hover,.moodmore[aria-expanded="true"]{color:var(--b-fg);border-color:var(--b-dim)}
+.moodmenu .mm-say{color:var(--b-dim);font-size:.8rem;align-self:center;margin-right:2px}
 .moodgap{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;border:1px solid var(--mc);border-left-width:4px;border-radius:12px;padding:8px 12px;font-size:.88rem;background:color-mix(in oklab,var(--mc) 12%,transparent)}
 .moodgap>span{flex:1 1 220px}
 .moodgap .mg-h{flex:1 1 100%;display:flex;justify-content:space-between;align-items:baseline;gap:10px}
@@ -313,6 +321,29 @@ dialog.ask::backdrop{background:color-mix(in oklab,var(--b-bg) 55%,transparent);
 .pl-sheet .n{color:var(--c-music)}
 .pl-sheet .pl-mood{font-weight:700}
 .pl-sheet .muted{padding:8px}
+/* Playlist rows: play button and a grip to drag (ui/reorder.ts); fitting tracks, then the others */
+.pl-rows{display:grid;gap:2px}
+.pl-row{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;border-radius:10px}
+.pl-row.on{background:color-mix(in oklab,var(--mood) 14%,var(--b-card))}
+.pl-row.drag{position:relative;z-index:1;background:var(--b-sunk);box-shadow:0 8px 22px rgb(0 0 0 / .35),inset 0 0 0 1px var(--mood)}
+.pl-play{display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:2px 8px;text-align:left;border:0;background:transparent;border-radius:10px;padding:9px 8px;color:inherit;min-width:0}
+.pl-play:hover{background:var(--b-sunk)}
+.pl-play b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.pl-play:disabled{opacity:.5}
+.pl-grip{border:0;background:transparent;color:var(--b-dim);font-size:1.25rem;height:44px;border-radius:8px;cursor:grab;user-select:none}
+.pl-grip:active{cursor:grabbing}
+.pl-grip:hover,.pl-grip:focus-visible{color:var(--b-fg);background:var(--b-sunk)}
+.pl-part{display:flex;align-items:center;gap:6px}
+.pl-part .mdot{width:8px;height:8px;border-radius:50%;flex:none}
+.pl-other{border-top:1px solid var(--b-line);padding-top:14px;margin-top:12px}
+/* Sheets (playlist, places): a thin scrollbar in the mood's colour */
+.pb-sheet{scrollbar-width:thin;scrollbar-color:color-mix(in oklab,var(--mood,#9bb4c0) 55%,var(--b-line)) transparent}
+@supports not (scrollbar-color:auto){
+  .pb-sheet::-webkit-scrollbar{width:10px}
+  .pb-sheet::-webkit-scrollbar-track{background:transparent;margin:14px 0}
+  .pb-sheet::-webkit-scrollbar-thumb{background:color-mix(in oklab,var(--mood,#9bb4c0) 55%,var(--b-line));border-radius:999px;border:3px solid var(--b-card)}
+  .pb-sheet::-webkit-scrollbar-thumb:hover{background:var(--mood,#9bb4c0)}
+}
 
 /* Phone and tablet: pinned part, then three pages to swipe (ambience · balance · sounds) */
 @media (max-width:1100px){
@@ -320,10 +351,9 @@ dialog.ask::backdrop{background:color-mix(in oklab,var(--b-bg) 55%,transparent);
   .pin{gap:8px}
   /* Compact pinned part: the pages need the height */
   .hero{position:relative;padding:10px 12px;gap:8px}
-  .hero .hrow{position:absolute;top:8px;right:10px}
-  .hero .hrow .eye{display:none}
-  .hero h2{font-size:clamp(1.1rem,5vw,1.5rem);padding-right:112px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
-  .hero .moodbtn{font-size:.74rem;padding:3px 9px}
+  .moodrow{flex-wrap:nowrap}
+  .moodseg button,.moodmore{min-height:34px;padding:0 11px;font-size:.8rem}
+  .hero h2{font-size:clamp(1.1rem,5vw,1.5rem);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
   .hero .layer{padding:6px 8px 6px 10px}
   .hero .layer .t{font-size:.95rem}
   .hero .layer .badge{display:none}

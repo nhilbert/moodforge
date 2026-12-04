@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   layerGain, gainToDisplay, LAYER_RANGE_DB,
   TRIANGLE, toPoint, toWeights, levels, faderToGain,
-  pickNext, nextInSequence, emptyHistory, rating, score, waitCounts,
+  pickNext, nextInSequence, moodFit, placeWithin, moveItem, emptyHistory, rating, score, waitCounts,
   nextSpotDelay, nextTake, everyText, newId,
 } from "../src";
 
@@ -96,6 +96,27 @@ describe("selection", () => {
     h.excluded.add("b");
     expect(nextInSequence(["a", "b", "c"], h, "a")).toBe("c");
     expect(nextInSequence(["a", "b", "c"], h, "c")).toBe("a");
+  });
+  it("a mood leaves only the tracks tagged with it, else all of them", () => {
+    const tags: Record<string, string[]> = { a: ["Mystery"], b: ["Sacred", "Calm"], c: [], d: ["Sacred"] };
+    const of = (id: string) => tags[id];
+    expect(moodFit(["a", "b", "c", "d"], of, "Sacred", new Set())).toEqual(["b", "d"]);
+    // Untagged tracks do not fit; tracks set aside with a thumbs-down do not count.
+    expect(moodFit(["a", "b", "c", "d"], of, "Sacred", new Set(["b", "d"]))).toEqual(["a", "b", "c", "d"]);
+    expect(moodFit(["a", "c"], of, "Horror", new Set())).toEqual(["a", "c"]);
+  });
+  it("in order, a mood plays the next fitting track after the one playing", () => {
+    const h = emptyHistory();
+    expect(nextInSequence(["a", "b", "c", "d"], h, "b", new Set(["a", "d"]))).toBe("d");
+    expect(nextInSequence(["a", "b", "c", "d"], h, "d", new Set(["a", "d"]))).toBe("a");
+    expect(nextInSequence(["a", "b", "c", "d"], h, undefined, new Set(["c"]))).toBe("c");
+  });
+  it("a track dragged within one part of the playlist keeps its place among the others", () => {
+    // Shown: fitting a c e, others b d. c dragged to the top of its part.
+    expect(placeWithin(["a", "b", "c", "d", "e"], ["c", "a", "e"], "c")).toEqual(["c", "a", "b", "d", "e"]);
+    // a dragged to the end of its part: right after e.
+    expect(placeWithin(["a", "b", "c", "d", "e"], ["c", "e", "a"], "a")).toEqual(["b", "c", "d", "e", "a"]);
+    expect(moveItem(["a", "b", "c"], 0, 2)).toEqual(["b", "c", "a"]);
   });
 });
 
