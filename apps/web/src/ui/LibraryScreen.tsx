@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
-  DEFAULT_MOODS, GAME_STATES, MUSIC_MOODS, newId,
+  DEFAULT_MOODS, GAME_STATES, guessCategory, MUSIC_MOODS, newId, soundCategory, SOUND_CATEGORIES,
   type Asset, type AssetKind, type GameState, type Scene, type Vocals,
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
@@ -28,6 +28,30 @@ const GROUPS: Record<Exclude<Group, "all">, AssetKind[]> = {
 };
 const GROUP_LABEL: Record<Group, string> = { all: "Everything", music: "Music", ambience: "Ambience", fx: "Sounds" };
 const KIND_LABEL: Record<AssetKind, string> = { music: "music", stinger: "stinger", ambience_bed: "ambience background", ambience_spot: "ambience spot", fx: "sound" };
+/** What a file can be filed as, in the words of the upload choice. */
+const KIND_CHOICES: [AssetKind, string][] = [
+  ["music", "Music"], ["stinger", "Stinger (short music cue)"], ["ambience_bed", "Ambience background (loops)"],
+  ["ambience_spot", "Ambience spot (single sounds now and then)"], ["fx", "Sound (for a key)"],
+];
+/** The sound categories in groups, so the long list can be scanned (by id prefix). */
+const CATEGORY_GROUPS: [string, (id: string) => boolean][] = [
+  ["Places (ambience)", (id) => id.startsWith("amb-")],
+  ["Weather, fire, water", (id) => /^(weather|fire|water|explosion)/.test(id)],
+  ["Animals", (id) => id.startsWith("animal-")],
+  ["Doors, mechanisms, objects", (id) => /^(door|mech|lock|chain|coins|glass|paper|wood|debris|bell|horn|drum|vehicle|footsteps)/.test(id)],
+  ["Combat", (id) => /^(weapon|armor)/.test(id)],
+  ["Magic and creatures", (id) => /^(magic|ghost|monster)/.test(id)],
+  ["People", (id) => /^(crowd|voice)/.test(id)],
+];
+const CATEGORY_LIST = (() => {
+  const left = new Set(SOUND_CATEGORIES.map((c) => c.id));
+  const out = CATEGORY_GROUPS.map(([name, f]) => {
+    const cats = SOUND_CATEGORIES.filter((c) => left.has(c.id) && f(c.id));
+    cats.forEach((c) => left.delete(c.id));
+    return [name, cats] as const;
+  });
+  return [...out, ["Other", SOUND_CATEGORIES.filter((c) => left.has(c.id))] as const].filter(([, l]) => l.length);
+})();
 const VOCALS: [Vocals, string][] = [["none", "Instrumental"], ["wordless", "Wordless choir"], ["lyrics", "Lyrics"]];
 const PAGE = 60;
 
@@ -90,6 +114,8 @@ export function LibraryScreen({ lib, setup, save, srv }: {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [open, setOpen] = useState<{ key: string; what: "add" | "labels" } | null>(null);
   const [err, setErr] = useState<unknown>(null);
+  /** Rows filed under another kind in this view: they stay in place (with a note) until the filters change. */
+  const [kept, setKept] = useState<Set<string>>(new Set());
   const [playing, setPlaying] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   useEffect(() => () => audio.current?.pause(), []);
@@ -126,8 +152,9 @@ export function LibraryScreen({ lib, setup, save, srv }: {
   const source: Entry[] = where === "deleted" ? (deleted ?? []).map((a) => ({ key: `d:${a.id}`, server: a, a })) : entries;
 
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const list = source.filter(({ a, local, server: s }) => {
-    if (group !== "all" && !GROUPS[group].includes(a.kind)) return false;
+  const list = source.filter((e) => {
+    const { a, local, server: s } = e;
+    if (group !== "all" && !GROUPS[group].includes(a.kind) && !kept.has(e.key)) return false;
     if (mood === "none" ? a.moods?.length : mood && !a.moods?.includes(mood)) return false;
     if (state && stateOf(a) !== state) return false;
     if (where === "browser" && !local) return false;
@@ -193,13 +220,8 @@ export function LibraryScreen({ lib, setup, save, srv }: {
     }))) return;
     try {
       if (e.local) {
-        const id = e.local.id;
-        // In an adventure the plan must forget the track too, or the next build of the scenes brings it back.
-        for (const sc of setup.scenes) for (const sl of sc.slots) {
-          if (sl.pins.includes(id) || sl.opener === id) void planMusic(lib, setup.adventure_id, sc.id, sl.state, { remove: [e.local] }).catch(() => undefined);
-        }
-        if (scenes.length) await mutateStored(setup, save, (s) => { for (const sc of s.scenes) unuse(sc, id); });
-        await lib.remove(id);
+        await takeOut(e.local, scenes.length > 0);
+        await lib.remove(e.local.id);
       }
       const sha = e.server?.sha256 ?? e.local?.sha256;
       if (sha && srv) {
@@ -207,6 +229,14 @@ export function LibraryScreen({ lib, setup, save, srv }: {
         if (got) setServer((l) => l?.filter((x) => x.id !== got.id) ?? l);
       }
     } catch (x) { setErr(x); }
+  };
+  /** Takes a file out of every scene; in an adventure the plan forgets the track too, or the next build of the scenes brings it back. */
+  const takeOut = async (local: Asset, inScenes: boolean) => {
+    const id = local.id;
+    for (const sc of setup.scenes) for (const sl of sc.slots) {
+      if (sl.pins.includes(id) || sl.opener === id) void planMusic(lib, setup.adventure_id, sc.id, sl.state, { remove: [local] }).catch(() => undefined);
+    }
+    if (inScenes) await mutateStored(setup, save, (s) => { for (const sc of s.scenes) unuse(sc, id); });
   };
   const restore = async (e: Entry) => {
     try {
@@ -269,7 +299,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
     } catch (x) { setErr(x); } finally { setSharing(null); }
   };
 
-  const label = async (e: Entry, patch: Partial<Pick<Asset, "vocals" | "moods" | "title">>) => {
+  const label = async (e: Entry, patch: Partial<Pick<Asset, "vocals" | "moods" | "title" | "kind" | "category" | "loop">>) => {
     try {
       if (e.local) await lib.update({ ...e.local, ...patch });
       if (e.server?.sha256 || e.local?.sha256) {
@@ -280,7 +310,33 @@ export function LibraryScreen({ lib, setup, save, srv }: {
     } catch (x) { setErr(x); }
   };
 
-  const reset = () => setLimit(PAGE);
+  /**
+   * Files a track under another kind (music as a sound, a sound as ambience ...). Scenes use a file
+   * by its kind (music slots, backgrounds, keys), so where it is used it is taken out first, after asking.
+   * A sound or ambience needs a category for matching: the one it had, else a guess from its name.
+   */
+  const refile = async (e: Entry, kind: AssetKind) => {
+    const a = e.a;
+    if (kind === a.kind) return;
+    const scenes = e.local ? used.get(e.local.id) ?? [] : [];
+    const moves = groupOf(kind) !== groupOf(a.kind);
+    if (moves && scenes.length && !(await ask({
+      title: `File “${a.title}” as ${KIND_LABEL[kind]}?`,
+      body: [`It is taken out of ${scenes.length === 1 ? "the scene" : `${scenes.length} scenes`} that use${scenes.length === 1 ? "s" : ""} it as ${GROUP_LABEL[groupOf(a.kind)].toLowerCase()}: ${scenes.join(", ")}. Add it again where it fits now.`],
+      ok: "File it",
+    }))) return;
+    const music = kind === "music" || kind === "stinger";
+    const patch: Partial<Asset> = { kind };
+    if (!music && !a.category) patch.category = guessCategory(a.description ?? a.title, kind);
+    if (music && !a.vocals) patch.vocals = "none";
+    if (kind === "ambience_bed" && a.loop === undefined) patch.loop = true; // as an upload as background is taken
+    try { if (moves && e.local && scenes.length) await takeOut(e.local, true); } catch (x) { setErr(x); return; }
+    await label(e, patch);
+    // The row stays where it is (a row must not vanish while it is being edited); its panel says where it went.
+    if (group !== "all" && !GROUPS[group].includes(kind)) setKept((k) => new Set(k).add(e.key));
+  };
+
+  const reset = () => { setLimit(PAGE); setKept(new Set()); };
   const upAs = `${upKind === "music" ? "music" : `${/^[aeiou]/.test(KIND_LABEL[upKind]) ? "an" : "a"} ${KIND_LABEL[upKind]}`}${upKind === "music" && upMood ? `, mood ${upMood}` : ""}`;
   return (
     <DropZone armed={dragging} class="lib-drop" onFiles={(f) => { if (upBusy) return; setUpOpen(true); void upload(f); }}>
@@ -406,7 +462,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
                   <EditableTitle value={a.title} onSave={(title) => label(e, { title })} label="Rename" />
                   <small>
                     {[KIND_LABEL[a.kind], a.role === "opener" ? "fight opener" : st ? `for ${st}` : "", mmss(a.duration_ms),
-                      groupOf(a.kind) === "music" ? VOCALS.find(([v]) => v === (a.vocals ?? "none"))![1] : a.category ?? "",
+                      groupOf(a.kind) === "music" ? VOCALS.find(([v]) => v === (a.vocals ?? "none"))![1] : soundCategory(a.category)?.label ?? a.category ?? "",
                       a.source === "generated" ? "generated" : a.source === "test_tone" ? "test tone" : "own file"].filter(Boolean).join(" · ")}
                   </small>
                   <span class="tagrow">
@@ -420,9 +476,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
                   {where === "deleted" ? (
                     <button class="btn" onClick={() => void restore(e)}><Undo2 size={15} aria-hidden /> Restore</button>
                   ) : (<>
-                  {groupOf(a.kind) === "music" && (
-                    <button class={`lnk ${isOpen === "labels" ? "on" : ""}`} onClick={() => setOpen(isOpen === "labels" ? null : { key: e.key, what: "labels" })}>Labels</button>
-                  )}
+                  <button class={`lnk ${isOpen === "labels" ? "on" : ""}`} onClick={() => setOpen(isOpen === "labels" ? null : { key: e.key, what: "labels" })}>Labels</button>
                   <button class={`btn ${isOpen === "add" ? "on" : ""}`} onClick={() => setOpen(isOpen === "add" ? null : { key: e.key, what: "add" })}>Add to scene</button>
                   {srv && server && e.local && !e.server && e.local.source !== "test_tone" && (
                     <button class="ib del up" aria-label={`Upload ${a.title} to the server library`} title="Upload to the server library" disabled={!!sharing} onClick={() => void share([e])}><CloudUpload size={17} aria-hidden /></button>
@@ -433,6 +487,27 @@ export function LibraryScreen({ lib, setup, save, srv }: {
               </div>
               {isOpen === "labels" && (
                 <div class="lib-edit">
+                  <label class="lib-kind"><span class="hd5">What is it?</span>
+                    <select value={a.kind} onChange={(x) => void refile(e, (x.target as HTMLSelectElement).value as AssetKind)}>
+                      {KIND_CHOICES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+                    </select>
+                  </label>
+                  {groupOf(a.kind) !== "music" && (
+                    <label class="lib-kind"><span class="hd5">Category</span>
+                      <select value={a.category ?? ""} onChange={(x) => { const c = (x.target as HTMLSelectElement).value; if (c) void label(e, { category: c }); }}>
+                        {!a.category && <option value="">none yet</option>}
+                        {CATEGORY_LIST.map(([name, cats]) => (
+                          <optgroup key={name} label={name}>{cats.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}</optgroup>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {a.kind === "ambience_bed" && (
+                    <label class="chk"><input type="checkbox" checked={!!a.loop} onChange={(x) => void label(e, { loop: (x.target as HTMLInputElement).checked })} />
+                      {" "}Loops seamlessly <span class="muted small">(only looping files are offered as a background)</span></label>
+                  )}
+                  {kept.has(e.key) && <p class="hint" role="status">Now filed as {KIND_LABEL[a.kind]}: from now on it shows under {GROUP_LABEL[groupOf(a.kind)]}. <button class="lnk" onClick={() => { setGroup(groupOf(a.kind)); reset(); }}>Go there</button></p>}
+                  {groupOf(a.kind) === "music" && (<>
                   <span class="hd5">Mood</span>
                   <div class="moods">
                     {MUSIC_MOODS.map((m) => {
@@ -445,7 +520,8 @@ export function LibraryScreen({ lib, setup, save, srv }: {
                   <div class="mode seg3">
                     {VOCALS.map(([v, l]) => <button key={v} class={(a.vocals ?? "none") === v ? "on" : ""} aria-pressed={(a.vocals ?? "none") === v} onClick={() => void label(e, { vocals: v })}>{l}</button>)}
                   </div>
-                  <p class="muted small">Labels tell the library what is in the file. They don't change the sound.</p>
+                  </>)}
+                  <p class="muted small">Labels tell the library what is in the file and where it is offered. They don't change the sound.</p>
                 </div>
               )}
               {isOpen === "add" && (

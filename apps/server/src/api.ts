@@ -387,6 +387,10 @@ function assetPatch(body: unknown): Parameters<LibraryService["update"]>[1] {
   const patch: Parameters<LibraryService["update"]>[1] = {};
   if (typeof b.title === "string") patch.title = b.title;
   if (typeof b.description === "string") patch.description = b.description;
+  if (b.kind !== undefined) {
+    if (!KINDS.includes(b.kind as AssetKind)) throw new HttpError(400, `kind must be one of ${KINDS.join(", ")}`);
+    patch.kind = b.kind as AssetKind;
+  }
   if (Array.isArray(b.tags)) patch.tags = b.tags.filter((t): t is string => typeof t === "string");
   if (b.status === "active" || b.status === "rejected" || b.status === "archived") patch.status = b.status;
   if (VOCALS.includes(b.vocals as Vocals)) patch.vocals = b.vocals as Vocals;

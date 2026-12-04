@@ -87,10 +87,18 @@ export class LibraryService {
     return n;
   }
 
-  update(id: string, patch: Partial<Pick<Asset, "title" | "description" | "tags" | "status" | "vocals" | "moods" | "family_id" | "role" | "category" | "intensity" | "aliases" | "loop">>): Asset | undefined {
+  /**
+   * Changes what the library says about a file. A file filed under another kind (music to sound,
+   * say) gets what that kind needs: a sound or ambience a category (guessed unless given), music
+   * a vocals label.
+   */
+  update(id: string, patch: Partial<Pick<Asset, "kind" | "title" | "description" | "tags" | "status" | "vocals" | "moods" | "family_id" | "role" | "category" | "intensity" | "aliases" | "loop">>): Asset | undefined {
     const a = this.db.asset(id);
     if (!a) return undefined;
     const next = { ...a, ...patch, id: a.id };
+    const music = next.kind === "music" || next.kind === "stinger";
+    if (!music && !next.category) next.category = guessCategory(next.description ?? next.title, next.kind);
+    if (music && !next.vocals) next.vocals = "none";
     this.db.putAsset(next);
     this.onChange();
     return next;

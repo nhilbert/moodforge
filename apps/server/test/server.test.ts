@@ -153,6 +153,17 @@ describe("library", () => {
     expect((await api(`/api/assets/sha256/${"0".repeat(64)}`, { method: "PATCH", json: { vocals: "none" } })).status).toBe(404);
   });
 
+  it("files an uploaded track under another kind and category", async () => {
+    const a = (await api("/api/assets?kind=music&filename=Heavy%20wooden%20door%20slams.wav", { method: "POST", body: wav(0.5, 340) })).body.asset;
+    const r = await api(`/api/assets/sha256/${a.sha256}`, { method: "PATCH", json: { kind: "fx" } });
+    expect(r.body.asset).toMatchObject({ id: a.id, kind: "fx" });
+    expect(r.body.asset.category).toBeTruthy(); // guessed, so matching finds it
+    expect((await api("/api/assets?kind=fx")).body.assets.map((x: any) => x.id)).toContain(a.id);
+    expect((await api("/api/assets?kind=music")).body.assets.map((x: any) => x.id)).not.toContain(a.id);
+    expect((await api(`/api/assets/sha256/${a.sha256}`, { method: "PATCH", json: { category: "coins" } })).body.asset.category).toBe("coins");
+    expect((await api(`/api/assets/sha256/${a.sha256}`, { method: "PATCH", json: { kind: "song" } })).status).toBe(400);
+  });
+
   it("answers whether the library has a file, asked by content hash before an upload", async () => {
     const a = (await api("/api/assets?kind=music&filename=theme.wav", { method: "POST", body: wav(0.5, 550) })).body.asset;
     await api("/api/assets?kind=fx&filename=other.wav", { method: "POST", body: wav(0.5, 660) });
