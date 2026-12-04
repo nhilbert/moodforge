@@ -443,6 +443,7 @@ function parseInput(b: unknown): AssetRequestInput {
     takes: num(o.takes, "takes"),
     loop: typeof o.loop === "boolean" ? o.loop : undefined,
     prompt: typeof o.prompt === "string" ? o.prompt.slice(0, 2000) : undefined,
+    name: typeof o.name === "string" ? o.name.slice(0, 80) : undefined,
   };
 }
 

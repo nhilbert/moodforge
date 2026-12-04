@@ -125,7 +125,8 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
     );
   }
 
-  const rated = np ? s.rated[np.id] ?? 0 : 0;
+  // 👎 shows as set while the track is set aside in this scene; pressing it again brings the track back.
+  const rated = np ? (c.isAside(np.id) ? -1 : s.rated[np.id] ?? 0) : 0;
   const returnIn = t.returnAt ? Math.max(0, Math.ceil((t.returnAt - now) / 1000)) : 0;
 
   return (
@@ -148,7 +149,7 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
                 <button class="ib" onClick={() => void c.skip()} title="Skip (K): fades out, ambience bridges the gap" aria-label="Skip">{I.skip}</button>
                 <NewTakeButton c={c} adventureId={adventureId} />
                 <button class={`ib ${rated > 0 ? "rated" : ""}`} onClick={() => void c.rate(1)} aria-label="More like this" title="More like this">{I.up}</button>
-                <button class={`ib ${rated < 0 ? "rated neg" : ""}`} onClick={() => void c.rate(-1)} aria-label="Less like this" title="Not in this scene again (also skips)">{I.down}</button>
+                <button class={`ib ${rated < 0 ? "rated neg" : ""}`} onClick={() => void c.rate(-1)} aria-label={rated < 0 ? "Bring this track back" : "Less like this"} title={rated < 0 ? "Set aside in this scene: press to bring it back" : "Not in this scene again (also skips)"}>{I.down}</button>
               </div>
               <div class="m">
                 {np && <span class={`badge ${np.vocals && np.vocals !== "none" ? "voice" : ""}`}>{VOCALS[np.vocals ?? "none"]}</span>}

@@ -3,7 +3,7 @@
 // feedback/play history used for selection.
 
 import {
-  T, emptyHistory, layerGain, levels, moodFit, newId, nextInSequence, pickNext,
+  T, emptyHistory, layerGain, levels, moodFit, newId, nextInSequence, openingMood, pickNext,
   type AmbienceElement, type Asset, type FxPad, type GameState, type History, type Scene, type SessionEvent,
   type Soundscape, type Verdict, type Weights,
 } from "@moodforge/domain";
@@ -81,7 +81,6 @@ export class LiveController {
   private engine: AudioEngine | null = null;
   private listeners = new Set<() => void>();
   private history: History = emptyHistory();
-  private slotExcluded = new Map<string, Set<string>>();
   private errorStreak = 0;
   private playStart = 0;
   /** Fight opener waiting to play as the first track of the fight. */
@@ -136,7 +135,7 @@ export class LiveController {
     this.scenes = scenes;
     if (!this.scene()) {
       this.s.sceneId = scenes[0]?.id ?? null;
-      this.s.mood = scenes[0]?.default_mood ?? this.s.mood;
+      this.s.mood = scenes[0] ? this.openMood(scenes[0]) : this.s.mood;
       this.s.soundscapeId = null;
     }
     // The background that played belonged to a scene that is gone (other scenes were loaded):
@@ -227,7 +226,21 @@ export class LiveController {
 
   // ---------------------------------------------------------------- music selection
 
-  private slotKey(state = this.s.state) { return `${this.s.sceneId}:${state}`; }
+  /**
+   * Tracks set aside with a thumbs-down in this scene's music for a state. Kept with the scene
+   * (MusicSlot.aside), so they stay out after a reload and on the other devices, until brought back.
+   * Until 2026-12 they were only remembered while the page stayed open.
+   */
+  private asideOf(state: GameState = this.s.state): Set<string> {
+    return new Set(this.current?.slots.find((x) => x.state === state)?.aside ?? []);
+  }
+
+  /** The mood a scene opens on: its own, unless none of its normal music carries it (domain openingMood). */
+  private openMood(sc: Scene): string {
+    const slot = sc.slots.find((x) => x.state === "normal");
+    const out = new Set(slot?.aside ?? []);
+    return openingMood(sc.default_mood, (slot?.pins ?? []).filter((id) => !out.has(id)).map((id) => this.lib.get(id)?.moods));
+  }
 
   /** Slot resolution, reduced to what exists in this step: scene slot, else the scene's normal slot. */
   private candidates(): { state: GameState; ids: string[]; mode: "sequence" | "shuffle" } {
@@ -246,7 +259,7 @@ export class LiveController {
   /** What can play now: this scene's music for the current state (or the normal music it falls back to), and what was set aside with 👎. */
   playlist(): { state: GameState; ids: string[]; mode: "sequence" | "shuffle"; skipped: Set<string> } {
     const c = this.candidates();
-    return { ...c, skipped: this.slotExcluded.get(this.slotKey(c.state)) ?? new Set() };
+    return { ...c, skipped: this.asideOf(c.state) };
   }
 
   /** Jumps within the playing track: 0 is its start, 1 its end. */
@@ -280,7 +293,7 @@ export class LiveController {
       return this.lib.get(op);
     }
     const c = this.candidates();
-    const h: History = { ...this.history, excluded: this.slotExcluded.get(this.slotKey(c.state)) ?? new Set() };
+    const h: History = { ...this.history, excluded: this.asideOf(c.state) };
     const cur = this.t.nowPlaying ?? undefined;
     // Strict: only the tracks tagged with the mood, while there are any (Norman, 2026-12-04).
     // Before, the mood was one term in the score: a fitting track heard in the last half hour, or one
@@ -400,7 +413,7 @@ export class LiveController {
     if (!sc) return;
     this.s.sceneId = id;
     this.s.state = "normal";
-    this.s.mood = sc.default_mood;
+    this.s.mood = this.openMood(sc);
     this.t.moodGap = null;
     this.t.returnAt = null;
     this.t.hold = false;
@@ -457,7 +470,7 @@ export class LiveController {
     this.s.mood = m;
     this.log({ type: "mood", mood: m });
     const c = this.candidates();
-    const skipped = this.slotExcluded.get(this.slotKey(c.state)) ?? new Set<string>();
+    const skipped = this.asideOf(c.state);
     const fits = c.ids.some((id) => !skipped.has(id) && this.lib.get(id)?.moods?.includes(m));
     this.t.moodGap = fits || !this.s.sceneId ? null : { sceneId: this.s.sceneId, state: c.state, mood: m };
     // A track that already fits the new mood plays on.
@@ -496,16 +509,36 @@ export class LiveController {
   async rate(v: 1 | -1) {
     const id = this.t.nowPlaying;
     if (!id) return;
+    // 👎 on a track that is set aside (played again from the playlist) brings it back.
+    if (v === -1 && this.isAside(id)) { await this.bringBack(id); return; }
     if (this.s.rated[id] === v) { delete this.s.rated[id]; this.changed(); return; }
     this.s.rated[id] = v;
     if (v === 1) { this.feedback("up"); this.toast("Noted: more like this"); this.changed(); return; }
     this.feedback("down");
-    const key = this.slotKey(this.candidates().state);
-    const ex = this.slotExcluded.get(key) ?? new Set<string>();
-    ex.add(id);
-    this.slotExcluded.set(key, ex);
-    this.toast("Noted: not in this scene again");
+    const sc = this.current;
+    const st = this.candidates().state;
+    if (sc) {
+      const put = (x: Scene) => { const slot = x.slots.find((y) => y.state === st); if (slot && !slot.aside?.includes(id)) slot.aside = [...(slot.aside ?? []), id]; };
+      put(sc);
+      await this.saveScene(sc.id, put);
+    }
+    this.toast("Not in this scene again. The playlist brings it back.");
     await this.skip(true);
+  }
+
+  /** The track is set aside with a thumbs-down in the music that plays now. */
+  isAside(assetId: string): boolean { return this.asideOf(this.candidates().state).has(assetId); }
+
+  /** Takes a thumbs-down back: the track plays in this scene again. */
+  async bringBack(assetId: string) {
+    const sc = this.current;
+    const st = this.candidates().state;
+    if (!sc) return;
+    const put = (x: Scene) => { const slot = x.slots.find((y) => y.state === st); if (slot?.aside) slot.aside = slot.aside.filter((y) => y !== assetId); };
+    put(sc);
+    if (this.s.rated[assetId] === -1) delete this.s.rated[assetId];
+    await this.saveScene(sc.id, put);
+    this.toast(`${this.lib.get(assetId)?.title ?? "The track"} plays here again`);
   }
 
   // ---- ambience

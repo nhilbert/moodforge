@@ -201,6 +201,24 @@ describe("requests", () => {
     expect(usage).toMatchObject({ spent: 28, reserved: 0, jobs: 1 });
   });
 
+  it("names generated music after the line it was made for, and numbers a further take past the ones there are", async () => {
+    const ask = async (json: object) => {
+      const res = await api("/api/requests", { method: "POST", json });
+      await app.gen.whenIdle();
+      const all = (await api(`/api/groups/${res.body.group_id}`)).body.requests.flatMap((r: any) => r.assets.map((a: any) => a.title));
+      return all.sort();
+    };
+    expect(await ask({ kind: "music", description: "Light folk tune, fiddle and lute, unhurried.", name: "Dusty mill", takes: 2, policy: "generate" }))
+      .toEqual(["Dusty mill", "Dusty mill #2"]);
+    // One more take, asked for alone (as "More takes" does): not a second "Dusty mill".
+    expect(await ask({ kind: "music", description: "Light folk tune, fiddle and lute, unhurried.", name: "Dusty mill", takes: 1, policy: "generate" }))
+      .toEqual(["Dusty mill #3"]);
+    expect(await ask({ kind: "music", state: "fight", description: "Fight in a collapsing mine", name: "Skirmish", takes: 1, policy: "generate" }))
+      .toEqual(["Skirmish (fight opener)", "Skirmish (fight)"].sort());
+    // Without a name the description stands in, as before.
+    expect(await ask({ kind: "music", description: "Quiet harp at dusk", takes: 1, policy: "generate" })).toEqual(["Quiet harp at dusk"]);
+  });
+
   it("splits fight music into opener and bed takes and keeps music to two at a time", async () => {
     const res = await api("/api/requests", { method: "POST", json: { kind: "music", state: "fight", description: "Fight in a collapsing mine" } });
     const [op, bed] = res.body.requests;

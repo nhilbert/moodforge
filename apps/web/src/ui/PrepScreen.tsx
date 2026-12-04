@@ -18,6 +18,7 @@ import { DraftInput, DraftTextarea } from "./Draft";
 import { EditableTitle } from "./EditableTitle";
 import { mutateStored } from "./ScenesScreen";
 import { planMusic } from "../store/planMusic";
+import { nameTracksAfterPlan } from "../store/planNames";
 
 interface Props {
   lib: Library;
@@ -307,6 +308,8 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
         const a = Object.values(cur.extras).flatMap((x) => x.assets).find((x) => x.id === serverId);
         return a?.sha256 ? bySha.get(a.sha256) : undefined;
       };
+      // Files still named after their prompt take the name of their plan line (store/planNames.ts).
+      try { await nameTracksAfterPlan(lib, fresh, cur.extras, local); } catch { /* the old names stay */ }
       here = (await db.setup.get()) ?? here;
       const scenes = mergeBuiltScenes(here.adventure_id === adv.id ? here.scenes : [], buildScenes(fresh, local));
       // The name stays what the sync above left here (the server's, or one typed here that is still to be sent).

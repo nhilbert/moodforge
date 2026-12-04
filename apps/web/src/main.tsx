@@ -107,9 +107,44 @@ function App() {
   return <LiveScreen c={ctrl} nav={nav} adventureId={setup.adventure_id} online={!!srv} onSetup={() => setScreen("prep")} />;
 }
 
-render(<><App /><ConfirmHost /></>, document.getElementById("app")!);
+/**
+ * "A new version is ready": shown in a page that was open while the app was deployed. The page keeps
+ * running the version it started with, and until 2026-12 nothing said so. Nothing reloads on its
+ * own: at the table a reload stops the sound until the session is started again.
+ */
+function UpdateNotice() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const on = () => setReady(true);
+    window.addEventListener("moodforge:update", on);
+    return () => window.removeEventListener("moodforge:update", on);
+  }, []);
+  if (!ready) return null;
+  return (
+    <div class="update-note" role="status">
+      <span><b>A new version of moodforge is ready.</b>{ctrl.t.started ? " Reloading stops the sound until you start the session again." : ""}</span>
+      <button class="btn pri" onClick={() => location.reload()}>Reload</button>
+      <button class="lnk" onClick={() => setReady(false)}>Later</button>
+    </div>
+  );
+}
+
+render(<><App /><UpdateNotice /><ConfirmHost /></>, document.getElementById("app")!);
 
 // Keeps a copy of the app for starting without network (built app only; sw.js is made by the build).
+// sw.js changes with every build. The browser looks for a new one when the page is opened; an open
+// page asks again when it comes to the front and every 15 minutes. A new one takes over at once
+// (skipWaiting, clients.claim), which this page sees as "controllerchange": the notice above.
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => { void navigator.serviceWorker.register("/sw.js").catch(() => undefined); });
+  const sw = navigator.serviceWorker;
+  // The very first install also takes control of the page: that is no new version.
+  let had = !!sw.controller;
+  sw.addEventListener("controllerchange", () => { if (had) window.dispatchEvent(new Event("moodforge:update")); had = true; });
+  window.addEventListener("load", () => {
+    void sw.register("/sw.js").then((reg) => {
+      const look = () => { if (document.visibilityState === "visible") void reg.update().catch(() => undefined); };
+      document.addEventListener("visibilitychange", look);
+      setInterval(look, 15 * 60_000);
+    }).catch(() => undefined);
+  });
 }

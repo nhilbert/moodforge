@@ -74,7 +74,7 @@ export function Playlist({ c, close, adventureId, online }: { c: LiveController;
     const on = id === c.t.nowPlaying;
     const name = a?.title ?? "track";
     return (
-      <div key={id} data-row class={`pl-row ${on ? "on" : ""} ${r.dragging === k ? "drag" : ""}`}>
+      <div key={id} data-row class={`pl-row ${on ? "on" : ""} ${r.dragging === k ? "drag" : ""} ${pl.skipped.has(id) ? "aside" : ""}`}>
         <button class="pl-play" aria-current={on ? "true" : undefined} disabled={!a}
           onClick={() => { close(); if (!on) void c.playTrack(id); }} title={on ? "Playing now" : "Play this now"}>
           <span class="n">{on ? "▶" : pl.mode === "sequence" ? (k < cut ? k + 1 : k - cut) : ""}</span>
@@ -82,9 +82,10 @@ export function Playlist({ c, close, adventureId, online }: { c: LiveController;
           <small>{mmss(a?.duration_ms)}</small>
           <em>
             {(a?.moods ?? []).map((m, i) => <span key={m} class="pl-mood" style={{ color: DEFAULT_MOODS[m] }}>{i ? " · " : ""}{m}</span>)}
-            {[on ? "playing now" : "", a?.vocals && a.vocals !== "none" ? (a.vocals === "wordless" ? "wordless choir" : "lyrics") : "", pl.skipped.has(id) ? "set aside with 👎 for this session" : ""].filter(Boolean).map((t) => <span key={t}> · {t}</span>)}
+            {[on ? "playing now" : "", a?.vocals && a.vocals !== "none" ? (a.vocals === "wordless" ? "wordless choir" : "lyrics") : "", pl.skipped.has(id) ? "set aside with 👎" : ""].filter(Boolean).map((t) => <span key={t}> · {t}</span>)}
           </em>
         </button>
+        {pl.skipped.has(id) && <button class="pl-back" onClick={() => void c.bringBack(id)} title="Plays in this scene again">Bring back</button>}
         <button class="pl-grip" {...r.handle(k, name)}>{GRIP}</button>
       </div>
     );

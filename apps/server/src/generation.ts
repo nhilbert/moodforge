@@ -3,7 +3,7 @@
 // retries for rate limits and provider errors, credit tracking and a monthly budget cap.
 
 import {
-  expandRequest, generationPrompt, planRequest, estimateTakeCredits, newId, specKey,
+  expandRequest, freeAssetTitle, generationPrompt, planRequest, estimateTakeCredits, newId, specKey,
   type Asset, type AssetRequestInput, type CreditRates, type MusicLengths, type RequestChoices, type RequestSpec, type RequestPlan,
 } from "@moodforge/domain";
 import type { Db, JobRecord, Lane, RequestRecord, RequestStatus } from "./db";
@@ -340,7 +340,8 @@ export class GenerationService {
       const { asset } = await this.lib.ingest(res.audio, res.format, {
         kind: spec.kind,
         source: "generated",
-        title: titleFor(spec, job.take),
+        // A further take asked for alone is take 0 of its own request: numbered past the takes the library has.
+        title: freeAssetTitle(spec, job.take, this.db.assets({ kind: spec.kind }).map((a) => a.title)),
         description: spec.description,
         tags: spec.tags,
         vocals: spec.kind === "music" || spec.kind === "stinger" ? spec.vocals : undefined,
@@ -419,8 +420,3 @@ function defaultBackoff(attempt: number, status?: number): number {
   return [5000, 20000, 60000][Math.min(attempt - 1, 2)];
 }
 
-function titleFor(spec: RequestSpec, take: number): string {
-  const base = spec.description.length > 48 ? `${spec.description.slice(0, 47).trimEnd()}…` : spec.description;
-  const role = spec.role === "opener" ? " (fight opener)" : spec.role === "bed" ? " (fight)" : spec.kind === "stinger" ? " (stinger)" : "";
-  return `${base}${role}${take > 0 ? ` #${take + 1}` : ""}`;
-}

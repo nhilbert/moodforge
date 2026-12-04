@@ -29,6 +29,8 @@ export interface AssetRequestInput {
   takes?: number;
   /** Replaces the description as the base of the generation prompt. */
   prompt?: string;
+  /** Short name for the files made (a plan line's label, "Dusty mill"); without one they are named after the description. */
+  name?: string;
   /** auto: reuse matches, generate the rest; match_only: never generate; generate: ignore the library. */
   policy?: RequestPolicy;
   /** Sound effects and ambience: category id (SOUND_CATEGORIES); guessed from the description when absent. */
@@ -50,6 +52,8 @@ export interface RequestSpec {
   loop: boolean;
   takes: number;
   prompt: string;
+  /** Short name for the files made; absent: named after the description. */
+  name?: string;
   policy: RequestPolicy;
   category?: string;
   mood?: string;
@@ -94,6 +98,7 @@ export function expandRequest(input: AssetRequestInput, lengths: MusicLengths = 
     exclude: dedupe(input.exclude ?? []),
     vocals: isMusic(input.kind) ? input.vocals ?? "none" : ("none" as Vocals),
     policy: input.policy ?? "auto",
+    ...(input.name?.trim() ? { name: input.name.trim().slice(0, 80) } : {}),
     ...(isMusic(input.kind)
       ? { mood: isMusicMood(input.mood) ? input.mood : undefined, intensity: isIntensity(input.intensity) ? input.intensity : undefined }
       : { category: isSoundCategory(input.category) ? input.category : guessCategory(splitNegation(input.description).positive, input.kind) }),
@@ -313,6 +318,36 @@ export interface RequestPlan {
 }
 
 /** Key that names one spec of an expanded request in a choice map: "music:opener", "fx". */
+// ---- titles of generated files
+// "Dusty mill", "Dusty mill #2", "Skirmish (fight opener)", "Skirmish (fight)", "Small victory (stinger)".
+// Without a name the description stands in, cut to 48 characters: until 2026-12 every file was named
+// that way, and the takes of one line could only be told apart by their number.
+
+type Titled = Pick<RequestSpec, "kind" | "role" | "description"> & { name?: string };
+const cutTitle = (d: string) => (d.length > 48 ? `${d.slice(0, 47).trimEnd()}…` : d);
+const roleSuffix = (s: Pick<RequestSpec, "kind" | "role">) =>
+  s.role === "opener" ? " (fight opener)" : s.role === "bed" ? " (fight)" : s.kind === "stinger" ? " (stinger)" : "";
+
+/** The title of take number `take` (0 is the first) of a request. */
+export function assetTitle(spec: Titled, take: number): string {
+  return `${spec.name?.trim() || cutTitle(spec.description)}${roleSuffix(spec)}${take > 0 ? ` #${take + 1}` : ""}`;
+}
+
+/** The same title with the first take number that no file in `taken` carries yet. */
+export function freeAssetTitle(spec: Titled, take: number, taken: Iterable<string>): string {
+  const have = new Set(taken);
+  let n = take;
+  while (have.has(assetTitle(spec, n))) n++;
+  return assetTitle(spec, n);
+}
+
+/** The file still carries the name it was given from its description: nobody renamed it. */
+export function isDescriptionTitle(title: string, description: string | undefined): boolean {
+  if (!description?.trim()) return false;
+  const base = title.replace(/ #\d+$/, "").replace(/ \((fight opener|fight|stinger)\)$/, "");
+  return base === cutTitle(description.trim());
+}
+
 export const specKey = (s: Pick<RequestSpec, "kind" | "role">) => (s.role ? `${s.kind}:${s.role}` : s.kind);
 
 export type RequestChoices = Record<string, { use: string[]; generate?: number }>;

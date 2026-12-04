@@ -69,7 +69,11 @@ const mergeScape = (b: Soundscape | undefined, m: Soundscape, t: Soundscape): So
   ({ id: m.id, name: pick(b?.name, m.name, t.name), elements: mergeKeyed(b?.elements, m.elements, t.elements, mergeElement) });
 
 function mergeSlot(b: MusicSlot | undefined, m: MusicSlot, t: MusicSlot): MusicSlot {
-  return { state: m.state, pins: mergeIds(b?.pins, m.pins, t.pins), mode: pick(b?.mode, m.mode, t.mode), opener: pick(b?.opener ?? null, m.opener ?? null, t.opener ?? null) };
+  const aside = mergeIds(b?.aside ?? [], m.aside ?? [], t.aside ?? []);
+  return {
+    state: m.state, pins: mergeIds(b?.pins, m.pins, t.pins), mode: pick(b?.mode, m.mode, t.mode), opener: pick(b?.opener ?? null, m.opener ?? null, t.opener ?? null),
+    ...(aside.length ? { aside } : {}),
+  };
 }
 
 /** Sounds that have keys: positions 1 to 8. */
@@ -148,7 +152,7 @@ export function mapSceneAssets(scenes: Scene[], ref: (id: string) => string | nu
   const list = (ids: string[]) => ids.map(ref).filter((x): x is string => !!x);
   return scenes.map((sc) => ({
     ...sc,
-    slots: sc.slots.map((s) => ({ ...s, pins: list(s.pins), opener: s.opener ? ref(s.opener) : s.opener ?? null })),
+    slots: sc.slots.map((s) => ({ ...s, pins: list(s.pins), opener: s.opener ? ref(s.opener) : s.opener ?? null, ...(s.aside?.length ? { aside: list(s.aside) } : {}) })),
     soundscapes: sc.soundscapes.map((b) => ({
       ...b,
       // A part that had files and lost them all has nothing to play: it goes.

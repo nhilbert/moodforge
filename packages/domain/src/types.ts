@@ -107,6 +107,8 @@ export interface MusicSlot {
   mode: "sequence" | "shuffle";
   /** Fight only: short crescendo played once when the fight starts, then the pins take over. */
   opener?: string | null;
+  /** Pins set aside with a thumbs-down: they stay in the list and do not play here until brought back. */
+  aside?: string[];
 }
 
 export interface Scene {

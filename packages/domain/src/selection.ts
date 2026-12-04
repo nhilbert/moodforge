@@ -130,6 +130,18 @@ export function moodFit(ids: string[], moodsOf: (id: string) => string[] | undef
 }
 
 /**
+ * The mood a scene opens on: the one set for it when some of its music carries it (or none of its
+ * music is tagged at all), else the mood most of its music carries, the first of equals. So the
+ * live screen never opens on a mood that has no music while another has.
+ */
+export function openingMood(wanted: string, moodsOfTracks: (string[] | undefined)[]): string {
+  const count = new Map<string, number>();
+  for (const ms of moodsOfTracks) for (const m of ms ?? []) count.set(m, (count.get(m) ?? 0) + 1);
+  if (!count.size || count.has(wanted)) return wanted;
+  return [...count].sort((a, b) => b[1] - a[1])[0][0];
+}
+
+/**
  * Next pinned track in sequence mode, skipping excluded ones and, with `allowed`, those not in it
  * (the tracks the mood leaves). Counts on from the current track's place in the whole list, so a
  * mood change keeps the order: the next fitting track after the one playing.

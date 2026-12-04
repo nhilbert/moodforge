@@ -582,6 +582,8 @@ export function itemRequest(i: PlanItem, place: Pick<PlanPlace, "key" | "mood"> 
     kind: i.layer === "music" ? "music" : kind,
     state: i.layer === "music" ? i.state : undefined,
     description: i.prompt,
+    // The files are named after the line ("Dusty mill"), not after its prompt.
+    name: i.layer === "music" ? i.label : undefined,
     tags,
     vocals: i.layer === "music" ? i.vocals ?? setting.vocals_default : undefined,
     takes: i.layer === "music" ? i.takes : undefined,

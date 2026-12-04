@@ -61,20 +61,21 @@ kbd{font-family:var(--mono);font-size:.68rem;border:1px solid var(--b-line);bord
 .moodmore{flex:none;border:1px dashed var(--b-line);background:transparent;color:var(--b-dim);border-radius:999px;min-height:36px;padding:0 14px;font-weight:700;font-size:.84rem;white-space:nowrap}
 .moodmore:hover,.moodmore[aria-expanded="true"]{color:var(--b-fg);border-color:var(--b-dim)}
 .moodmenu .mm-say{color:var(--b-dim);font-size:.8rem;align-self:center;margin-right:2px}
-.moodgap{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;border:1px solid var(--mc);border-left-width:4px;border-radius:12px;padding:8px 12px;font-size:.88rem;background:color-mix(in oklab,var(--mc) 12%,transparent)}
-.moodgap>span{flex:1 1 220px}
-.moodgap .mg-h{flex:1 1 100%;display:flex;justify-content:space-between;align-items:baseline;gap:10px}
-.moodgap .mg-h .lnk{flex:none;white-space:nowrap}
-.moodgap .mg-list{flex:1 1 100%;display:grid;gap:4px}
-.moodgap .mg-l{font-size:.76rem;color:var(--b-dim)}
-.moodgap .mg-row{display:flex;align-items:center;gap:10px;border:1px solid var(--b-line);border-radius:10px;padding:5px 8px;background:var(--b-bg)}
-.moodgap .mg-row .nm{flex:1;min-width:0;display:grid}
-.moodgap .mg-row .nm b{font-size:.86rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.moodgap .mg-row .nm small{font-size:.72rem;color:var(--b-dim)}
-.moodgap .mg-row .btn{flex:none;padding:3px 12px}
-.moodgap .mg-gen{flex:1 1 100%;display:flex;align-items:center;gap:10px}
-.moodgap .err{flex:1 1 100%;color:#c2412d;font-size:.82rem}
+.moodgap{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;border:1px solid var(--mc);border-left-width:4px;border-radius:12px;padding:6px 12px;font-size:.88rem;background:color-mix(in oklab,var(--mc) 12%,transparent)}
+.moodgap .mg-say{flex:1 1 180px;min-width:0}
+.moodgap>.btn{flex:none;padding:4px 12px}
+.moodgap>.btn small{font-weight:400;color:var(--b-dim)}
+.moodgap>.lnk{flex:none;white-space:nowrap}
 .moodgap .working{display:flex;align-items:center;gap:10px}
+/* Its sheet: music in that mood the library has, or a new piece */
+.mg-sheet .mg-row{display:flex;align-items:center;gap:10px;border:1px solid var(--b-line);border-radius:10px;padding:8px 10px;background:var(--b-bg)}
+.mg-sheet .mg-row .nm{flex:1;min-width:0;display:grid}
+.mg-sheet .mg-row .nm b{font-size:.9rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mg-sheet .mg-row .nm small{font-size:.76rem;color:var(--b-dim)}
+.mg-sheet .mg-row .btn{flex:none}
+.mg-sheet .mg-gen{display:flex;align-items:center;gap:10px;margin-top:8px}
+.mg-sheet .err{color:#c2412d;font-size:.82rem}
+.mg-sheet .muted{margin:0;padding:6px 4px}
 .spin{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid color-mix(in oklab,var(--mc,currentColor) 30%,transparent);border-top-color:var(--mc,currentColor);animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.spin{animation-duration:3s}}
@@ -323,7 +324,11 @@ dialog.ask::backdrop{background:color-mix(in oklab,var(--b-bg) 55%,transparent);
 .pl-sheet .muted{padding:8px}
 /* Playlist rows: play button and a grip to drag (ui/reorder.ts); fitting tracks, then the others */
 .pl-rows{display:grid;gap:2px}
-.pl-row{display:grid;grid-template-columns:minmax(0,1fr) 44px;align-items:center;border-radius:10px}
+.pl-row{display:grid;grid-template-columns:minmax(0,1fr) auto 44px;align-items:center;border-radius:10px}
+.pl-row .pl-grip{grid-column:3}
+.pl-row.aside .pl-play b{color:var(--b-dim);text-decoration:line-through}
+.pl-back{border:1px solid var(--b-line);background:var(--b-card);color:var(--b-fg);border-radius:999px;padding:5px 12px;font-size:.78rem;font-weight:700;white-space:nowrap}
+.pl-back:hover{border-color:var(--b-dim)}
 .pl-row.on{background:color-mix(in oklab,var(--mood) 14%,var(--b-card))}
 .pl-row.drag{position:relative;z-index:1;background:var(--b-sunk);box-shadow:0 8px 22px rgb(0 0 0 / .35),inset 0 0 0 1px var(--mood)}
 .pl-play{display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:2px 8px;text-align:left;border:0;background:transparent;border-radius:10px;padding:9px 8px;color:inherit;min-width:0}

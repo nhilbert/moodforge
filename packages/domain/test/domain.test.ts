@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   layerGain, gainToDisplay, LAYER_RANGE_DB,
   TRIANGLE, toPoint, toWeights, levels, faderToGain,
-  pickNext, nextInSequence, moodFit, placeWithin, moveItem, emptyHistory, rating, score, waitCounts,
+  pickNext, nextInSequence, moodFit, placeWithin, moveItem, openingMood, assetTitle, freeAssetTitle, isDescriptionTitle, mergeScenes, emptyHistory, rating, score, waitCounts,
   nextSpotDelay, nextTake, everyText, newId,
 } from "../src";
 
@@ -110,6 +110,35 @@ describe("selection", () => {
     expect(nextInSequence(["a", "b", "c", "d"], h, "b", new Set(["a", "d"]))).toBe("d");
     expect(nextInSequence(["a", "b", "c", "d"], h, "d", new Set(["a", "d"]))).toBe("a");
     expect(nextInSequence(["a", "b", "c", "d"], h, undefined, new Set(["c"]))).toBe("c");
+  });
+  it("a scene opens on a mood its music has", () => {
+    expect(openingMood("Light-hearted", [["Calm"], ["Calm"], ["Mystery"]])).toBe("Calm");
+    expect(openingMood("Calm", [["Calm"], ["Mystery"], ["Mystery"]])).toBe("Calm");
+    // No music, or none of it tagged: the scene's own mood stays.
+    expect(openingMood("Horror", [])).toBe("Horror");
+    expect(openingMood("Horror", [undefined, []])).toBe("Horror");
+  });
+  it("generated files are named after their plan line, else after their description", () => {
+    const d = "Slow northern folk ambient with low bowed cello and soft frame drum";
+    expect(assetTitle({ kind: "music", description: d, name: "Snow camp" }, 0)).toBe("Snow camp");
+    expect(assetTitle({ kind: "music", description: d, name: "Snow camp" }, 2)).toBe("Snow camp #3");
+    expect(assetTitle({ kind: "music", role: "opener", description: d, name: "Skirmish" }, 0)).toBe("Skirmish (fight opener)");
+    expect(assetTitle({ kind: "stinger", description: "Short warm resolution" }, 1)).toBe("Short warm resolution (stinger) #2");
+    // A take asked for alone is numbered past the takes there are.
+    expect(freeAssetTitle({ kind: "music", description: d, name: "Snow camp" }, 0, ["Snow camp", "Snow camp #2"])).toBe("Snow camp #3");
+    // Named after its description (cut at 48 characters), with or without role and number: nobody renamed it.
+    const old = assetTitle({ kind: "music", role: "bed", description: d }, 3);
+    expect(old).toBe("Slow northern folk ambient with low bowed cello… (fight) #4");
+    expect(isDescriptionTitle(old, d)).toBe(true);
+    expect(isDescriptionTitle("Birch Run (INC)", d)).toBe(false);
+    expect(isDescriptionTitle("Snow camp #2", undefined)).toBe(false);
+  });
+  it("a thumbs-down on one device and one on another both hold after a sync", () => {
+    const sc = (aside?: string[]) => [{ id: "s", name: "S", summary: "", default_mood: "Calm", slots: [{ state: "normal" as const, pins: ["a", "b", "c"], mode: "shuffle" as const, opener: null, ...(aside ? { aside } : {}) }], soundscapes: [], pads: [] }];
+    const merged = mergeScenes(sc() as never, sc(["a"]) as never, sc(["b"]) as never);
+    expect(merged[0].slots[0].aside?.sort()).toEqual(["a", "b"]);
+    // Brought back here: it stays back although the other device still lists it.
+    expect(mergeScenes(sc(["a"]) as never, sc() as never, sc(["a"]) as never)[0].slots[0].aside ?? []).toEqual([]);
   });
   it("a track dragged within one part of the playlist keeps its place among the others", () => {
     // Shown: fitting a c e, others b d. c dragged to the top of its part.
