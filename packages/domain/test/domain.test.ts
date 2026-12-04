@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   layerGain, gainToDisplay, LAYER_RANGE_DB,
   TRIANGLE, toPoint, toWeights, levels, faderToGain,
-  pickNext, nextInSequence, moodFit, placeWithin, moveItem, openingMood, assetTitle, freeAssetTitle, isDescriptionTitle, mergeScenes, emptyHistory, rating, score, waitCounts,
+  pickNext, nextInSequence, moodFit, placeWithin, moveItem, openingMood, moodsInRow, assetTitle, freeAssetTitle, isDescriptionTitle, mergeScenes, emptyHistory, rating, score, waitCounts,
   nextSpotDelay, nextTake, everyText, newId,
 } from "../src";
 
@@ -110,6 +110,18 @@ describe("selection", () => {
     expect(nextInSequence(["a", "b", "c", "d"], h, "b", new Set(["a", "d"]))).toBe("d");
     expect(nextInSequence(["a", "b", "c", "d"], h, "d", new Set(["a", "d"]))).toBe("a");
     expect(nextInSequence(["a", "b", "c", "d"], h, undefined, new Set(["c"]))).toBe("c");
+  });
+  it("the mood row shows the chosen mood and those with the most tracks that fit, the rest go behind More", () => {
+    const m = (mood: string, count: number, width = 100) => ({ mood, count, width });
+    const moods = [m("Light-hearted", 1, 140), m("Calm", 4), m("Mystery", 2), m("Tense", 1), m("Melancholy", 3, 130), m("Sacred", 1)];
+    // Room for everything: all show, in their order.
+    expect(moodsInRow(moods, "Calm", 900, 2, 90, true)).toEqual(moods.map((x) => x.mood));
+    // 440 wide, More takes 90: Sacred (chosen), Calm (4), Melancholy (3) fit; Mystery (2) no longer does.
+    expect(moodsInRow(moods, "Sacred", 440, 2, 90, true)).toEqual(["Calm", "Melancholy", "Sacred"]);
+    // All would fit without More, and nothing else is behind it: no room is kept for it.
+    expect(moodsInRow(moods.slice(1, 4), "Calm", 310, 2, 90, false)).toEqual(["Calm", "Mystery", "Tense"]);
+    // However narrow, the chosen mood shows.
+    expect(moodsInRow(moods, "Tense", 120, 2, 90, true)).toEqual(["Tense"]);
   });
   it("a scene opens on a mood its music has", () => {
     expect(openingMood("Light-hearted", [["Calm"], ["Calm"], ["Mystery"]])).toBe("Calm");

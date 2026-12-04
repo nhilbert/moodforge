@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Check, Pencil } from "lucide-preact";
 import {
-  DEFAULT_MOODS, PRESETS, gainToDisplay, TRIANGLE, everyText, toPoint, toWeights,
+  DEFAULT_MOODS, PRESETS, gainToDisplay, TRIANGLE, everyText, moodsInRow, toPoint, toWeights,
   type AmbienceElement, type GameState, type Weights,
 } from "@moodforge/domain";
 import { PAD_KEYS, type LiveController } from "../live/controller";
@@ -405,7 +405,9 @@ function PadButton({ label, icon, k, hit, onClick }: { label: string; icon?: str
 
 /**
  * The mood, as a segment like Normal / Fight / Success: the moods this scene's music (for the state
- * that plays) is tagged with, with how many tracks each; the other moods behind "Other moods".
+ * that plays) is tagged with. Always one row: when they do not all fit beside "More", the chosen
+ * mood and those with the most tracks show (domain moodsInRow) and the others are behind "More",
+ * together with the moods that have no music here.
  */
 function MoodSeg({ c, open, setOpen }: { c: LiveController; open: boolean; setOpen: (o: boolean) => void }) {
   const pl = c.playlist();
@@ -413,33 +415,59 @@ function MoodSeg({ c, open, setOpen }: { c: LiveController; open: boolean; setOp
   for (const id of pl.ids) if (!pl.skipped.has(id)) for (const m of c.lib.get(id)?.moods ?? []) count.set(m, (count.get(m) ?? 0) + 1);
   const all = Object.keys(DEFAULT_MOODS);
   const here = all.filter((m) => count.has(m) || m === c.s.mood);
-  const others = all.filter((m) => !here.includes(m));
+  const none = all.filter((m) => !here.includes(m));
   const pick = (m: string) => { setOpen(false); void c.setMood(m); };
-  // On a phone the row scrolls sideways: the chosen mood stays in view.
+
+  // Widths come from a hidden copy of the row with every mood in it, measured again when the row's
+  // width changes (window, rotation) and once the fonts are in.
   const row = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = row.current, on = el?.querySelector<HTMLElement>(".on");
-    if (el && on && el.scrollWidth > el.clientWidth) el.scrollTo({ left: on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2 });
-  }, [c.s.mood, c.s.sceneId, here.length]);
+  const [size, setSize] = useState<{ room: number; more: number; chip: Record<string, number> } | null>(null);
+  const key = here.join("|");
+  useLayoutEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    const measure = () => {
+      const chip: Record<string, number> = {};
+      el.querySelectorAll<HTMLElement>(".ms-measure [data-m]").forEach((b) => { chip[b.dataset.m!] = b.getBoundingClientRect().width; });
+      const next = { room: el.clientWidth, more: el.querySelector<HTMLElement>(".ms-measure .moodmore")?.getBoundingClientRect().width ?? 0, chip };
+      setSize((old) => (old && JSON.stringify(old) === JSON.stringify(next) ? old : next));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    void document.fonts?.ready.then(measure);
+    return () => ro.disconnect();
+  }, [key]);
+  // Around the chips: the segment's padding and border (3 + 1 on each side), 2 between chips, 8 before "More".
+  const shown = size
+    ? moodsInRow(here.map((m) => ({ mood: m, count: count.get(m) ?? 0, width: size.chip[m] ?? 0 })), c.s.mood, size.room - 8, 2, size.more + 8, none.length > 0)
+    : here;
+  const behind = here.filter((m) => !shown.includes(m));
+  const chip = (m: string, measure = false) => (
+    <button key={m} {...(measure ? { "data-m": m, tabIndex: -1 } : { role: "radio", "aria-checked": m === c.s.mood, onClick: () => pick(m) })}
+      class={`${m === c.s.mood ? "on" : ""} ${count.has(m) ? "" : "none"}`} style={{ "--mc": DEFAULT_MOODS[m] }}
+      title={count.has(m) ? `${count.get(m)} track${count.get(m) === 1 ? "" : "s"} here` : "No music for this mood here"}>
+      <span class="mdot" />{m}
+    </button>
+  );
   return (
     <>
-      <div class="moodrow">
-        <div class="moodseg" role="radiogroup" aria-label="Mood" ref={row}>
-          {here.map((m) => (
-            <button key={m} role="radio" aria-checked={m === c.s.mood} class={`${m === c.s.mood ? "on" : ""} ${count.has(m) ? "" : "none"}`}
-              style={{ "--mc": DEFAULT_MOODS[m] }} onClick={() => pick(m)}
-              title={count.has(m) ? `${count.get(m)} track${count.get(m) === 1 ? "" : "s"} here` : "No music for this mood here"}>
-              <span class="mdot" />{m}
-            </button>
-          ))}
+      <div class="moodrow" ref={row}>
+        <div class="moodseg" role="radiogroup" aria-label="Mood">{shown.map((m) => chip(m))}</div>
+        {(behind.length > 0 || none.length > 0) && <button class="moodmore" aria-expanded={open} onClick={() => setOpen(!open)} title="Other moods" aria-label="Other moods">More ▾</button>}
+        <div class="ms-measure" aria-hidden="true">
+          <div class="moodseg">{here.map((m) => chip(m, true))}</div>
+          <button class="moodmore" tabIndex={-1}>More ▾</button>
         </div>
-        {others.length > 0 && <button class="moodmore" aria-expanded={open} onClick={() => setOpen(!open)} title="Other moods" aria-label="Other moods">More ▾</button>}
       </div>
       {open && (
         <div class="moodmenu" data-overlay>
-          <span class="mm-say">No music here yet:</span>
-          {others.map((m) => (
-            <button key={m} onClick={() => pick(m)}><span class="mdot" style={{ background: DEFAULT_MOODS[m] }} />{m}</button>
+          {behind.map((m) => (
+            <button key={m} onClick={() => pick(m)} title={`${count.get(m)} track${count.get(m) === 1 ? "" : "s"} here`}><span class="mdot" style={{ background: DEFAULT_MOODS[m] }} />{m}<small> {count.get(m)}</small></button>
+          ))}
+          {none.length > 0 && <span class="mm-say">No music here yet:</span>}
+          {none.map((m) => (
+            <button key={m} class="none" onClick={() => pick(m)}><span class="mdot" style={{ "--mc": DEFAULT_MOODS[m] }} />{m}</button>
           ))}
         </div>
       )}

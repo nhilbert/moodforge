@@ -130,6 +130,31 @@ export function moodFit(ids: string[], moodsOf: (id: string) => string[] | undef
 }
 
 /**
+ * The moods the live screen shows in its one row when not all of them fit: the chosen one, then
+ * those with the most tracks (the earlier in `moods` among equals), as long as they fit. The others
+ * go behind "More", whose width is kept free whenever there is something behind it (`alwaysMore`:
+ * there are moods without music, which are behind it anyway). Returned in the order of `moods`.
+ */
+export function moodsInRow(
+  moods: { mood: string; count: number; width: number }[], chosen: string,
+  room: number, gap: number, moreWidth: number, alwaysMore: boolean,
+): string[] {
+  const all = moods.reduce((w, m, i) => w + m.width + (i ? gap : 0), 0);
+  if (all + (alwaysMore ? moreWidth : 0) <= room) return moods.map((m) => m.mood);
+  const ranked = moods.map((m, i) => ({ ...m, i })).sort((a, b) => Number(b.mood === chosen) - Number(a.mood === chosen) || b.count - a.count || a.i - b.i);
+  const shown = new Set<string>();
+  let used = moreWidth;
+  for (const m of ranked) {
+    const w = m.width + (shown.size ? gap : 0);
+    // The chosen mood always shows, whatever the room.
+    if (used + w > room && shown.size) break;
+    shown.add(m.mood);
+    used += w;
+  }
+  return moods.filter((m) => shown.has(m.mood)).map((m) => m.mood);
+}
+
+/**
  * The mood a scene opens on: the one set for it when some of its music carries it (or none of its
  * music is tagged at all), else the mood most of its music carries, the first of equals. So the
  * live screen never opens on a mood that has no music while another has.

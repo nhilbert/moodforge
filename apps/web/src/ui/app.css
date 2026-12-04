@@ -105,6 +105,15 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .sv input[type=number]{width:72px}
 .sv input.big{font-size:1.15rem;font-weight:800;letter-spacing:-.01em}
 .sv .places{padding:8px 10px}
+/* A scene in the left list: its card, and a grip on the right to drag it into order */
+.scrow{position:relative;display:grid;min-width:0}
+.scrow .pl{width:100%;min-width:0}
+.scrow .pl:not(:last-child){padding-right:44px}
+.scrow .grip{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:34px;height:36px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--b-dim);font-size:1.15rem;line-height:1;cursor:grab;user-select:none}
+.scrow .grip:active{cursor:grabbing}
+.scrow .grip:hover,.scrow .grip:focus-visible{color:var(--b-fg);background:var(--b-sunk)}
+.scrow.drag{z-index:1}
+.scrow.drag .pl{border-color:var(--b-dim);box-shadow:0 8px 22px rgb(0 0 0 / .25)}
 .pl.add{border-style:dashed;color:var(--b-dim);font-weight:700;text-align:center;justify-items:center}
 .pl.add.on{color:var(--b-fg);border-color:var(--b-fg);box-shadow:none}
 .sprops{border-top:1px solid var(--b-line);padding:12px;display:grid;gap:8px;align-content:start}

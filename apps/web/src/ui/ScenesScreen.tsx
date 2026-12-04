@@ -223,6 +223,16 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
     void planMusic(lib, setup.adventure_id, sc.id, state, change).catch((e) => setProblem(`${PLAN_NOT_UPDATED} (${(e as Error).message})`));
   };
   const ctx: Ctx = { lib, srv, sc: sc!, edit, plan, files, dragging, listen, playing, sel, setSel };
+  // The scenes in the left list are dragged into order by their grip. The new order shows at once
+  // (`sorted`) and is written to the scenes as they are stored, by id.
+  const [sorted, setSorted] = useState<string[] | null>(null);
+  const list = sorted ? sorted.map((id) => setup.scenes.find((s) => s.id === id)).filter((s): s is Scene => !!s) : setup.scenes;
+  const r = useReorder(list, (from, to) => {
+    const ids = moveItem(list.map((s) => s.id), from, to);
+    const at = (s: Scene) => { const i = ids.indexOf(s.id); return i < 0 ? ids.length : i; };
+    setSorted(ids);
+    void mutate((all) => { all.scenes.sort((x, y) => at(x) - at(y)); }).finally(() => setSorted(null));
+  });
 
   return (
     <div class="pv sv" style={{ "--mood": DEFAULT_MOODS[sc?.default_mood ?? "Mystery"] ?? "#5168cf" }}>
@@ -241,27 +251,29 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
             <DraftInput id="advname" type="text" value={setup.name} onCommit={(v) => void renameSetup(setup, save, v)} />
             {setup.adventure_id && <span class="muted">Built from a planned adventure. Changes here are kept in step with your other devices.</span>}
           </div>
-          <div class="places">
-            {setup.scenes.map((s) => (
-              <button key={s.id} class={`pl ${s.id === sc?.id && !creating ? "on" : ""}`} style={{ "--mood": DEFAULT_MOODS[s.default_mood] }}
-                onClick={() => { setSceneId(s.id); setSel(null); setCreating(false); }}>
-                <b>{s.name || "Untitled scene"}</b>
-                <span>{[s.summary, s.default_mood].filter(Boolean).join(" · ")}</span>
-              </button>
+          <div class="places" data-rows>
+            {r.shown.map((s, k) => (
+              <div key={s.id} data-row class={`scrow ${r.dragging === k ? "drag" : ""}`}>
+                <button class={`pl ${s.id === sc?.id && !creating ? "on" : ""}`} style={{ "--mood": DEFAULT_MOODS[s.default_mood] }}
+                  onClick={() => { setSceneId(s.id); setSel(null); setCreating(false); }}>
+                  <b>{s.name || "Untitled scene"}</b>
+                  <span>{[s.summary, s.default_mood].filter(Boolean).join(" · ")}</span>
+                </button>
+                {list.length > 1 && <button class="grip" {...r.handle(k, s.name || "Untitled scene")}>{GRIP}</button>}
+              </div>
             ))}
             <button class={`pl add ${creating ? "on" : ""}`} onClick={() => { setCreating(true); setSel(null); }}>+ New scene</button>
           </div>
           {creating
             ? <NewScene scenes={setup.scenes} onCreate={(s) => void add(s)} />
-            : sc && <SceneProps sc={sc} index={idx} count={setup.scenes.length} edit={edit}
+            : sc && <SceneProps sc={sc} edit={edit}
                 onRemove={async () => {
                   if (!(await ask({ title: `Remove the scene “${sc.name}”?`, body: ["Its files stay stored."], ok: "Remove", danger: true }))) return;
                   // The last scene of an adventure: the empty list is meant (see Setup.emptied_by_gm).
                   void mutate((all) => { all.scenes.splice(idx, 1); if (!all.scenes.length && all.adventure_id) all.emptied_by_gm = true; });
                   setSceneId(setup.scenes[idx + 1]?.id ?? setup.scenes[idx - 1]?.id ?? "");
                   setSel(null);
-                }}
-                onMove={(d) => void mutate((all) => { const [x] = all.scenes.splice(idx, 1); all.scenes.splice(idx + d, 0, x); })} />}
+                }} />}
         </div>
 
         {sc && !creating ? <SceneView c={ctx} index={idx} count={setup.scenes.length} /> : (
@@ -338,9 +350,7 @@ function NewScene({ scenes, onCreate }: { scenes: Scene[]; onCreate: (s: Scene) 
   );
 }
 
-function SceneProps({ sc, index, count, edit, onRemove, onMove }: {
-  sc: Scene; index: number; count: number; edit: Ctx["edit"]; onRemove: () => void; onMove: (d: -1 | 1) => void;
-}) {
+function SceneProps({ sc, edit, onRemove }: { sc: Scene; edit: Ctx["edit"]; onRemove: () => void }) {
   return (
     <div class="sprops">
       <label class="hd5" for="scname">Name</label>
@@ -354,8 +364,6 @@ function SceneProps({ sc, index, count, edit, onRemove, onMove }: {
         ))}
       </div>
       <div class="inl">
-        <button class="btn" disabled={index === 0} onClick={() => onMove(-1)} aria-label="Move scene up">↑</button>
-        <button class="btn" disabled={index === count - 1} onClick={() => onMove(1)} aria-label="Move scene down">↓</button>
         <span class="sp" />
         <button class="btn del" onClick={onRemove}>Remove scene</button>
       </div>
