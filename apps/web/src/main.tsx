@@ -104,7 +104,7 @@ function App() {
   if (screen === "library") return <>{nav()}<LibraryScreen lib={lib} setup={setup} save={save} srv={srv ?? null} /></>;
   if (screen === "settings")
     return <>{nav()}<SettingsScreen lib={lib} setup={setup} save={save} persisted={persisted} onServer={setSrv} ctrl={ctrl} /></>;
-  return <LiveScreen c={ctrl} nav={nav} adventureId={setup.adventure_id} onSetup={() => setScreen("prep")} />;
+  return <LiveScreen c={ctrl} nav={nav} adventureId={setup.adventure_id} online={!!srv} onSetup={() => setScreen("prep")} />;
 }
 
 render(<><App /><ConfirmHost /></>, document.getElementById("app")!);

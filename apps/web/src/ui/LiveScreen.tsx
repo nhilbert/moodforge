@@ -29,7 +29,7 @@ const I = {
   down: <svg class="ico" viewBox="0 0 24 24" style="transform:rotate(180deg)"><path d="M7 10v12" /><path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" /></svg>,
 };
 
-export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController; nav: NavSlot; adventureId?: string; onSetup: () => void }) {
+export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveController; nav: NavSlot; adventureId?: string; /** The library server answers. */ online?: boolean; onSetup: () => void }) {
   const [, force] = useState(0);
   const [moodOpen, setMoodOpen] = useState(false);
   const [fxEdit, setFxEdit] = useState(false);
@@ -203,7 +203,7 @@ export function LiveScreen({ c, nav, adventureId, onSetup }: { c: LiveController
         </div>
       </div>
 
-      {listOpen && <Playlist c={c} adventureId={adventureId} close={() => setListOpen(false)} />}
+      {listOpen && <Playlist c={c} adventureId={adventureId} online={online} close={() => setListOpen(false)} />}
       <PlaceBar c={c} />
 
       {t.started && t.interrupted && (
@@ -414,10 +414,16 @@ function MoodSeg({ c, open, setOpen }: { c: LiveController; open: boolean; setOp
   const here = all.filter((m) => count.has(m) || m === c.s.mood);
   const others = all.filter((m) => !here.includes(m));
   const pick = (m: string) => { setOpen(false); void c.setMood(m); };
+  // On a phone the row scrolls sideways: the chosen mood stays in view.
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = row.current, on = el?.querySelector<HTMLElement>(".on");
+    if (el && on && el.scrollWidth > el.clientWidth) el.scrollTo({ left: on.offsetLeft - (el.clientWidth - on.offsetWidth) / 2 });
+  }, [c.s.mood, c.s.sceneId, here.length]);
   return (
     <>
       <div class="moodrow">
-        <div class="moodseg" role="radiogroup" aria-label="Mood">
+        <div class="moodseg" role="radiogroup" aria-label="Mood" ref={row}>
           {here.map((m) => (
             <button key={m} role="radio" aria-checked={m === c.s.mood} class={`${m === c.s.mood ? "on" : ""} ${count.has(m) ? "" : "none"}`}
               style={{ "--mc": DEFAULT_MOODS[m] }} onClick={() => pick(m)}

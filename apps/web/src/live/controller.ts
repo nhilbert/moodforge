@@ -680,6 +680,22 @@ export class LiveController {
     return st;
   }
 
+  /**
+   * Tags a track with a mood or takes the tag off (dragged across the playlist's divider): the
+   * track's own label in the library, so it holds in every scene. What plays now plays on.
+   */
+  async tagMood(assetId: string, mood: string, on: boolean): Promise<Asset | null> {
+    const a = this.lib.get(assetId);
+    if (!a) return null;
+    const moods = (a.moods ?? []).filter((m) => m !== mood);
+    if (on) moods.push(mood);
+    const next = { ...a, moods };
+    await this.lib.update(next);
+    if (on && this.t.moodGap?.mood === mood) this.t.moodGap = null;
+    this.toast(on ? `${a.title}: now ${mood} music` : `${a.title}: no longer ${mood} music`);
+    return next;
+  }
+
   /** Changes one scene in the saved setup the same way as in memory, then lets the app reload it. */
   private async saveScene(sceneId: string, change: (s: Scene) => void) {
     const saved = await db.setup.get();
