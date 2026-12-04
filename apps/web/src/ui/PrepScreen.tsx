@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
-  activeItems, buildScenes, mergeBuiltScenes, playlistIds, DEFAULT_MOODS, DEFAULT_SETTING, locateQuote, MUSIC_MOODS, neededItems, paragraphs, soundCategory, SOUND_CATEGORIES,
+  activeItems, buildScenes, mergeBuiltScenes, playlistIds, DEFAULT_MOODS, DEFAULT_SETTING, locateQuote, MUSIC_MOODS, neededItems, paragraphs, soundCategory, SOUND_CATEGORIES, titleFromText,
   type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanItem, type PlanPlace, type PlanSection,
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
@@ -238,7 +238,8 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
         setAdv(a);
         if (!busyItems.length) break;
         const jobs = items.map((i) => a.extras[i.id]?.progress).filter(Boolean);
-        setBusy(`Generating · ${jobs.reduce((s, j) => s + j!.done, 0)}/${jobs.reduce((s, j) => s + j!.total, 0)} takes done`);
+        // Counted in items, as the button and the question before were ("Generate 11 missing"); one item can be several takes.
+        setBusy(`Generating · ${jobs.filter((j) => j!.done >= j!.total).length} of ${jobs.length} items done (${jobs.reduce((s, j) => s + j!.done, 0)} of ${jobs.reduce((s, j) => s + j!.total, 0)} takes)`);
         await new Promise((r) => setTimeout(r, 1500));
         a = await get();
       }
@@ -399,7 +400,8 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
           onPick={(id) => void act(null, async () => { const a = await api.get(id); show(a, true); setStep(1); })}
           onNew={() => { shown.current = null; setAdv(null); setStep(1); }}
           onCreate={(body, name, setting) => act("Reading the file…", async () => {
-            let a = await api.create(body, name);
+            // Pasted text has no file name to go by: the adventure is named after its first line.
+            let a = await api.create(body, name, typeof body === "string" ? titleFromText(body) : undefined);
             a = await api.update(a.id, { setting });
             show(a, true);
             setList(await api.list());
@@ -466,7 +468,7 @@ function Steps({ step, done = false, title, onRename, sub, canPlan, onStep, righ
       <div class="ttl">{onRename ? <EditableTitle value={title} onSave={onRename} label="Rename this adventure" /> : <b>{title}</b>}{sub}</div>
       <button class={`step ${step === 1 ? "on" : canPlan ? "done" : ""}`} onClick={() => onStep(1)}><i>{step === 1 || !canPlan ? 1 : "✓"}</i>Adventure</button>
       <button class={`step ${step === 2 && !done ? "on" : step === 2 ? "done" : ""}`} disabled={!canPlan} onClick={() => onStep(2)}><i>{done ? "✓" : 2}</i>Plan</button>
-      <span class={`step ${done ? "on" : ""}`}><i>3</i>Ready to play</span>
+      <span class={`step state ${done ? "on" : ""}`}><i>{done ? "✓" : 3}</i>Ready to play</span>
       <span class="sp" />
       {right}
     </div>
@@ -511,7 +513,7 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
             <select aria-label="Open an adventure" value={adv?.id ?? ""} onChange={(e) => { const v = (e.target as HTMLSelectElement).value; v ? onPick(v) : onNew(); }}>
               {!adv && <option value="">New adventure</option>}
               {list.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-              {adv && <option value="">＋ New adventure</option>}
+              {adv && <option value="">+ New adventure</option>}
             </select>
           )}
         </div>

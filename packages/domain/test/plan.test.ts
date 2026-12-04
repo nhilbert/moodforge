@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
   buildPlan, buildScenes, changePlaylist, checkRawPlan, rawPlanSchema, soundCategoryList, locateQuote, findQuotePage, paragraphs, itemRequest, expandRequest,
-  neededItems, DEFAULT_SETTING, type Asset, type RawPlan,
+  neededItems, titleFromText, DEFAULT_SETTING, type Asset, type RawPlan,
 } from "../src";
 
 const fx = (f: string) => JSON.parse(readFileSync(new URL(`./fixtures/${f}`, import.meta.url), "utf8"));
@@ -313,5 +313,19 @@ describe("a place's playlist set by hand", () => {
     expect(line.removed).toBeFalsy();
     expect(again.places[0].music?.normal).toMatchObject({ order: ["own2", "g1"], mode: "sequence" });
     expect(slot("normal", again).pins).toEqual(slot("normal").pins);
+  });
+});
+
+describe("a pasted adventure's name", () => {
+  it("is its first line, without heading marks", () => {
+    expect(titleFromText("\n\n# Die Salzmühle · ein kurzes Testabenteuer\nOrte, kein Ablauf.")).toBe("Die Salzmühle · ein kurzes Testabenteuer");
+    expect(titleFromText("**The Barrow**\n\nA cold wind.")).toBe("The Barrow");
+  });
+  it("is cut at a word when the first line is a paragraph, and has a fallback", () => {
+    const t = titleFromText("The company arrives at the camp of the Lossoth on a wintry coast after many days of travel through the snow.");
+    expect(t.endsWith("…")).toBe(true);
+    expect(t.length).toBeLessThanOrEqual(61);
+    expect(t).toBe("The company arrives at the camp of the Lossoth on a wintry…");
+    expect(titleFromText("  \n --- \n")).toBe("Pasted adventure");
   });
 });

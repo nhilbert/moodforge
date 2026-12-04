@@ -340,7 +340,7 @@ function Sounds({ c, adventureId, editing }: { c: LiveController; adventureId?: 
             return (
               <button key={pos} class={`pad empty ${drag ? "drop" : ""}`} disabled={!editing} {...dropProps}
                 onClick={() => editing && setReplacing(replacing === pos ? null : pos)}>
-                <span class="pi" /><span class="pl">{editing ? (replacing === pos ? "choose below" : "＋ add here") : "empty"}</span>{k ? <kbd>{k}</kbd> : null}
+                <span class="pi" /><span class="pl">{editing ? (replacing === pos ? "choose below" : "+ add here") : "empty"}</span>{k ? <kbd>{k}</kbd> : null}
               </button>
             );
           }

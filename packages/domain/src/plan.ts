@@ -707,3 +707,15 @@ export function buildScenes(plan: AdventurePlan, local: (serverId: string) => As
     };
   });
 }
+
+/**
+ * A name for an adventure that came as pasted text: its first line (a heading without its marks),
+ * cut at a word after about 60 characters. Before, every pasted adventure was called "pasted".
+ */
+export function titleFromText(text: string, fallback = "Pasted adventure"): string {
+  const line = text.split(/\r?\n/).map((l) => l.replace(/^[#>\s*_=-]+/, "").replace(/[*_#\s]+$/, "").trim()).find((l) => /[\p{L}\p{N}]/u.test(l));
+  if (!line) return fallback;
+  if (line.length <= 60) return line;
+  const cut = line.slice(0, 60);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 30)).replace(/[\s,;:·–-]+$/, "")}…`;
+}

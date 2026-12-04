@@ -19,6 +19,9 @@
 .step i{font-style:normal;width:18px;height:18px;border-radius:50%;background:var(--b-sunk);display:grid;place-items:center;font-size:.7rem}
 .step.on{color:var(--b-fg);border-color:var(--b-fg)}.step.on i{background:var(--b-fg);color:var(--b-bg)}
 .step.done i{background:#3aa66b;color:#fff}
+/* The third step is where the first two lead, not a place to go: no button shape, dim until it is reached */
+.step.state{border-color:transparent;background:transparent;padding-left:4px;padding-right:4px;opacity:.6}
+.step.state.on{opacity:1;border-color:transparent}.step.state.on i{background:#3aa66b;color:#fff;box-shadow:none}
 .steps .sp{flex:1}
 .steps .links{display:grid;gap:0;justify-items:end;line-height:1.3}.steps .links .lnk{font-size:.76rem}
 .sum{font-size:.8rem;color:var(--b-dim);display:flex;gap:12px;flex-wrap:wrap}

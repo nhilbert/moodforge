@@ -344,9 +344,9 @@ type One = { adventure: AdventureView };
 export const adventures = {
   list: () => call<{ adventures: AdventureSummary[] }>("/api/adventures").then((r) => r.adventures),
   get: (id: string) => call<One>(`/api/adventures/${id}`).then((r) => r.adventure),
-  async create(body: Blob | string, filename: string): Promise<AdventureView> {
+  async create(body: Blob | string, filename: string, name?: string): Promise<AdventureView> {
     // Sent as a file (Blob), not JSON, so a pasted text is not mistaken for a JSON body.
-    const res = await send(`/api/adventures?filename=${encodeURIComponent(filename)}`, { method: "POST", body: typeof body === "string" ? new Blob([body], { type: "text/plain" }) : body }, 120_000);
+    const res = await send(`/api/adventures?filename=${encodeURIComponent(filename)}${name ? `&name=${encodeURIComponent(name)}` : ""}`, { method: "POST", body: typeof body === "string" ? new Blob([body], { type: "text/plain" }) : body }, 120_000);
     return ((await res.json()) as One).adventure;
   },
   update: (id: string, patch: { name?: string; setting?: Partial<AdventureSetting> }) =>

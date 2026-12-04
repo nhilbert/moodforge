@@ -249,7 +249,7 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
                 <span>{[s.summary, s.default_mood].filter(Boolean).join(" · ")}</span>
               </button>
             ))}
-            <button class={`pl add ${creating ? "on" : ""}`} onClick={() => { setCreating(true); setSel(null); }}>＋ New scene</button>
+            <button class={`pl add ${creating ? "on" : ""}`} onClick={() => { setCreating(true); setSel(null); }}>+ New scene</button>
           </div>
           {creating
             ? <NewScene scenes={setup.scenes} onCreate={(s) => void add(s)} />
@@ -403,7 +403,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
                 <div class="none">{st === "normal" ? "No music of its own: only the ambience plays." : normalEmpty ? `Nothing of its own, and no normal music: ${STATE_LABEL[st]} stays quiet.` : `Nothing of its own: the normal music keeps playing.`}</div>
               )}
               <button class={`addl ${is({ k: "add-music", state: st }) ? "on" : ""}`} onClick={() => setSel({ k: "add-music", state: st })}>
-                ＋ {slot.pins.length ? "Add music" : st === "normal" ? "Add music" : `Add own ${st} music`}
+                + {slot.pins.length ? "Add music" : st === "normal" ? "Add music" : `Add own ${st} music`}
               </button>
               {c.dragging && <span class="drophint">Drop here for the {st} music</span>}
             </DropZone>
@@ -426,13 +426,13 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
                 chip={el.assets.length ? "Ready" : "Empty"} />
             ))}
             {!b.elements.length && <div class="none">No parts yet. A background is made of parts you can switch on and off in play.</div>}
-            <button class={`addl ${is({ k: "add-part", bed: b.id }) ? "on" : ""}`} onClick={() => setSel({ k: "add-part", bed: b.id })}>＋ Add a part</button>
+            <button class={`addl ${is({ k: "add-part", bed: b.id }) ? "on" : ""}`} onClick={() => setSel({ k: "add-part", bed: b.id })}>+ Add a part</button>
           </div>
         ))}
         <button class="addl wide" onClick={() => {
           const id = newId();
           void c.edit((s) => { s.soundscapes.push({ id, name: `Background ${s.soundscapes.length + 1}`, elements: [] }); }).then(() => setSel({ k: "add-part", bed: id }));
-        }}>＋ Add another background (a second room, night, rain)</button>
+        }}>+ Add another background (a second room, night, rain)</button>
       </div>
 
       <div class="sect" style={{ "--lc": LC.fx, paddingBottom: "16px" }}>
@@ -444,7 +444,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
             return (
               <button key={p.key} class={`tile ${ready ? "" : "empty"} ${is({ k: "pad", key: p.key }) ? "on" : ""}`} onClick={() => setSel({ k: "pad", key: p.key })}>
                 <span class="tk"><kbd>{p.key}</kbd>{ready && <I size={16} aria-hidden />}</span>
-                <b>{p.label || (ready ? lib.get(p.asset_id)!.title : "＋ Add a sound")}</b>
+                <b>{p.label || (ready ? lib.get(p.asset_id)!.title : "+ Add a sound")}</b>
                 <small>{ready ? "Ready" : p.label ? "Empty" : "empty"}</small>
               </button>
             );
@@ -526,7 +526,7 @@ function Detail({ c }: { c: Ctx }) {
     return (
       <div class="dt">
         <h4>Nothing selected</h4>
-        <p class="muted">Click a line to change it. Click “＋ Add” or an empty sound slot to look in your library, pick your own files, or describe something new.</p>
+        <p class="muted">Click a line to change it. Click “+ Add” or an empty sound slot to look in your library, pick your own files, or describe something new.</p>
         <p class="muted dropsay">Music files from your computer can also be dropped straight onto Normal, Fight or Success.</p>
       </div>
     );
@@ -686,7 +686,7 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
       <div class="newsrc">
         <span class="hd5">Or bring in something new</span>
         <div class="inl">
-          <FilePick label={single ? "＋ Own file" : "＋ Own files"} multiple={!single} onFiles={(f) => void own(f)} />
+          <FilePick label={single ? "+ Own file" : "+ Own files"} multiple={!single} onFiles={(f) => void own(f)} />
           <span class="muted dropsay">{single ? "or drop one here." : "or drop them here."}</span>
           {multiNote && <span class="muted">{multiNote}</span>}
         </div>
