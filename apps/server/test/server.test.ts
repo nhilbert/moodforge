@@ -524,6 +524,26 @@ describe("settings page", () => {
     expect(a.body.adventure.setting.sound).toBe("sparse, northern");
   });
 
+  it("keeps scenes built by hand as a set of their own, made once however often it is asked for", async () => {
+    const first = await api("/api/adventures/by-hand", { method: "POST", json: { id: "hand-set-0001", name: "Harbour night" } });
+    expect(first.status).toBe(201);
+    expect(first.body.adventure).toMatchObject({ id: "hand-set-0001", name: "Harbour night", plan: null, source: { kind: "hand" } });
+    const again = await api("/api/adventures/by-hand", { method: "POST", json: { id: "hand-set-0001", name: "Other name" } });
+    expect(again.status).toBe(200);
+    expect(again.body.adventure.name).toBe("Harbour night");
+    expect((await api("/api/adventures")).body.adventures).toEqual([expect.objectContaining({ id: "hand-set-0001", kind: "hand" })]);
+    // Its scenes are kept like an adventure's, and its name comes with them.
+    const put = await api("/api/scenes/hand-set-0001", { method: "PUT", json: { base: 0, scenes: [{ id: "s1" }] } });
+    expect(put.status).toBe(200);
+    expect((await api("/api/scenes/hand-set-0001")).body).toMatchObject({ version: 1, name: "Harbour night", scenes: [{ id: "s1" }] });
+    // There is no text to plan, and a planned adventure's id is not taken over.
+    expect((await api("/api/adventures/hand-set-0001/plan", { method: "POST", json: {} })).status).toBe(409);
+    const text = "The party reaches the old mill by the river. ".repeat(10);
+    const planned = await api("/api/adventures?filename=a.txt", { method: "POST", body: text });
+    expect((await api("/api/adventures/by-hand", { method: "POST", json: { id: planned.body.adventure.id } })).status).toBe(409);
+    expect((await api("/api/adventures/by-hand", { method: "POST", json: { id: "x" } })).status).toBe(400);
+  });
+
   it("answers CORS preflights so the app can use a server on another address", async () => {
     const res = await fetch(base + "/api/settings", { method: "OPTIONS", headers: { origin: "http://localhost:5173", "access-control-request-headers": "authorization" } });
     expect(res.status).toBe(204);

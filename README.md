@@ -56,6 +56,14 @@ First start opens the **prep view**:
 
 The **Scenes** tab builds and edits scenes by hand: start from a type, a copy or empty, then add music, ambience
 parts and sounds from your library (this browser and the server library), your own files, or by generating.
+Scenes built by hand are kept on the server like an adventure's, from their first scene on, and are in step with your
+other devices. **Open other scenes…** in the Scenes tab opens such a set again, or starts a new one.
+
+**Switching scenes loses nothing.** The live screen holds one adventure or set at a time. Before another one takes its
+place (**Open live screen**, **Play what is ready**, **Open other scenes…**, the test-tone demo), what the current one
+has not sent yet goes to the server, so it comes back as you left it when you open it again. Only when that cannot be
+done (the server is not reachable, or the scenes play test tones) are you asked, and **Keep** leaves everything as it
+is: changes made while the server is away are sent as soon as it is back.
 
 **Your own music by drag and drop.** Drag audio files (or a whole folder) from your computer onto a scene's
 Normal, Fight or Success music, onto an open "add" panel, or anywhere on the **Library** page. Dropped or picked

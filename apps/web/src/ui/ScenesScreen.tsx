@@ -17,8 +17,9 @@ import {
 import { ACCEPT, type Library } from "../store/library";
 import * as db from "../store/db";
 import type { Setup } from "../store/db";
-import { adventures, labelServerCopy, shareWithServer, syncPlays, type Health } from "../store/server";
-import type { NavSlot } from "../main";
+import { adventures, labelServerCopy, shareWithServer, syncPlays, type AdventureSummary, type Health } from "../store/server";
+import { usesTestTones } from "../store/sceneSync";
+import type { Leave, NavSlot } from "../main";
 import { GenerateButton } from "./Generate";
 import { EditableTitle } from "./EditableTitle";
 import { planMusic, PLAN_NOT_UPDATED, type PlaylistEdit } from "../store/planMusic";
@@ -35,6 +36,10 @@ interface Props {
   save: (s: Setup) => Promise<void>;
   nav: NavSlot;
   srv: Health | null;
+  /** Sends the scenes on the live screen to the server before others replace them; false when the GM keeps them. */
+  leave: Leave;
+  /** Brings this browser's scenes in step with the server now. */
+  syncNow: () => Promise<void>;
 }
 
 const LC = { music: "var(--c-music)", ambience: "var(--c-atmo)", fx: "var(--c-fx)" } as const;
@@ -149,7 +154,7 @@ export async function renameSetup(setup: Setup, save: (s: Setup) => Promise<void
 
 // ---------- screen ----------
 
-export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
+export function ScenesScreen({ lib, setup, save, nav, srv, leave, syncNow }: Props) {
   const [, force] = useState(0);
   const [sceneId, setSceneId] = useState(setup.scenes[0]?.id ?? "");
   const [sel, setSel] = useState<Sel>(null);
@@ -219,8 +224,9 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
     void el.play().catch(() => { setPlaying(null); setProblem("This file cannot be played in this browser."); });
   };
   const plan = (state: GameState, change: PlaylistEdit) => {
-    if (!setup.adventure_id || !sc) return;
-    void planMusic(lib, setup.adventure_id, sc.id, state, change).catch((e) => setProblem(`${PLAN_NOT_UPDATED} (${(e as Error).message})`));
+    const id = db.planId(setup);
+    if (!id || !sc) return;
+    void planMusic(lib, id, sc.id, state, change).catch((e) => setProblem(`${PLAN_NOT_UPDATED} (${(e as Error).message})`));
   };
   const ctx: Ctx = { lib, srv, sc: sc!, edit, plan, files, dragging, listen, playing, sel, setSel };
   // The scenes in the left list are dragged into order by their grip. The new order shows at once
@@ -234,9 +240,39 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
     void mutate((all) => { all.scenes.sort((x, y) => at(x) - at(y)); }).finally(() => setSorted(null));
   });
 
+  // ---- sets of scenes built by hand: kept on the server, opened again from here ----
+  const [sets, setSets] = useState<AdventureSummary[]>([]);
+  const [opening, setOpening] = useState<string | null>(null);
+  useEffect(() => {
+    if (!srv) return;
+    void adventures.list().then((l) => setSets(l.filter((a) => a.kind === "hand")), () => undefined);
+  }, [!!srv, setup.adventure_id]);
+  const openSet = async (to: AdventureSummary | null) => {
+    const name = to?.name ?? "Scenes built by hand";
+    if (!(await leave(to ? `“${name}”` : "new scenes", setOpening))) return;
+    setOpening(to ? `Opening “${name}”…` : null);
+    try {
+      // An empty list here is not "everything deleted": the sync brings the set's scenes from the server.
+      // A new set gets its id with its first scene (store/sceneSync.ts).
+      await save(to ? { id: "current", name, scenes: [], adventure_id: to.id, by_hand: true } : { id: "current", name, scenes: [], by_hand: true });
+      setSceneId("");
+      setSel(null);
+      setSorted(null);
+      if (to) await syncNow();
+      const now = await db.setup.get();
+      setCreating(!now?.scenes.length);
+    } catch (e) { setProblem((e as Error).message); }
+    finally { setOpening(null); }
+  };
+  const kept = setup.by_hand && setup.adventure_id ? "Built by hand. Kept on the server and in step with your other devices."
+    : setup.adventure_id ? "Built from a planned adventure. Changes here are kept in step with your other devices."
+    : usesTestTones(lib, setup.scenes) ? "Plays test tones: kept only in this browser."
+    : setup.scenes.length ? "Built by hand. Kept on the server with the next sync." : "";
+
   return (
     <div class="pv sv" style={{ "--mood": DEFAULT_MOODS[sc?.default_mood ?? "Mystery"] ?? "#5168cf" }}>
       {nav()}
+      {opening && <div class="banner" role="status"><span class="spin" aria-hidden />{opening}</div>}
       {problem && <div class="banner err" role="alert">{problem}<span class="sp" /><button class="lnk" onClick={() => setProblem(null)}>Dismiss</button></div>}
       {note && (
         <div class="banner" role="status">
@@ -249,7 +285,20 @@ export function ScenesScreen({ lib, setup, save, nav, srv }: Props) {
           <div class="adv">
             <label class="hd5" for="advname">Adventure</label>
             <DraftInput id="advname" type="text" value={setup.name} onCommit={(v) => void renameSetup(setup, save, v)} />
-            {setup.adventure_id && <span class="muted">Built from a planned adventure. Changes here are kept in step with your other devices.</span>}
+            {kept && <span class="muted">{kept}</span>}
+            <select aria-label="Open other scenes" value="" disabled={!!opening}
+              title="Scenes built by hand. A planned adventure opens from the Adventure tab."
+              onChange={(e) => {
+                const el = e.target as HTMLSelectElement;
+                const v = el.value;
+                el.value = "";
+                if (v === "+") void openSet(null);
+                else { const to = sets.find((a) => a.id === v); if (to) void openSet(to); }
+              }}>
+              <option value="">Open other scenes…</option>
+              {sets.filter((a) => a.id !== setup.adventure_id).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              <option value="+">+ New scenes, built by hand</option>
+            </select>
           </div>
           <div class="places" data-rows>
             {r.shown.map((s, k) => (

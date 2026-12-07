@@ -187,7 +187,7 @@ export class AdventureService {
   list() {
     return this.db.adventures().map(({ id, name, setting, plan, planning, updated_at, source }) => ({
       id, name, setting_name: setting.name, places: plan?.places.filter((p) => !p.removed).length ?? 0,
-      planning: planning.status, updated_at, pages: source.pages.length,
+      planning: planning.status, updated_at, pages: source.pages.length, kind: source.kind,
     }));
   }
 
@@ -208,6 +208,32 @@ export class AdventureService {
     };
     this.db.putAdventure(rec);
     return rec;
+  }
+
+  /**
+   * Scenes built by hand: kept like an adventure's (one scenes document, one name for every device),
+   * but with no text and no plan. The browser chooses the id, so a request repeated after a lost
+   * answer makes no second set.
+   */
+  createByHand(id: string, name: string): { rec: AdventureRecord; created: boolean } {
+    const had = this.db.adventure(id);
+    if (had) {
+      if (had.source.kind !== "hand") throw new Conflict("An adventure with this id exists already.");
+      return { rec: had, created: false };
+    }
+    const now = new Date().toISOString();
+    const rec: AdventureRecord = {
+      id,
+      name: name.trim().slice(0, 200) || "Scenes built by hand",
+      setting: { ...this.defaults() },
+      source: { filename: "", kind: "hand", pages: [], chars: 0 },
+      planning: { status: "idle" },
+      plan: null,
+      created_at: now,
+      updated_at: now,
+    };
+    this.db.putAdventure(rec);
+    return { rec, created: true };
   }
 
   private get(id: string): AdventureRecord {
@@ -242,6 +268,7 @@ export class AdventureService {
   startPlanning(id: string): AdventureView {
     if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
     const r = this.get(id);
+    if (r.source.kind === "hand") throw new Conflict("These scenes were built by hand: there is no adventure text to plan.");
     // Already running in this process: nothing to do. A stored mark without a live run is stale.
     if (r.planning.status === "running" && this.running.has(id)) return this.view(id);
     this.checkPlannerBudget();

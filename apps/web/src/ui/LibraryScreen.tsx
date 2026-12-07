@@ -11,7 +11,7 @@ import {
   type Asset, type AssetKind, type GameState, type Scene, type Vocals,
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
-import type { Setup } from "../store/db";
+import { planId, type Setup } from "../store/db";
 import { assetsOfKind, deletedAssets, download, fileUrl, labelServerCopy, shareWithServer, type Health } from "../store/server";
 import { ask } from "./Confirm";
 import { Trash2, Undo2, CloudUpload, Upload } from "lucide-preact";
@@ -234,7 +234,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
   const takeOut = async (local: Asset, inScenes: boolean) => {
     const id = local.id;
     for (const sc of setup.scenes) for (const sl of sc.slots) {
-      if (sl.pins.includes(id) || sl.opener === id) void planMusic(lib, setup.adventure_id, sc.id, sl.state, { remove: [local] }).catch(() => undefined);
+      if (sl.pins.includes(id) || sl.opener === id) void planMusic(lib, planId(setup), sc.id, sl.state, { remove: [local] }).catch(() => undefined);
     }
     if (inScenes) await mutateStored(setup, save, (s) => { for (const sc of s.scenes) unuse(sc, id); });
   };
@@ -528,7 +528,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
                 <AddToScene e={e} setup={setup} defaultState={st} onAdd={async (sceneId, target) => {
                   const local = await localCopy(e);
                   await mutateStored(setup, save, (s) => addTo(s.scenes.find((x) => x.id === sceneId), local, target));
-                  if ("state" in target) void planMusic(lib, setup.adventure_id, sceneId, target.state, { add: [local] }).catch((x) => setErr(new Error(`${PLAN_NOT_UPDATED} (${(x as Error).message})`)));
+                  if ("state" in target) void planMusic(lib, planId(setup), sceneId, target.state, { add: [local] }).catch((x) => setErr(new Error(`${PLAN_NOT_UPDATED} (${(x as Error).message})`)));
                   setOpen(null);
                 }} onError={setErr} />
               )}

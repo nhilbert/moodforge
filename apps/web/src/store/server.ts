@@ -329,7 +329,8 @@ export interface AdventureView {
   id: string;
   name: string;
   setting: AdventureSetting;
-  source: { filename: string; kind: "pdf" | "text"; pages: string[]; chars: number };
+  /** "hand": scenes built by hand in the Scenes tab, kept on the server; no text, no plan. */
+  source: { filename: string; kind: "pdf" | "text" | "hand"; pages: string[]; chars: number };
   planning: { status: "idle" | "running" | "failed"; started_at?: string; error?: string; chars?: number; places?: number };
   plan: AdventurePlan | null;
   extras: Record<string, ItemExtra>;
@@ -337,7 +338,7 @@ export interface AdventureView {
   updated_at: string;
 }
 
-export interface AdventureSummary { id: string; name: string; setting_name: string; places: number; planning: string; updated_at: string; pages: number }
+export interface AdventureSummary { id: string; name: string; setting_name: string; places: number; planning: string; updated_at: string; pages: number; kind: "pdf" | "text" | "hand" }
 
 type One = { adventure: AdventureView };
 
@@ -349,6 +350,8 @@ export const adventures = {
     const res = await send(`/api/adventures?filename=${encodeURIComponent(filename)}${name ? `&name=${encodeURIComponent(name)}` : ""}`, { method: "POST", body: typeof body === "string" ? new Blob([body], { type: "text/plain" }) : body }, 120_000);
     return ((await res.json()) as One).adventure;
   },
+  /** Keeps scenes built by hand on the server under `id`; asking again for the same id finds the set made before. */
+  byHand: (id: string, name: string) => call<One>("/api/adventures/by-hand", { method: "POST", body: JSON.stringify({ id, name }) }).then((r) => r.adventure),
   update: (id: string, patch: { name?: string; setting?: Partial<AdventureSetting> }) =>
     call<One>(`/api/adventures/${id}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
   plan: (id: string) => call<One>(`/api/adventures/${id}/plan`, { method: "POST", body: "{}" }).then((r) => r.adventure),

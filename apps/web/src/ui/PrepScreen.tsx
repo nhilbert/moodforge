@@ -10,7 +10,7 @@ import {
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
 import * as db from "../store/db";
-import type { NavSlot } from "../main";
+import type { Leave, NavSlot } from "../main";
 import { Problem } from "./Problem";
 import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health } from "../store/server";
 import { ask } from "./Confirm";
@@ -30,7 +30,12 @@ interface Props {
   nav: NavSlot;
   /** Brings this browser's scenes in step with the other devices now (resolves also when the server is away). */
   syncNow: () => Promise<void>;
+  /** Sends the scenes on the live screen to the server before others replace them; false when the GM keeps them. */
+  leave: Leave;
 }
+
+/** The adventures planned from a text; sets of scenes built by hand open in the Scenes tab. */
+const plannedList = async () => (await api.list()).filter((a) => a.kind !== "hand");
 
 const LAST_KEY = "moodforge.adventure";
 const remember = (id: string) => { try { localStorage.setItem(LAST_KEY, id); } catch { /* private mode */ } };
@@ -44,7 +49,7 @@ const DEFAULTS = "defaults";
 type Pill = "lib" | "gen" | "dem" | "run" | "rdy" | "fail";
 const PILL: Record<Pill, string> = { lib: "From library", gen: "To generate", dem: "On demand", run: "Generating…", rdy: "Ready", fail: "Failed" };
 
-export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }: Props) {
+export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, leave }: Props) {
   const [srv, setSrv] = useState<Health | null | undefined>(undefined);
   const [list, setList] = useState<AdventureSummary[]>([]);
   const [adv, setAdv] = useState<AdventureView | null>(null);
@@ -76,7 +81,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
     setSrv(h);
     if (!h) return;
     try {
-      const l = await api.list();
+      const l = await plannedList();
       setList(l);
       const want = id ?? recall();
       const pick = l.find((x) => x.id === want) ?? l[0];
@@ -122,7 +127,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
           // (A first plan that fails shows its error in the intake step already.)
           if (a.planning.status === "failed") { if (a.plan) setErr(new Error(`Planning again failed: ${a.planning.error ?? "no reason given"}. The previous plan is unchanged.`)); }
           else if (a.plan) { show(a, true); toast(`Plan ready: ${a.plan.places.filter((p) => !p.removed).length} places`); }
-          setList(await api.list());
+          setList(await plannedList());
         }
       } catch { setLost((n) => n + 1); /* next tick; shown after a few misses */ }
     }, 1500);
@@ -269,8 +274,9 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
   const openLive = async () => {
     if (!plan || !adv) return;
     const other = setup.adventure_id !== adv.id;
-    if (setup.scenes.length && other &&
-      !(await ask({ title: "Replace the scenes on the live screen?", body: ["The live screen currently holds scenes built by hand or from another adventure."], ok: "Replace" }))) return;
+    // The scenes there now are sent to the server first, so they come back when they are opened
+    // again; the GM is asked only when that cannot be done.
+    if (other && !(await leave(`“${adv.name}”`, setBusy))) return;
     try {
       // 1. This browser's scenes of this adventure, in step with the other devices. A browser that
       //    has none yet gets them here, with everything that was changed by hand elsewhere.
@@ -404,7 +410,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow }:
             let a = await api.create(body, name, typeof body === "string" ? titleFromText(body) : undefined);
             a = await api.update(a.id, { setting });
             show(a, true);
-            setList(await api.list());
+            setList(await plannedList());
           })}
           onSetting={(patch) => adv && act(null, () => api.update(adv.id, patch))}
           onPlan={() => adv && act(null, () => api.plan(adv.id))}

@@ -11,8 +11,14 @@ export interface Setup {
   id: "current";
   name: string;
   scenes: Scene[];
-  /** Set when the scenes were built from a planned adventure in the prep view. */
+  /**
+   * The scenes' document on the server, which keeps them in step across devices: a planned
+   * adventure's (built in the prep view), or a set built by hand (`by_hand`), which gets its id
+   * here the moment it has a scene and its record on the server with the next sync.
+   */
   adventure_id?: string;
+  /** Built by hand in the Scenes tab: no adventure text and no plan behind it. */
+  by_hand?: boolean;
   /**
    * The adventure was renamed here while the server could not be reached: the next sync sends
    * the name (store/sceneSync.ts). Without it, the name the server has is the one shown.
@@ -25,6 +31,9 @@ export interface Setup {
    */
   emptied_by_gm?: boolean;
 }
+
+/** The adventure whose plan these scenes come from; none for scenes built by hand. */
+export const planId = (s: Setup): string | undefined => (s.by_hand ? undefined : s.adventure_id);
 
 let dbp: Promise<IDBDatabase> | null = null;
 

@@ -32,7 +32,8 @@ export interface AdventureRecord {
   name: string;
   setting: AdventureSetting;
   /** Uploaded text, never in the repository: published adventures are copyrighted. */
-  source: { filename: string; kind: "pdf" | "text"; pages: string[]; chars: number };
+  /** "hand": scenes built by hand in the Scenes tab, kept here so they are in step across devices; no text, no plan. */
+  source: { filename: string; kind: "pdf" | "text" | "hand"; pages: string[]; chars: number };
   planning: { status: "idle" | "running" | "failed"; started_at?: string; error?: string; chars?: number; places?: number };
   plan: AdventurePlan | null;
   created_at: string;

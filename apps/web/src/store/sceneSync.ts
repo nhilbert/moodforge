@@ -8,9 +8,10 @@
 // The adventure's name is kept in step too, but not merged: the server holds the one name. A sync
 // shows it here; a name given here while the server was away is sent first.
 //
-// Only scenes that belong to an adventure are synced; scenes built from test tones are not.
+// Scenes built by hand are kept like an adventure's: the first scene gives them an id here
+// (`claim`), the next sync makes their record on the server. Scenes with test tones are not synced.
 
-import { mapSceneAssets, mergeScenes, sceneAssets, type Asset, type Scene } from "@moodforge/domain";
+import { mapSceneAssets, mergeScenes, newId, sceneAssets, type Asset, type Scene } from "@moodforge/domain";
 import * as db from "./db";
 import type { Library } from "./library";
 import { adventures, ApiError, scenesDoc, shareWithServer } from "./server";
@@ -32,10 +33,19 @@ const canon = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) =>
 
 class NotSynced extends Error {}
 
+/** Scenes that play test tones: those files are made in the browser and never go to the server. */
+export const usesTestTones = (lib: Library, scenes: Scene[]) =>
+  scenes.some((sc) => sceneAssets(sc).some((id) => lib.get(id)?.source === "test_tone"));
+
 export class SceneSync {
   status: SyncStatus = { state: "off", text: "" };
   /** Set by the app: stores scenes that changed through a sync and shows them. */
   apply: (s: db.Setup) => Promise<void> = async () => undefined;
+  /**
+   * Set by the app: gives scenes built by hand the id they are kept under, if they still have none
+   * and still have scenes. Runs in line with the edits, so neither undoes the other.
+   */
+  claim: ((id: string) => Promise<void>) | null = null;
   private listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<void> | null = null;
@@ -70,10 +80,38 @@ export class SceneSync {
     return this.running;
   }
 
+  /**
+   * Sends now what this browser has not sent yet. Resolves true when the server has all of it,
+   * false when something stays here only (no server, a failed sync, test tones).
+   */
+  async settle(): Promise<boolean> {
+    if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    await this.now();
+    return !this.unsent(await db.setup.get());
+  }
+
+  /** Whether these scenes, or their name, hold something the server has not got. */
+  unsent(setup: db.Setup | undefined): boolean {
+    if (!setup) return false;
+    const id = setup.adventure_id;
+    if (!id) return setup.scenes.length > 0;
+    if (setup.name_unsent) return true;
+    const base = readBase(id);
+    if (!base) return setup.scenes.length > 0 || !!setup.emptied_by_gm;
+    const held = setup.scenes.flatMap((sc) => [...sceneAssets(sc), ...(sc.plan_seen ?? [])]).map((x) => this.lib.get(x));
+    if (held.some((a) => a && !a.sha256)) return true; // a file not uploaded yet
+    return canon(mapSceneAssets(setup.scenes, (x) => this.lib.get(x)?.sha256 ?? null)) !== canon(base.scenes);
+  }
+
   private async rounds() {
     // A round starts over when another device saved in between or something changed here meanwhile.
     for (let round = 0; round < 8; round++) {
       const setup = await db.setup.get();
+      // Scenes built by hand get their id with their first scene; the next round syncs them.
+      if (setup && !setup.adventure_id && setup.scenes.length && this.claim && !usesTestTones(this.lib, setup.scenes)) {
+        await this.claim(newId());
+        continue;
+      }
       const id = setup?.adventure_id;
       if (!setup || !id) { this.set("off", ""); return; }
       this.set("syncing", "Syncing scenes…");
@@ -81,6 +119,12 @@ export class SceneSync {
       let mine: Scene[];
       try { mine = await this.portable(setup.scenes); } catch (e) { if (e instanceof NotSynced) { this.set("off", ""); return; } throw e; }
       const remote = await scenesDoc.get(id);
+      // A set built by hand that the server does not know yet gets its record first (once it has a scene).
+      if (setup.by_hand && remote.name === undefined) {
+        if (!mine.length) { this.set("off", ""); return; }
+        await adventures.byHand(id, setup.name);
+        continue;
+      }
       const stored = readBase(id);
       // A base newer than the server's document belongs to a document that is gone: start without one.
       // No scenes here at all while the server has some is never taken as "deleted everything here":

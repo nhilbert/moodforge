@@ -204,6 +204,14 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
       return json(res, 201, { adventure: d.adventures.view(rec.id) });
     }
   }
+  // Scenes built by hand get a record of their own, so they are kept in step like an adventure's.
+  // The browser names the id: asking again (an answer lost on the way) finds the set made before.
+  if (m === "POST" && path === "/api/adventures/by-hand") {
+    const b = (await readJson(req)) as { id?: unknown; name?: unknown } | null;
+    if (typeof b?.id !== "string" || !/^[\w-]{8,64}$/.test(b.id)) throw new HttpError(400, "id (8 to 64 letters, digits, - or _) required");
+    const { created } = d.adventures.createByHand(b.id, typeof b.name === "string" ? b.name : "");
+    return json(res, created ? 201 : 200, { adventure: d.adventures.view(b.id) });
+  }
   if ((p = path.match(/^\/api\/adventures\/([\w-]+)$/))) {
     if (m === "GET") return json(res, 200, { adventure: d.adventures.view(p[1]) });
     if (m === "PATCH") {

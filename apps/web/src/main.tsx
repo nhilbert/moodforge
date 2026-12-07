@@ -5,7 +5,8 @@ import { Library } from "./store/library";
 import * as db from "./store/db";
 import { LiveController } from "./live/controller";
 import { LiveScreen } from "./ui/LiveScreen";
-import { ScenesScreen } from "./ui/ScenesScreen";
+import { mutateStored, ScenesScreen } from "./ui/ScenesScreen";
+import { leaveScenes } from "./ui/leave";
 import { PrepScreen } from "./ui/PrepScreen";
 import { SettingsScreen } from "./ui/SettingsScreen";
 import { LibraryScreen } from "./ui/LibraryScreen";
@@ -26,6 +27,9 @@ const ctrl = new LiveController(lib);
 // Files a browser only lists (from scenes synced from another device) are fetched from the server library.
 lib.fetcher = fetchLibraryFile;
 const sync = new SceneSync(lib);
+/** Before other scenes replace the ones on the live screen: those are sent to the server first (ui/leave.ts). */
+export type Leave = (opening: string, busy?: (text: string | null) => void) => Promise<boolean>;
+const leave: Leave = (opening, busy) => leaveScenes(sync, lib, opening, busy);
 // Exposed for the browser smoke test and for poking at the engine from devtools.
 (window as unknown as { moodforge: unknown }).moodforge = { lib, ctrl, encodeWav };
 
@@ -50,6 +54,8 @@ function App() {
       ctrl.onSetupSaved = () => void db.setup.get().then((x) => { if (x) setSetup(x); sync.request(); });
       // What a sync brings from another device is stored and shown like a change made here, without syncing again.
       sync.apply = async (next) => { await db.setup.put(next); ctrl.setScenes(next.scenes); setSetup(next); };
+      // Scenes built by hand are kept on the server under an id of their own, given with their first scene.
+      sync.claim = (id) => mutateStored(s, save, (x) => { if (!x.adventure_id && x.scenes.length) { x.adventure_id = id; x.by_hand = true; } });
       sync.request(300);
       if (!s.scenes.length) setScreen("prep");
       setPersisted(await db.requestPersistence());
@@ -98,13 +104,13 @@ function App() {
       onNav={(s) => (s === "live" ? toLive() : setScreen(s))}>{screen !== "live" && <SilenceControl c={ctrl} onlyWhenStarted />}{actions}</Nav>
   );
   if (screen === "prep")
-    return <PrepScreen lib={lib} setup={setup} save={save} nav={nav} onManual={() => setScreen("setup")} syncNow={() => sync.now()}
+    return <PrepScreen lib={lib} setup={setup} save={save} nav={nav} onManual={() => setScreen("setup")} syncNow={() => sync.now()} leave={leave}
       onLive={(sceneId?: string) => { if (sceneId) void ctrl.setScene(sceneId); toLive(); }} />;
-  if (screen === "setup") return <ScenesScreen lib={lib} setup={setup} save={save} nav={nav} srv={srv ?? null} />;
+  if (screen === "setup") return <ScenesScreen lib={lib} setup={setup} save={save} nav={nav} srv={srv ?? null} leave={leave} syncNow={() => sync.now()} />;
   if (screen === "library") return <>{nav()}<LibraryScreen lib={lib} setup={setup} save={save} srv={srv ?? null} /></>;
   if (screen === "settings")
-    return <>{nav()}<SettingsScreen lib={lib} setup={setup} save={save} persisted={persisted} onServer={setSrv} ctrl={ctrl} /></>;
-  return <LiveScreen c={ctrl} nav={nav} adventureId={setup.adventure_id} online={!!srv} onSetup={() => setScreen("prep")} />;
+    return <>{nav()}<SettingsScreen lib={lib} setup={setup} save={save} persisted={persisted} onServer={setSrv} ctrl={ctrl} leave={leave} /></>;
+  return <LiveScreen c={ctrl} nav={nav} adventureId={db.planId(setup)} online={!!srv} onSetup={() => setScreen("prep")} />;
 }
 
 /**

@@ -7,6 +7,7 @@ import type { AdventureSetting } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import { Problem } from "./Problem";
 import type { Setup } from "../store/db";
+import type { Leave } from "../main";
 import { buildDemo } from "../store/demo";
 import { ApiError, health, serverUrl, tagMusicMoods, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
 import { ask } from "./Confirm";
@@ -23,6 +24,8 @@ interface Props {
   onServer: (h: Health | null) => void;
   /** The live screen's controller: playback settings of this browser (crossfades). */
   ctrl: LiveController;
+  /** Sends the scenes on the live screen to the server before others replace them; false when the GM keeps them. */
+  leave: Leave;
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -30,7 +33,7 @@ const mb = (b: number) => `${(b / 1024 / 1024).toFixed(b > 100 * 1024 * 1024 ? 0
 
 type Conn = { state: "idle" | "checking" | "ok" | "offline" | "auth" | "error"; h?: Health; msg?: string };
 
-export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl }: Props) {
+export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, leave }: Props) {
   const [url, setUrl] = useState(serverUrl());
   const [tok, setTok] = useState(token());
   const [showTok, setShowTok] = useState(false);
@@ -82,7 +85,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl }: 
   const saveDefaults = (p: Partial<AdventureSetting>) => run(async () => setCfg(await api.update({ defaults: p })));
 
   const demo = async () => {
-    if (setup.scenes.length && !(await ask({ title: "Replace the current scenes with the test-tone demo?", body: ["Imported files stay in storage."], ok: "Replace" }))) return;
+    if (!(await leave("the test-tone demo", setBusy))) return;
     setBusy("Rendering test tones… 0%");
     try {
       const d = await buildDemo(lib, (done, total) => setBusy(`Rendering test tones… ${Math.round((100 * done) / total)}%`));
