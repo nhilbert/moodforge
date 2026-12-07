@@ -26,6 +26,10 @@ const page = await browser.newPage({ viewport: { width: 1366, height: 700 } });
 page.on("pageerror", (e) => console.log("pageerror:", e.message));
 try {
   await page.goto(`http://localhost:${PORT}/`);
+  // The first start shows the guided tour; skipping it marks it seen.
+  const tourCard = page.getByRole("dialog", { name: /^Tour, step 1 of/ });
+  check("the first start shows the tour", await tourCard.waitFor({ timeout: 5000 }).then(() => true, () => false));
+  await page.getByRole("button", { name: "Skip the tour" }).click();
   // An empty browser opens the Adventure tab; the test-tone demo is under Settings.
   await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByText("Build test-tone demo").click();
@@ -199,6 +203,57 @@ try {
   await page.getByTestId("start").click();
   await sleep(1500);
   await page.screenshot({ path: path.join(out, "live-wide.png") });
+
+  // Keys at the table: the focused balance triangle takes only the arrow keys; the mood menu closes with
+  // Esc without silencing; the session clock goes on across tabs.
+  await page.locator("#tri").focus();
+  await page.keyboard.press("f");
+  await sleep(300);
+  check("F works while the balance triangle has the focus", (await page.evaluate(() => window.moodforge.ctrl.s.state)) === "fight");
+  const w0 = await page.evaluate(() => window.moodforge.ctrl.s.weights.join());
+  await page.keyboard.press("ArrowUp");
+  check("the arrow keys move the focused triangle", w0 !== (await page.evaluate(() => window.moodforge.ctrl.s.weights.join())));
+  await page.keyboard.press("n");
+  const more = page.getByRole("button", { name: "Other moods" });
+  if (await more.count()) {
+    await more.click();
+    await sleep(200);
+    await page.keyboard.press("Escape");
+    await sleep(200);
+    check("Esc closes the mood menu and does not silence",
+      (await page.locator(".moodmenu").count()) === 0 && (await page.evaluate(() => window.moodforge.ctrl.t.silenced)) === 0);
+  }
+  await page.getByRole("tab", { name: "Library" }).click();
+  await sleep(1200);
+  await page.getByRole("tab", { name: "Play" }).click();
+  const clock = await page.locator(".nav .ttl").textContent();
+  check("the session clock goes on across tabs", !/0:00:0[0-2]$/.test(clock), clock);
+
+  // Help: ? opens the page about the tab it is pressed on; links move between pages; Back returns.
+  check("the tour stays away after it was skipped", (await page.locator(".tour").count()) === 0);
+  await page.keyboard.press("?");
+  const helpTitle = () => page.locator(".help-page h2").textContent();
+  check("? on Play opens help on Playing a session", (await helpTitle()) === "Playing a session", await helpTitle());
+  await page.locator(".help-page").getByRole("button", { name: "Keyboard", exact: true }).click();
+  check("a link inside a page opens another page", (await helpTitle()) === "Keyboard", await helpTitle());
+  await page.screenshot({ path: path.join(out, "help.png") });
+  // The tour from Help: every step with a target finds it, Done returns to Help.
+  await page.getByRole("button", { name: "Take the tour" }).click();
+  const steps = [];
+  for (let i = 0; i < 20; i++) {
+    const card = page.locator(".tour-card");
+    if (!(await card.count())) break;
+    await sleep(1800); // the step's tab renders and its target is looked for (up to 1.5 s)
+    const label = await card.getAttribute("aria-label");
+    steps.push(`${label.replace(/^Tour, step /, "")}${(await page.locator(".tour-spot").count()) ? "" : " (no spot)"}`);
+    if (i === 6) await page.screenshot({ path: path.join(out, "tour-play.png") });
+    await page.locator(".tour-next").click();
+  }
+  const unspotted = steps.filter((x) => x.endsWith("(no spot)")).map((x) => x.split(":")[0]);
+  check("the tour runs through and every step with a target finds it", steps.length === 9 && unspotted.join() === "1 of 9,9 of 9", steps.join(" | "));
+  check("the tour ends where it started", (await page.locator(".help-page").count()) === 1);
+  await page.getByRole("button", { name: "← Back to Play" }).click();
+  check("Back to Play returns to the live screen", (await page.getByTestId("start").count()) + (await page.locator('[data-tour="play"]').count()) > 0);
 } catch (e) {
   check("no exception", false, String(e));
 } finally {

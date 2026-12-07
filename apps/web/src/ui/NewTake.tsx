@@ -2,7 +2,7 @@
 // now (this place and state), after a confirmation with the credit estimate. Everything keeps
 // playing; when the take is ready it is downloaded, joins the slot (saved with the scene) and
 // crossfades in. For a planned adventure it is one more take of the plan item behind the slot (as
-// "+1 take" in Prep); for scenes built by hand a new track from the playing track's description.
+// "Other take" on the Adventure tab); for scenes built by hand a new track from the playing track's description.
 // The take is always for the mood picked in play. When no existing prompt fits that mood (the
 // playing track has another mood or no description, nothing plays), Claude writes a fresh one from
 // the scene, state and mood first; without a planner on the server a plain prompt stands in.
@@ -123,7 +123,7 @@ async function waitForNew(advId: string, itemId: string, before: Set<string>, pr
     try { view = await api.get(advId); lostSince = 0; }
     catch {
       lostSince ||= Date.now();
-      if (Date.now() - lostSince > 60_000) throw new StillMaking("Lost the connection to the server. The take is still being made there and shows up in Prep when it is ready; no need to ask again.");
+      if (Date.now() - lostSince > 60_000) throw new StillMaking("Lost the connection to the server. The take is still being made there and joins the plan on the Adventure tab when it is ready; no need to ask again.");
       progress(`reconnecting · ${Math.round((Date.now() - t0) / 1000)} s`);
       continue;
     }
@@ -137,5 +137,5 @@ async function waitForNew(advId: string, itemId: string, before: Set<string>, pr
     if (p && !making) throw new Error(p.cancelled ? "The take was stopped before it was made; nothing was charged." : p.error ?? "Generation failed.");
     progress(`${p?.state === "queued" ? "queued" : "generating"} · ${Math.round((Date.now() - t0) / 1000)} s`);
   }
-  throw new StillMaking("Taking longer than 15 minutes. It goes on on the server; the take shows up in Prep.");
+  throw new StillMaking("Taking longer than 15 minutes. It goes on on the server; the take joins the plan on the Adventure tab.");
 }

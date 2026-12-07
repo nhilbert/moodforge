@@ -35,7 +35,6 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
   const [fxEdit, setFxEdit] = useState(false);
   const [listOpen, setListOpen] = useState(false);
   useEffect(() => setFxEdit(false), [c.s.sceneId]);
-  const [sessionStart] = useState(Date.now());
   // Phone and tablet: which of the three pages shows (0 ambience, 1 balance, 2 sounds); starts on balance.
   const [page, setPage] = useState(1);
   const pagesRef = useRef<HTMLDivElement>(null);
@@ -74,7 +73,9 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
         if (e.key === "Escape" && t.matches("input[type=search],input[type=text]")) t.blur();
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey || t.id === "tri") return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      // The focused balance triangle takes the arrow keys only; the table's keys still work after a click on it.
+      if (t.id === "tri" && e.key.startsWith("Arrow")) return;
       if (overlayOpen()) return;
       const k = e.key.toLowerCase();
       if (e.repeat) { if (k === " ") e.preventDefault(); return; }
@@ -116,10 +117,10 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
     return (
       <div class="vB" style={{ "--mood": mood }}>
         {nav()}
-        <div class="gate"><div class="box">
+        <div class="gate"><div class="box" data-tour="play">
           <h3>No scenes yet</h3>
-          <p>Import your own music and sounds in Setup, or build the test-tone demo there.</p>
-          <button class="big" onClick={onSetup}>Open prep</button>
+          <p>Plan an adventure on the Adventure tab, build scenes by hand on the Scenes tab, or try the test-tone demo from Settings.</p>
+          <button class="big" onClick={onSetup}>Open Adventure</button>
         </div></div>
       </div>
     );
@@ -133,12 +134,12 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
     <div class="vB" style={{ "--mood": mood }}>
       {nav(
         <SilenceControl c={c} />,
-        <><span class="sub-scene">{sc.name} · </span>{fmtH(now - sessionStart)}</>,
+        <><span class="sub-scene">{sc.name} · </span>{fmtH(t.startedAt ? now - t.startedAt : 0)}</>,
       )}
 
       <div class="body">
         <div class="pin">
-          <section class="hero">
+          <section class="hero" data-tour="play">
             <h2>{sc.name}</h2>
             <MoodSeg c={c} open={moodOpen} setOpen={setMoodOpen} />
             <MoodGap c={c} adventureId={adventureId} />
@@ -215,7 +216,7 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
         </div></div>
       )}
       {!t.started && (
-        <div class="gate"><div class="box">
+        <div class="gate"><div class="box" data-tour="play">
           <h3>{sc.name}</h3>
           <p>The browser plays sound only after a click. Starting fades in the scene's music and ambience.</p>
           <button class="big" data-testid="start" onClick={() => void c.start()}>Start session</button>
@@ -259,7 +260,7 @@ function Mixer({ c, levels }: { c: LiveController; levels: Weights }) {
         </span>
       </div>
       {s.mode === "tri" ? (
-        <svg class="tri" id="tri" ref={ref} viewBox="0 0 320 300" role="slider" aria-label="Balance of music, ambience and sounds" tabIndex={0}
+        <svg class="tri" id="tri" ref={ref} viewBox="0 0 320 300" role="slider" aria-label="Balance of music, ambience and sounds" tabindex={0}
           aria-valuetext={`Music ${levels[0]}, ambience ${levels[1]}, sounds ${levels[2]}`}
           onPointerDown={(ev) => {
             const pre = (ev.target as SVGElement).dataset?.pre;
@@ -418,6 +419,22 @@ function MoodSeg({ c, open, setOpen }: { c: LiveController; open: boolean; setOp
   const none = all.filter((m) => !here.includes(m));
   const pick = (m: string) => { setOpen(false); void c.setMood(m); };
 
+  // The menu closes with Esc (which then does not silence), a click outside it, and a change of scene.
+  const menu = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); setOpen(false); more.current?.focus(); } };
+    const down = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!menu.current?.contains(t) && !more.current?.contains(t)) setOpen(false);
+    };
+    document.addEventListener("keydown", key);
+    document.addEventListener("pointerdown", down, true);
+    return () => { document.removeEventListener("keydown", key); document.removeEventListener("pointerdown", down, true); };
+  }, [open]);
+  useEffect(() => setOpen(false), [c.s.sceneId]);
+
   // Widths come from a hidden copy of the row with every mood in it, measured again when the row's
   // width changes (window, rotation) and once the fonts are in.
   const row = useRef<HTMLDivElement>(null);
@@ -454,14 +471,14 @@ function MoodSeg({ c, open, setOpen }: { c: LiveController; open: boolean; setOp
     <>
       <div class="moodrow" ref={row}>
         <div class="moodseg" role="radiogroup" aria-label="Mood">{shown.map((m) => chip(m))}</div>
-        {(behind.length > 0 || none.length > 0) && <button class="moodmore" aria-expanded={open} onClick={() => setOpen(!open)} title="Other moods" aria-label="Other moods">More ▾</button>}
+        {(behind.length > 0 || none.length > 0) && <button class="moodmore" ref={more} aria-expanded={open} onClick={() => setOpen(!open)} title="Other moods" aria-label="Other moods">More ▾</button>}
         <div class="ms-measure" aria-hidden="true">
           <div class="moodseg">{here.map((m) => chip(m, true))}</div>
           <button class="moodmore" tabIndex={-1}>More ▾</button>
         </div>
       </div>
       {open && (
-        <div class="moodmenu" data-overlay>
+        <div class="moodmenu" data-overlay ref={menu}>
           {behind.map((m) => (
             <button key={m} onClick={() => pick(m)} title={`${count.get(m)} track${count.get(m) === 1 ? "" : "s"} here`}><span class="mdot" style={{ background: DEFAULT_MOODS[m] }} />{m}<small> {count.get(m)}</small></button>
           ))}

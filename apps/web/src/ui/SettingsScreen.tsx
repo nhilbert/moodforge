@@ -115,7 +115,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, le
       <h1>Settings</h1>
       <Problem err={err} onDismiss={() => setErr(null)} />
 
-      <section class="card">
+      <section class="card" data-tour="server">
         <h2>Library server</h2>
         <p class="hint">Planning, generation and the shared library run on the server. Sounds you play are copied into this browser first, so play never waits for the network.</p>
         <dl class="form">
@@ -266,7 +266,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, le
           <dt>Kept safe</dt>
           <dd><Dot ok={!!persisted} warn={!persisted} />{persisted === null ? "unknown" : persisted ? "yes, the browser will not delete these files on its own" : "no: the browser may delete files when the disk runs low. Bookmarking or installing the app usually helps."}</dd>
           <dt>Test material</dt>
-          <dd class="inl"><button class="btn" onClick={() => void demo()} disabled={!!busy}>Build test-tone demo</button><span class="hint">{busy ?? "Three scenes of synthetic tones, to try the live screen without any files."}</span></dd>
+          <dd class="inl"><button class="btn" data-tour="demo" onClick={() => void demo()} disabled={!!busy}>Build test-tone demo</button><span class="hint">{busy ?? "Three scenes of synthetic tones, to try the live screen without any files."}</span></dd>
         </dl>
         <div class="danger">
           <button class="btn del" onClick={() => void clear()} disabled={!!busy}>Delete everything in this browser</button>
@@ -324,7 +324,7 @@ function MoodTags({ lib }: { lib: Library }) {
     setBusy(true); setErr(null); setDone("");
     try {
       const r = await tagMusicMoods(lib);
-      setDone(`Tagged ${r.server} in the server library and ${r.local} in this browser.${r.left ? ` ${r.left} could not be judged; set them by hand on the Scenes page.` : ""}`);
+      setDone(`Tagged ${r.server} in the server library and ${r.local} in this browser.${r.left ? ` ${r.left} could not be judged; set them by hand under Labels in the Library.` : ""}`);
     } catch (e) { setErr(e); } finally { setBusy(false); }
   };
   return (

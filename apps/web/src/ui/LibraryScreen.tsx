@@ -342,7 +342,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
     <DropZone armed={dragging} class="lib-drop" onFiles={(f) => { if (upBusy) return; setUpOpen(true); void upload(f); }}>
     {dragging && <div class="dropbar" role="status">{upBusy ? "Still adding the last files. Drop these when that is done." : `Drop to add to your library as ${upAs}`}</div>}
     <div class="page library">
-      <div class="phead2">
+      <div class="phead2" data-tour="library">
         <h1>Library</h1>
         <span class="muted">
           {counts.all} files · {counts.browser} in this browser{server ? ` · ${counts.serverOnly} only in the server library` : ""}
@@ -535,7 +535,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
             </div>
           );
         })}
-        {!list.length && <p class="muted">{entries.length ? "Nothing matches these filters." : "The library is empty. Generate or import sounds on the Scenes page."}</p>}
+        {!list.length && <p class="muted">{entries.length ? "Nothing matches these filters." : "The library is empty. Upload your own files here, build the test-tone demo in Settings, or plan an adventure on the Adventure tab."}</p>}
       </div>
           {list.length > limit && <button class="btn" onClick={() => setLimit(limit + PAGE)}>Show {Math.min(PAGE, list.length - limit)} more</button>}
         </section>
@@ -593,7 +593,7 @@ function AddToScene({ e, setup, defaultState, onAdd, onError }: {
   const sc = setup.scenes.find((s) => s.id === sceneId);
   const [bed, setBed] = useState("");
   const [busy, setBusy] = useState(false);
-  if (!setup.scenes.length) return <div class="lib-edit"><p class="muted">No scenes yet. Make one on the Scenes page first.</p></div>;
+  if (!setup.scenes.length) return <div class="lib-edit"><p class="muted">No scenes yet. Make one on the Scenes tab first.</p></div>;
   const target: Target = g === "music" ? { state } : g === "ambience" ? { bed: bed || sc?.soundscapes[0]?.id || "" } : { pads: true };
   return (
     <div class="lib-edit lib-add">

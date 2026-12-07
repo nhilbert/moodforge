@@ -199,8 +199,11 @@ apps/web/          browser app: Vite + Preact + TypeScript
   src/live/        controller.ts: taps -> transitions, LiveState, selection history
   src/store/       IndexedDB metadata + OPFS audio files, demo builder, ownFiles.ts (own files, duplicate check)
   src/ui/          Nav (top bar), PrepScreen (Adventure tab), ScenesScreen (Scenes tab), SettingsScreen,
-                   LiveScreen (Stage revision 4), Problem (error banner), FileDrop (drop places for own files)
-  e2e/smoke.mjs    headless browser check of the engine through bus meters
+                   LiveScreen (Stage revision 4), Problem (error banner), FileDrop (drop places for own files),
+                   HelpScreen (the ? in the top bar), Tour (the guided tour on the first start)
+  src/help/        pages.tsx (the help text) and tour.tsx (the tour's steps): written in the screens' own
+                   labels, so a changed label or behaviour is changed there too
+  e2e/smoke.mjs    headless browser check of the engine through bus meters, the tour and help
   e2e/online.mjs   online play end to end: the app goes online, players listen, through a real LiveKit
 apps/server/        library server: API, generation queue, ElevenLabs adapter, storage (local, S3), adventures
   src/planner/     LLM port: prompt + JSON schema, Anthropic adapter, recorded adapter

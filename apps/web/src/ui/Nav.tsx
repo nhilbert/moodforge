@@ -4,11 +4,11 @@
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
-import { Library as LibraryIcon, Map as MapIcon, Play, ScrollText, Settings } from "lucide-preact";
+import { CircleQuestionMark, Library as LibraryIcon, Map as MapIcon, Play, ScrollText, Settings } from "lucide-preact";
 import type { Health } from "../store/server";
 import type { SyncStatus } from "../store/sceneSync";
 
-export type Screen = "live" | "prep" | "setup" | "library" | "settings";
+export type Screen = "live" | "prep" | "setup" | "library" | "settings" | "help";
 
 // Icons only; the label shows on hover or focus (and beside the icon in the phone menu).
 const TABS: [Screen, string, typeof Play][] = [["live", "Play", Play], ["prep", "Adventure", ScrollText], ["setup", "Scenes", MapIcon], ["library", "Library", LibraryIcon], ["settings", "Settings", Settings]];
@@ -43,7 +43,7 @@ export function Nav({ screen, title, sub, srv, sync, onNav, children }: {
   const tabs = (
     <div class="tabs" role="tablist">
       {TABS.map(([s, label, Ico]) => (
-        <button key={s} role="tab" aria-selected={screen === s} aria-label={label} class={`ic ${screen === s ? "on" : ""}`} onClick={() => go(s)}>
+        <button key={s} role="tab" data-tour={`tab-${s}`} aria-selected={screen === s} aria-label={label} class={`ic ${screen === s ? "on" : ""}`} onClick={() => go(s)}>
           <Ico size={19} strokeWidth={1.6} aria-hidden /><span class="tip" aria-hidden="true">{label}</span>
         </button>
       ))}
@@ -62,6 +62,10 @@ export function Nav({ screen, title, sub, srv, sync, onNav, children }: {
           </span>
         )}
         {children}
+        {/* Help: opens on the page about the screen it was pressed on (ui/HelpScreen.tsx). Stays in the bar on a phone. */}
+        <button class={`ic help ${screen === "help" ? "on" : ""}`} data-tour="help" aria-label="Help" onClick={() => go("help")}>
+          <CircleQuestionMark size={19} strokeWidth={1.6} aria-hidden /><span class="tip" aria-hidden="true">Help · ?</span>
+        </button>
         <button class={`ic srv ${state[0]}`} aria-label={`${state[1]}: server settings`} onClick={() => go("settings")}><span class="dot" /><span class="tip" aria-hidden="true">{state[1]}</span></button>
       </div>
       {menu && (

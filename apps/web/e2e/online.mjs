@@ -99,6 +99,7 @@ const sheetStatus = (gm) => gm.locator(".online-st").textContent().catch(() => "
 /** A GM device: its own browser context (own storage), the test-tone demo built, the live screen open. */
 async function gmDevice() {
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 760 } });
+  await ctx.addInitScript(() => localStorage.setItem("moodforge.tour.done", "1")); // the first-start tour is the smoke test's
   const page = await ctx.newPage();
   page.on("pageerror", (e) => console.log("gm pageerror:", e.message));
   await page.goto(`${BASE}/`);

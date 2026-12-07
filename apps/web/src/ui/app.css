@@ -339,3 +339,59 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .online-acts{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:4px 4px 0}
 .online-acts .btn{padding:8px 18px}
 .online-new{font-size:.86rem}
+
+/* Guided tour (ui/Tour.tsx) */
+.tour{position:fixed;inset:0;z-index:90}
+.tour-block{position:fixed;inset:0}
+.tour-block.dim{background:rgb(0 0 0 / .55)}
+.tour-spot{position:fixed;border-radius:14px;box-shadow:0 0 0 2px var(--accent),0 0 0 9999px rgb(0 0 0 / .55);transition:top .25s,left .25s,width .25s,height .25s;pointer-events:none}
+.tour-card{position:fixed;width:min(380px,calc(100vw - 32px));background:var(--b-card);color:var(--b-fg);border:1px solid var(--b-line);border-radius:18px;padding:14px 18px 16px;box-shadow:var(--shadow),0 12px 40px rgb(0 0 0 / .35);display:grid;gap:8px}
+.tour-card h3{margin:0;font-family:var(--serif);font-style:italic;font-weight:600;font-size:1.35rem}
+.tour-b{font-size:.94rem;line-height:1.5}
+.tour-b p{margin:0 0 6px}
+.tour-b kbd,.help-view kbd{font:inherit;font-size:.82em;font-weight:700;padding:1px 6px;border:1px solid var(--b-line);border-bottom-width:2px;border-radius:6px;background:var(--b-sunk)}
+.tour-h{display:flex;justify-content:space-between;align-items:center}
+.tour-n{font-size:.74rem;letter-spacing:.08em;color:var(--b-dim);font-weight:700}
+.tour-x{border:0;background:transparent;color:var(--b-dim);font-size:1rem;padding:4px 6px;cursor:pointer}
+.tour-acts{display:flex;justify-content:space-between;align-items:center;margin-top:4px}
+.tour-acts .btn{padding:7px 18px}
+
+/* Help (ui/HelpScreen.tsx, help/pages.tsx) */
+.ic.help.on{border-color:var(--accent);color:var(--accent);box-shadow:var(--glow)}
+.help-view{max-width:1100px;margin:0 auto;padding:10px 16px 64px;display:grid;grid-template-columns:230px minmax(0,1fr);gap:28px;align-items:start}
+.help-toc{position:sticky;top:12px;display:grid;gap:6px}
+.help-toc .btn{justify-self:start;display:inline-flex;align-items:center;gap:6px;padding:7px 14px;font-size:.88rem}
+.help-toc nav{display:grid;gap:1px;margin-top:8px}
+.help-toc h6{margin:6px 10px 4px;font-size:.66rem;letter-spacing:.1em;text-transform:uppercase;color:var(--b-dim)}
+.help-toc nav button{text-align:left;border:0;background:transparent;color:var(--b-fg);border-radius:10px;padding:7px 10px;font-size:.92rem;cursor:pointer}
+.help-toc nav button:hover{background:var(--b-sunk)}
+.help-toc nav button.on{background:var(--b-sunk);box-shadow:inset 3px 0 0 var(--accent);font-weight:700}
+.help-pick{display:none}
+.help-page{background:var(--b-card);border:1px solid var(--b-line);border-radius:20px;padding:22px 28px 26px;max-width:78ch;line-height:1.55}
+.help-page h2{margin:0 0 6px;font-family:var(--serif);font-style:italic;font-weight:600;font-size:2rem}
+.help-page h3{margin:22px 0 6px;font-size:1.08rem}
+.help-page p{margin:0 0 10px}
+.help-page ul,.help-page ol{margin:0 0 12px;padding-left:22px}
+.help-page li{margin:3px 0}
+.help-page .help-lead{font-size:1.05rem;color:var(--b-dim);margin-bottom:14px}
+.help-page b.ui{font-weight:700;white-space:nowrap}
+.help-page table{border-collapse:collapse;margin:4px 0 14px;width:100%;font-size:.93rem}
+.help-page th,.help-page td{text-align:left;padding:6px 10px;border-bottom:1px solid var(--b-line);vertical-align:top}
+.help-page th{font-size:.74rem;letter-spacing:.06em;text-transform:uppercase;color:var(--b-dim)}
+.help-page td:first-child{white-space:nowrap}
+.help-tip{border-left:3px solid var(--accent);background:var(--b-sunk);border-radius:0 12px 12px 0;padding:8px 14px;margin:6px 0 14px;font-size:.93rem}
+.help-tip.warn{border-left-color:var(--warn)}
+.help-page .lnk{font-size:inherit;padding:0;cursor:pointer}
+.help-foot{display:flex;justify-content:space-between;gap:10px;margin-top:26px;padding-top:14px;border-top:1px solid var(--b-line)}
+.help-foot .btn{padding:7px 14px;font-size:.88rem}
+@media (max-width: 760px){
+  .help-view{grid-template-columns:minmax(0,1fr);gap:12px;padding:8px 10px 48px}
+  .help-page b.ui{white-space:normal}
+  .help-page table{display:block;overflow-x:auto}
+  .help-toc{position:static;grid-template-columns:auto auto;justify-content:start;align-items:center;gap:8px}
+  .help-toc nav{display:none}
+  .help-pick{display:grid;gap:4px;grid-column:1/-1;font-size:.8rem;font-weight:700;color:var(--b-dim)}
+  .help-pick select{font:inherit;font-size:1rem;padding:8px 12px;border-radius:12px;border:1px solid var(--b-line);background:var(--b-card);color:var(--b-fg)}
+  .help-page{padding:16px 16px 20px;border-radius:16px}
+  .help-page h2{font-size:1.6rem}
+}

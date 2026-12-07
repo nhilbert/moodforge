@@ -1,5 +1,5 @@
 import { render } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import "./ui/style.css";
 import { Library } from "./store/library";
 import * as db from "./store/db";
@@ -18,6 +18,10 @@ import { encodeWav } from "./audio/testtones";
 import { ConfirmHost } from "./ui/Confirm";
 import { SilenceControl } from "./ui/Silence";
 import { OnlineControl } from "./ui/Online";
+import { HelpScreen } from "./ui/HelpScreen";
+import { Tour, tourSeen } from "./ui/Tour";
+import { pageFor } from "./help/pages";
+import { TOUR } from "./help/tour";
 import { online } from "./live/online";
 import { overlayOpen, typingIn } from "./ui/keys";
 import { fetchLibraryFile, health, type Health } from "./store/server";
@@ -47,6 +51,10 @@ function App() {
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const [srv, setSrv] = useState<Health | null | undefined>(undefined);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(sync.status);
+  const [helpPage, setHelpPage] = useState("start");
+  const [helpFrom, setHelpFrom] = useState<Screen>("live");
+  /** The tour runs; it returns to the tab it was started on. */
+  const [tourFrom, setTourFrom] = useState<Screen | null>(null);
 
   useEffect(() => {
     void (async () => {
@@ -62,6 +70,8 @@ function App() {
       sync.claim = (id) => mutateStored(s, save, (x) => { if (!x.adventure_id && x.scenes.length) { x.adventure_id = id; x.by_hand = true; } });
       sync.request(300);
       if (!s.scenes.length) setScreen("prep");
+      // The first start shows the tour (once; Help has it again).
+      if (!tourSeen()) setTimeout(() => window.dispatchEvent(new Event("moodforge:tour")), 400);
       setPersisted(await db.requestPersistence());
       void lib.measureMissing();
     })();
@@ -90,6 +100,23 @@ function App() {
     window.addEventListener("moodforge:nav", go);
     return () => window.removeEventListener("moodforge:nav", go);
   }, []);
+  // Help from anywhere with ? (Shift+ß or Shift+/ depending on the keyboard), unless typing or a sheet is open.
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== "?" || e.repeat || e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target) || overlayOpen()) return;
+      e.preventDefault();
+      openHelp();
+    };
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  });
+  useEffect(() => {
+    const t = () => setTourFrom((cur) => cur ?? screenRef.current);
+    window.addEventListener("moodforge:tour", t);
+    return () => window.removeEventListener("moodforge:tour", t);
+  }, []);
+  const screenRef = useRef<Screen>(screen);
+  screenRef.current = screen;
   // The server state in the top bar; checked again whenever a preparation screen opens.
   useEffect(() => { void health().then(setSrv); }, [screen]);
 
@@ -102,19 +129,33 @@ function App() {
 
   if (!setup) return null;
   const toLive = () => { setScreen("live"); void ctrl.reloadAmbience(); };
+  /** Help opens on the page about the tab it is opened from. */
+  function openHelp() {
+    if (screenRef.current === "help") return;
+    setHelpFrom(screenRef.current);
+    setHelpPage(pageFor(screenRef.current));
+    setScreen("help");
+  }
+  const go = (s: Screen) => (s === "live" ? toLive() : s === "help" ? openHelp() : setScreen(s));
+  const tour = tourFrom && <Tour steps={TOUR} onNav={go} onClose={() => { const back = tourFrom; setTourFrom(null); go(back); }} />;
   const loaded = setup.scenes.length ? `${setup.scenes.length} scene${setup.scenes.length === 1 ? "" : "s"} loaded` : "No scenes loaded";
   const nav: NavSlot = (actions, sub) => (
     <Nav screen={screen} title={setup.scenes.length ? setup.name : "moodforge"} sub={sub ?? loaded} srv={srv} sync={syncStatus}
-      onNav={(s) => (s === "live" ? toLive() : setScreen(s))}><OnlineControl always={screen === "live"} />{screen !== "live" && <SilenceControl c={ctrl} onlyWhenStarted />}{actions}</Nav>
+      onNav={go}><OnlineControl always={screen === "live"} />{screen !== "live" && <SilenceControl c={ctrl} onlyWhenStarted />}{actions}</Nav>
   );
-  if (screen === "prep")
-    return <PrepScreen lib={lib} setup={setup} save={save} nav={nav} onManual={() => setScreen("setup")} syncNow={() => sync.now()} leave={leave}
-      onLive={(sceneId?: string) => { if (sceneId) void ctrl.setScene(sceneId); toLive(); }} />;
-  if (screen === "setup") return <ScenesScreen lib={lib} setup={setup} save={save} nav={nav} srv={srv ?? null} leave={leave} syncNow={() => sync.now()} />;
-  if (screen === "library") return <>{nav()}<LibraryScreen lib={lib} setup={setup} save={save} srv={srv ?? null} /></>;
-  if (screen === "settings")
-    return <>{nav()}<SettingsScreen lib={lib} setup={setup} save={save} persisted={persisted} onServer={setSrv} ctrl={ctrl} leave={leave} /></>;
-  return <LiveScreen c={ctrl} nav={nav} adventureId={db.planId(setup)} online={!!srv} onSetup={() => setScreen("prep")} />;
+  // An arrow function, not a declaration: it keeps setup known as loaded.
+  const view = () => {
+    if (screen === "help") return <HelpScreen nav={nav} page={helpPage} setPage={setHelpPage} from={helpFrom} onBack={() => go(helpFrom)} />;
+    if (screen === "prep")
+      return <PrepScreen lib={lib} setup={setup} save={save} nav={nav} onManual={() => setScreen("setup")} syncNow={() => sync.now()} leave={leave}
+        onLive={(sceneId?: string) => { if (sceneId) void ctrl.setScene(sceneId); toLive(); }} />;
+    if (screen === "setup") return <ScenesScreen lib={lib} setup={setup} save={save} nav={nav} srv={srv ?? null} leave={leave} syncNow={() => sync.now()} />;
+    if (screen === "library") return <>{nav()}<LibraryScreen lib={lib} setup={setup} save={save} srv={srv ?? null} /></>;
+    if (screen === "settings")
+      return <>{nav()}<SettingsScreen lib={lib} setup={setup} save={save} persisted={persisted} onServer={setSrv} ctrl={ctrl} leave={leave} /></>;
+    return <LiveScreen c={ctrl} nav={nav} adventureId={db.planId(setup)} online={!!srv} onSetup={() => setScreen("prep")} />;
+  };
+  return <>{view()}{tour}</>;
 }
 
 /**

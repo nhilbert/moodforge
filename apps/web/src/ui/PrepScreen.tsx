@@ -346,12 +346,12 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
   useEffect(() => stop, []);
 
   // ---- render ----
-  if (srv === undefined) return <div class="pv">{nav()}<div class="pv-empty">Connecting to the library server…</div></div>;
+  if (srv === undefined) return <div class="pv">{nav()}<div class="pv-empty" data-tour="prep">Connecting to the library server…</div></div>;
   if (srv === null)
     return (
       <div class="pv">
         {nav()}
-        <div class="pv-empty">
+        <div class="pv-empty" data-tour="prep">
           <h2>The library server cannot be reached</h2>
           <p>Reading an adventure and generating sounds run on the server. Start it with <code>npm run server</code>, or check its address and token in Settings.</p>
           <div class="inl"><button class="btn pri" onClick={() => void load()}>Try again</button><button class="btn" onClick={onManual}>Build scenes by hand</button></div>
@@ -417,7 +417,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
           onShowPlan={() => setStep(2)}
         />
       ) : (
-        <div class="cols">
+        <div class="cols" data-tour="prep">
           <Places
             plan={plan} places={places} placeId={section ? "" : placeId} sectionId={section?.id}
             progress={(p) => { const s = scopeItems(p); return [s.filter(isLocal).length, s.length]; }}
@@ -470,7 +470,7 @@ function Steps({ step, done = false, title, onRename, sub, canPlan, onStep, righ
   onRename?: (name: string) => void;
 }) {
   return (
-    <div class="steps">
+    <div class="steps" data-tour="prep-steps">
       <div class="ttl">{onRename ? <EditableTitle value={title} onSave={onRename} label="Rename this adventure" /> : <b>{title}</b>}{sub}</div>
       <button class={`step ${step === 1 ? "on" : canPlan ? "done" : ""}`} onClick={() => onStep(1)}><i>{step === 1 || !canPlan ? 1 : "✓"}</i>Adventure</button>
       <button class={`step ${step === 2 && !done ? "on" : step === 2 ? "done" : ""}`} disabled={!canPlan} onClick={() => onStep(2)}><i>{done ? "✓" : 2}</i>Plan</button>
@@ -511,7 +511,7 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
   const file = (f: File | undefined) => { if (f) onCreate(f, f.name, draft); };
 
   return (
-    <div class="intake">
+    <div class="intake" data-tour="prep">
       <div class="icard">
         <div class="hrow2">
           <span class="hd5">1 · The adventure</span>
@@ -858,7 +858,9 @@ function SourceColumn({ adv, place, section, sel, onMark }: { adv: AdventureView
   }, [sel]);
   useEffect(() => { if (ref.current) ref.current.scrollTop = 0; }, [place?.id, section?.id]);
 
-  if (!from) return <div class="col src"><div class="hd5"><span>From your guide</span></div><p class="muted">{place?.summary || "No page given for this place."}</p></div>;
+  if (!from) return <div class="col src"><div class="hd5"><span>From your guide</span></div><p class="muted">{place
+    ? place.summary || "The planner gave no page for this place."
+    : section ? "The planner gave no page for this part." : "The fallback music belongs to no single passage: it plays wherever a place has no fight or success music of its own."}</p></div>;
 
   const blocks: { page: number; para: string; marks: { a: number; b: number; item: PlanItem }[] }[] = [];
   for (let pg = from; pg <= to && pg <= pages.length; pg++) {

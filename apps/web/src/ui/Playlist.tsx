@@ -111,7 +111,7 @@ export function Playlist({ c, close, adventureId, online }: { c: LiveController;
             </div>
           </>
         )}
-        {!pl.ids.length && <p class="muted">No music in this playlist. Add some on the Scenes page, or with + on the music row.</p>}
+        {!pl.ids.length && <p class="muted">No music in this playlist. Add some on the Scenes tab, or with + on the music row.</p>}
       </div>
     </div>
   );

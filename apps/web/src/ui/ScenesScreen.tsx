@@ -326,7 +326,7 @@ export function ScenesScreen({ lib, setup, save, nav, srv, leave, syncNow }: Pro
         </div>
 
         {sc && !creating ? <SceneView c={ctx} index={idx} count={setup.scenes.length} /> : (
-          <div class="col plan sempty">
+          <div class="col plan sempty" data-tour="scenes">
             <div class="phead"><span class="hd5">New scene</span><h2>Start from a type, a copy, or empty</h2>
               <p class="psum">A type gives named background parts and sound slots to fill. Nothing is generated until you ask.
                 To plan scenes from an adventure text, use the Adventure tab.</p></div>
@@ -430,7 +430,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
   const normalEmpty = !sc.slots.find((s) => s.state === "normal")?.pins.length;
 
   return (
-    <div class="col plan">
+    <div class="col plan" data-tour="scenes">
       <div class="phead">
         <span class="hd5">Scene {index + 1} of {count}</span>
         <h2>{sc.name || "Untitled scene"}</h2>

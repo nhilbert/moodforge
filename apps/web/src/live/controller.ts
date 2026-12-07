@@ -35,6 +35,8 @@ export interface LiveState {
 
 export interface Transient {
   started: boolean;
+  /** When Start session was pressed (ms): the session clock in the top bar counts from here, on every tab. */
+  startedAt: number | null;
   nowPlaying: string | null;
   position: number;
   duration: number;
@@ -73,7 +75,7 @@ export interface Target { sceneId: string; state: GameState; scapeSceneId: strin
 export class LiveController {
   s: LiveState;
   t: Transient = {
-    started: false, nowPlaying: null, position: 0, duration: 0, returnAt: null, hold: false,
+    started: false, startedAt: null, nowPlaying: null, position: 0, duration: 0, returnAt: null, hold: false,
     silenced: 0, transition: null, toast: null, pinged: {}, flash: null,
   };
   scenes: Scene[] = [];
@@ -195,6 +197,7 @@ export class LiveController {
     this.applyLevels();
     this.engine.setMaster(this.s.main);
     this.t.started = true;
+    this.t.startedAt ??= Date.now();
     this.t.silenced = 0;
     this.engine.unfade(0.3);
     await this.startSceneAudio(T.sceneMusicFadeIn, T.sceneAmbienceCrossfade / 2);
