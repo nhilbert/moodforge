@@ -2,8 +2,8 @@
 //
 //   music voices ─┐
 //                 ├─ musicBus ─┐
-//   soundscapes ─ ambBoost ─ ambienceBus ─┼─ silence ─ master ─ destination
-//   fx voices ────── fxBus ─┘
+//   soundscapes ─ ambBoost ─ ambienceBus ─┼─ silence ─┬─ master ─ destination
+//   fx voices ────── fxBus ─┘                         └─ stream ─ players (online play, live/online.ts)
 //
 // Music streams through <audio> elements (a 3 min track decoded to a buffer would take
 // ~60 MB); ambience and fx are decoded buffers so they start instantly and loop cleanly.
@@ -382,6 +382,27 @@ export class AudioEngine {
   }
 
   setMaster(v: number) { glide(this.ctx, this.master.gain, faderToGain(v)); }
+
+  private stream: { gain: GainNode; dest: MediaStreamAudioDestinationNode } | null = null;
+
+  /**
+   * The mix for players listening online. It leaves after Silence and before Main: Main is the GM's own
+   * volume (headphones), Silence mutes the players too, and the stream has a level of its own.
+   */
+  streamTrack(level: number): MediaStreamTrack {
+    if (!this.stream) {
+      const gain = this.ctx.createGain();
+      gain.gain.value = faderToGain(level);
+      const dest = this.ctx.createMediaStreamDestination(); // two channels: the stream is stereo
+      this.silence.connect(gain).connect(dest);
+      this.stream = { gain, dest };
+    }
+    const track = this.stream.dest.stream.getAudioTracks()[0];
+    track.contentHint = "music"; // no speech tuning in the browser's encoder
+    return track;
+  }
+
+  setStreamLevel(v: number) { if (this.stream) glide(this.ctx, this.stream.gain.gain, faderToGain(v)); }
 
   // ---- music
 

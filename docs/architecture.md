@@ -206,6 +206,44 @@ Network-dependent actions, shown greyed out when offline:
 
 Browser uploads queued feedback and play events. Library ratings update. Session status `done`.
 
+## Online play
+
+Decided 2026-12-07: players at an online table hear the session in a browser tab while the voices run on Discord.
+For 3 to 6 players (at most 10), desktop browsers. Users' guide: README, "Online play".
+
+```mermaid
+flowchart LR
+    ENG["GM's audio engine<br/>silence ─ stream gain ─ MediaStreamDestination"] -->|"WebRTC, Opus 128 kbit/s stereo<br/>UDP 7882 or TCP 7881"| LK["LiveKit (container next to moodforge)"]
+    LK --> P1["Player page /listen/code"]
+    LK --> P2["Player page …"]
+    API["moodforge server"] -. "passes (JWT), DeleteRoom" .-> LK
+    ENG -. "POST /api/live (token)" .-> API
+    P1 -. "GET /api/listen/code (no token)" .-> API
+```
+
+- **Through the VPS, not peer to peer.** The mix exists only in the GM's browser, so it leaves from there either way.
+  A relay sends it up once (about 130 kbit/s whatever the number of players), and players always reach a server with
+  a public address; peer to peer would need one upload per player and a TURN relay for players behind strict NAT
+  anyway. LiveKit (open source, one container) is that relay, so no media code lives in this repository.
+- **WebRTC, not an HTTP stream.** About 0.3 s behind the GM, roughly in step with Discord's voices; an Icecast or HLS
+  stream runs 3 to 10 s behind, so a door slam would come long after the GM says it.
+- **Where the mix leaves the engine.** After Silence, before Main (`AudioEngine.streamTrack`): Main is the GM's
+  headphones, Silence reaches the players, the stream has its own level. The track is marked `contentHint = "music"`
+  and published with DTX and RED off, so quiet passages are not cut and no speech tuning applies.
+- **Passes.** The moodforge server signs LiveKit access tokens (HS256 with LiveKit's secret, `apps/server/src/live.ts`):
+  the GM's can only publish, a player's can only subscribe, both for the room of the current code. The GM's sheet still lists the players: LiveKit tells every participant who is in the room, whatever it may subscribe to (about a second after a player joins). A code is 12
+  characters (about 59 bits) without look-alikes. It stays the same until the GM asks for a new link (a pinned link in
+  the Discord channel keeps working); going offline or a new link ends the room through LiveKit's `DeleteRoom`.
+- **What is public.** `/listen/*` (a build of its own, `apps/web/vite.listen.config.ts`, so nothing of the GM's app),
+  `/api/listen/<code>` and LiveKit's `/rtc` signalling skip the sign-in in Caddy. Everything else keeps both the
+  sign-in and the bearer token.
+- **One sender.** The GM's identity is always `gm`; LiveKit drops the older connection when a second device goes
+  online. A reloaded page never takes the stream over by itself (the phone opening the app must not cut the laptop
+  off): it shows "online on another device" and offers "Send from here".
+- **Not built:** TURN on 443 (port 443/udp is Caddy's HTTP/3; add it if a player's network blocks both 7881 and
+  7882), recording, per-player volume control by the GM, a Discord bot (players would need no tab, but voice-channel
+  quality and more server work).
+
 ## Offline and failure behaviour
 
 | Situation | Behaviour |

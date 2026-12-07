@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Listen · moodforge</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2l2.4 11.6L30 16l-11.6 2.4L16 30l-2.4-11.6L2 16l11.6-2.4z' fill='%23d9c68f'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <main class="card">
+      <h1>The table's music</h1>
+      <p class="lead">Music and sounds of the session. Keep Discord open for the voices; this tab only plays.</p>
+
+      <form id="join">
+        <label>Your name <small>(so the GM sees you are listening)</small>
+          <input id="name" type="text" maxlength="32" autocomplete="nickname" placeholder="Optional" />
+        </label>
+        <button id="go" class="big" type="submit">Listen</button>
+      </form>
+
+      <section id="player" hidden>
+        <p id="status" class="status" role="status"><span class="dot"></span><span id="status-text">Connecting…</span></p>
+        <div class="meter" aria-hidden="true"><i id="meter"></i></div>
+        <label class="vol"><span>Volume</span>
+          <input id="volume" type="range" min="0" max="100" value="80" aria-label="Volume" />
+          <b id="volume-v">80</b>
+        </label>
+        <button id="stop" class="btn" type="button">Stop listening</button>
+      </section>
+
+      <p class="hint">Wear headphones: from speakers the music reaches your microphone and Discord sends it to everyone again.
+        Set this volume here and the voices in Discord.</p>
+    </main>
+    <script type="module" src="../src/listen/main.ts"></script>
+  </body>
+</html>

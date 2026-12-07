@@ -13,6 +13,7 @@ import { Db } from "./db";
 import { ElevenLabs, type AudioGenerator } from "./elevenlabs";
 import { GenerationService, type GenerationOptions } from "./generation";
 import { LibraryService } from "./library";
+import { LiveService } from "./live";
 import { AdventureService } from "./adventures";
 import { ServerSettings } from "./settings";
 import { AnthropicPlanner } from "./planner/anthropic";
@@ -30,12 +31,15 @@ export interface App {
   gen: GenerationService;
   adventures: AdventureService;
   backup: Backup;
+  live: LiveService;
   close(): Promise<void>;
 }
 
 export interface AppOptions {
   generator?: AudioGenerator;
   generation?: Partial<GenerationOptions>;
+  /** How the live service reaches LiveKit's API (tests pass a fake). */
+  fetcher?: typeof fetch;
   backupDelayMs?: number;
   log?: (m: string) => void;
   /** null: no planner; undefined: from the config. */
@@ -108,8 +112,9 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
   });
   const planner = opts.planner !== undefined ? opts.planner : makePlanner(cfg, db);
   const adventures = new AdventureService(db, gen, planner, log, () => settings.defaults, cfg.plannerBudgetUsdMonth);
+  const live = new LiveService(db, cfg.livekit, log, opts.fetcher);
   const server = createApi({
-    db, lib, gen, adventures,
+    db, lib, gen, adventures, live,
     settings,
     token: cfg.token,
     generatorReady: !!opts.generator || !!cfg.elevenlabs.apiKey,
@@ -119,12 +124,13 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
       elevenlabs: { key: !!cfg.elevenlabs.apiKey, music_model: cfg.elevenlabs.musicModel, sfx_model: cfg.elevenlabs.sfxModel },
       anthropic: { key: !!cfg.anthropicApiKey, planner: cfg.planner.kind, model: cfg.planner.kind === "anthropic" ? cfg.planner.model : null, effort: cfg.planner.effort },
       rates: cfg.rates,
+      online_play: !!cfg.livekit,
     },
     webDist: cfg.webDist,
   });
   gen.start();
   return {
-    server, db, lib, gen, adventures, backup,
+    server, db, lib, gen, adventures, backup, live,
     async close() {
       await gen.stop();
       await new Promise<void>((res) => server.close(() => res()));

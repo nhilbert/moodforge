@@ -15,6 +15,7 @@ import type { LibraryService } from "./library";
 import { Conflict, InvalidUpload, NotFound, PlannerBudgetError, type AdventureService, type PlaylistPatch } from "./adventures";
 import { contentTypeOf, StorageError } from "./store/types";
 import { SettingsError, type ServerSettings } from "./settings";
+import { isCode, LiveOff, NotLive, type LiveService } from "./live";
 
 export interface ApiDeps {
   db: Db;
@@ -22,6 +23,7 @@ export interface ApiDeps {
   gen: GenerationService;
   adventures: AdventureService;
   settings: ServerSettings;
+  live: LiveService;
   token: string;
   /** What the settings page shows about the server: never key values, only whether they are set. */
   info: Record<string, unknown>;
@@ -39,7 +41,7 @@ class HttpError extends Error {
 /** Machine-readable reason in every error answer, so the app can offer the right way out. */
 export type ErrorCode =
   | "bad_request" | "auth" | "budget" | "not_found" | "conflict" | "invalid_file" | "too_large"
-  | "generator_off" | "storage" | "internal";
+  | "generator_off" | "live_off" | "storage" | "internal";
 
 const CODE_BY_STATUS: Record<number, ErrorCode> = { 400: "bad_request", 401: "auth", 402: "budget", 403: "auth", 404: "not_found", 409: "conflict", 413: "too_large", 422: "invalid_file", 503: "generator_off" };
 
@@ -52,6 +54,8 @@ export function describeError(e: unknown): { status: number; body: { error: stri
   if (e instanceof NotFound) return { status: 404, body: { error: e.message, code: "not_found" } };
   if (e instanceof InvalidUpload) return { status: 422, body: { error: e.message, code: "invalid_file" } };
   if (e instanceof Conflict) return { status: 409, body: { error: e.message, code: "conflict" } };
+  if (e instanceof NotLive) return { status: 404, body: { error: e.message, code: "not_found" } };
+  if (e instanceof LiveOff) return { status: 503, body: { error: e.message, code: "live_off" } };
   if (e instanceof StorageError) return { status: 503, body: { error: e.message, code: "storage" } };
   return { status: 500, body: { error: "The server hit an unexpected error. The details are in the server log.", code: "internal" } };
 }
@@ -97,6 +101,14 @@ async function handle(d: ApiDeps, req: IncomingMessage, res: ServerResponse) {
   if (path === "/api/health") {
     return json(res, 200, { ok: true, storage: d.storageName, generator: d.generatorReady, auth: !!d.token, planner: d.adventures.plannerInfo });
   }
+  // Players (online play): no token, no sign-in. Only a live code gets a pass, and that pass can only listen.
+  let lp: RegExpMatchArray | null;
+  if (m === "GET" && (lp = path.match(/^\/api\/listen\/([^/]+)$/))) {
+    res.setHeader("cache-control", "no-store");
+    if (!isCode(lp[1])) throw new NotLive("This link is not live right now.");
+    const pass = d.live.listen(lp[1], url.searchParams.get("name"));
+    return json(res, 200, { url: pass.url, token: pass.token });
+  }
   if (path.startsWith("/api/")) {
     if (d.token && !authorised(req, d.token)) throw new HttpError(401, d.token && req.headers.authorization ? "The server refuses this token. Check it in Settings." : "The server needs a token. Enter it in Settings.", "auth");
     return route(d, m, path, url, req, res);
@@ -107,6 +119,14 @@ async function handle(d: ApiDeps, req: IncomingMessage, res: ServerResponse) {
 
 async function route(d: ApiDeps, m: string, path: string, url: URL, req: IncomingMessage, res: ServerResponse) {
   let p: RegExpMatchArray | null;
+
+  // Online play: the GM's side. POST /api/live goes online (body {new_link: true} for a new link).
+  if (m === "GET" && path === "/api/live") return json(res, 200, d.live.view());
+  if (m === "POST" && path === "/api/live") {
+    const b = (await readJson(req).catch(() => ({}))) as { new_link?: unknown } | null;
+    return json(res, 200, await d.live.start(b?.new_link === true));
+  }
+  if (m === "POST" && path === "/api/live/stop") return json(res, 200, await d.live.stop());
 
   if (m === "GET" && path === "/api/assets") {
     // Asked before a file from the GM's computer is added: is this content in the library already?
@@ -487,7 +507,9 @@ async function serveStatic(root: string, path: string, res: ServerResponse) {
   let p = resolve(join(base, decodeURIComponent(path)));
   if (p !== base && !p.startsWith(base + sep)) throw new HttpError(404, "not found");
   const isFile = await stat(p).then((s) => s.isFile(), () => false);
-  if (!isFile) p = join(base, "index.html"); // single-page app
+  // The players' page has its own build under /listen/ (dist/listen): /listen/<code> is that page,
+  // never the GM's app, which stays behind the sign-in.
+  if (!isFile) p = path.startsWith("/listen/") ? join(base, "listen", "index.html") : join(base, "index.html");
   const body = await readFile(p);
   const type = ({ ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".png": "image/png", ".ico": "image/x-icon", ".webmanifest": "application/manifest+json" } as Record<string, string>)[extname(p)] ?? "application/octet-stream";
   res.writeHead(200, { "content-type": type, "content-length": body.length });

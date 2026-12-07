@@ -54,7 +54,7 @@ export const at = (path: string) => (/^https?:/.test(path) ? path : serverUrl() 
 
 export type ErrorCode =
   | "offline" | "bad_request" | "auth" | "budget" | "not_found" | "conflict" | "invalid_file" | "too_large"
-  | "generator_off" | "storage" | "internal";
+  | "generator_off" | "live_off" | "storage" | "internal";
 
 /** A failed server call: the server's message and a code that says which way out to offer. */
 export class ApiError extends Error {
@@ -415,4 +415,15 @@ export const settings = {
   update: (patch: { budget_credits_month?: number | null; defaults?: Partial<AdventureSetting>; music_lengths?: { normal_s?: number; fight_s?: number; success_s?: number } }) =>
     call<ServerSettings>("/api/settings", { method: "PATCH", body: JSON.stringify(patch) }),
   usage: () => call<Usage>("/api/usage"),
+};
+
+// ---------------------------------------------------------------- online play (live/online.ts)
+
+export interface LiveView { available: boolean; on: boolean; link?: string }
+export interface LivePass { url: string; token: string; room: string; identity: string }
+export const live = {
+  get: () => call<LiveView>("/api/live", {}),
+  /** Goes online; the link stays the one from before unless newLink. */
+  start: (newLink = false) => call<LiveView & { pass: LivePass }>("/api/live", { method: "POST", body: JSON.stringify({ new_link: newLink }) }),
+  stop: () => call<LiveView>("/api/live/stop", { method: "POST" }),
 };

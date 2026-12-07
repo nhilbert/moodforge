@@ -17,6 +17,8 @@ import "./ui/starlight.css";
 import { encodeWav } from "./audio/testtones";
 import { ConfirmHost } from "./ui/Confirm";
 import { SilenceControl } from "./ui/Silence";
+import { OnlineControl } from "./ui/Online";
+import { online } from "./live/online";
 import { overlayOpen, typingIn } from "./ui/keys";
 import { fetchLibraryFile, health, type Health } from "./store/server";
 import { SceneSync, type SyncStatus } from "./store/sceneSync";
@@ -24,6 +26,8 @@ import type { ComponentChildren } from "preact";
 
 const lib = new Library();
 const ctrl = new LiveController(lib);
+// Online play sends the session's sound once there is some: the engine exists from Start session.
+ctrl.subscribe(() => { if (ctrl.engineRef) online.attach(ctrl.engineRef); });
 // Files a browser only lists (from scenes synced from another device) are fetched from the server library.
 lib.fetcher = fetchLibraryFile;
 const sync = new SceneSync(lib);
@@ -101,7 +105,7 @@ function App() {
   const loaded = setup.scenes.length ? `${setup.scenes.length} scene${setup.scenes.length === 1 ? "" : "s"} loaded` : "No scenes loaded";
   const nav: NavSlot = (actions, sub) => (
     <Nav screen={screen} title={setup.scenes.length ? setup.name : "moodforge"} sub={sub ?? loaded} srv={srv} sync={syncStatus}
-      onNav={(s) => (s === "live" ? toLive() : setScreen(s))}>{screen !== "live" && <SilenceControl c={ctrl} onlyWhenStarted />}{actions}</Nav>
+      onNav={(s) => (s === "live" ? toLive() : setScreen(s))}><OnlineControl always={screen === "live"} />{screen !== "live" && <SilenceControl c={ctrl} onlyWhenStarted />}{actions}</Nav>
   );
   if (screen === "prep")
     return <PrepScreen lib={lib} setup={setup} save={save} nav={nav} onManual={() => setScreen("setup")} syncNow={() => sync.now()} leave={leave}

@@ -4,6 +4,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { DEFAULT_RATES, type CreditRates } from "@moodforge/domain";
+import { parseKeys, type LiveKitConfig } from "./live";
 
 export interface Config {
   host: string;
@@ -40,6 +41,8 @@ export interface Config {
   plannerBudgetUsdMonth: number;
   /** Built browser app to serve from /, if present (one origin in production). */
   webDist?: string;
+  /** Online play (LiveKit next to this server); undefined: off. */
+  livekit?: LiveKitConfig;
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
@@ -100,7 +103,22 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     budgetCreditsMonth: num("BUDGET_CREDITS_MONTH", 0),
     plannerBudgetUsdMonth: num("PLANNER_BUDGET_USD_MONTH", 0),
     webDist: webDist && existsSync(webDist) ? webDist : undefined,
+    livekit: livekitConfig(env),
   };
+}
+
+/** Online play needs both LIVEKIT_URL and LIVEKIT_KEYS; with neither it is off, with one of them it is a mistake. */
+function livekitConfig(env: NodeJS.ProcessEnv): LiveKitConfig | undefined {
+  const url = (env.LIVEKIT_URL || "").replace(/\/+$/, "");
+  const keys = env.LIVEKIT_KEYS || "";
+  if (!url && !keys) return undefined;
+  if (!url || !keys) throw new Error("Online play needs both LIVEKIT_URL and LIVEKIT_KEYS (or neither)");
+  if (!/^wss?:\/\//.test(url)) throw new Error("LIVEKIT_URL must start with ws:// or wss://");
+  const k = parseKeys(keys);
+  if (!k) throw new Error('LIVEKIT_KEYS must be one pair "key: secret"');
+  if (k.apiSecret.length < 32) throw new Error("The LiveKit secret in LIVEKIT_KEYS must be at least 32 characters");
+  const apiUrl = (env.LIVEKIT_API_URL || url.replace(/^ws/, "http")).replace(/\/+$/, "");
+  return { url, apiUrl, ...k };
 }
 
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;

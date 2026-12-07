@@ -99,6 +99,27 @@ PLANNER_RECORDING=<file>` it also replays a saved planner answer instead of call
 Keys on the live screen: `1`–`8` sounds, `N` `F` `S` normal / fight / success, `K` skip, `A` ambience tab,
 `Space` next scene, `Esc` silence (twice: hard stop).
 
+## Online play
+
+Players hear the session in their browser while everyone talks on Discord (or any voice chat). On the live screen,
+the tower button in the top bar opens **Online play**: **Go online**, then **Copy** the link and post it in Discord.
+Players open it, enter a name if they like, and press **Listen**. The sheet shows who is listening.
+
+- What players hear is the mix after **Silence** and before **Main**: Main is only your own volume (wear
+  headphones), Silence mutes the players too, and **Players' volume** in the sheet sets the stream's level.
+- The link stays the same from session to session, so it can sit pinned in the Discord channel. **New link…** makes
+  a new one and shuts out the old. **Go offline** ends the stream; players' pages wait and reconnect by themselves
+  when you go online again.
+- Going online on a second device takes the stream over; the first one shows that another device is sending.
+- Players need headphones too: Discord's echo cancelling does not know about the browser tab, so music from their
+  speakers would reach their microphone and come back to everyone.
+
+The audio runs through a LiveKit server next to the library server (128 kbit/s stereo, about 0.3 s behind you, in step
+with Discord's voices). The library server only hands out passes: yours can only send, players' can only
+listen, and only while you are online. Setup on the VPS: `~/apps-server/README.md`, "moodforge", "Online play".
+Locally it needs a LiveKit server and `LIVEKIT_URL` / `LIVEKIT_KEYS` in `.env` (see `.env.example`); without them
+the button does not show.
+
 ## Library server
 
 `apps/server` (Node + TypeScript, SQLite index, files behind an object-storage interface):
