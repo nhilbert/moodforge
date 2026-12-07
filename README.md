@@ -201,6 +201,7 @@ apps/web/          browser app: Vite + Preact + TypeScript
   src/ui/          Nav (top bar), PrepScreen (Adventure tab), ScenesScreen (Scenes tab), SettingsScreen,
                    LiveScreen (Stage revision 4), Problem (error banner), FileDrop (drop places for own files)
   e2e/smoke.mjs    headless browser check of the engine through bus meters
+  e2e/online.mjs   online play end to end: the app goes online, players listen, through a real LiveKit
 apps/server/        library server: API, generation queue, ElevenLabs adapter, storage (local, S3), adventures
   src/planner/     LLM port: prompt + JSON schema, Anthropic adapter, recorded adapter
   src/store/       ObjectStore interface + local and S3 adapters
@@ -216,6 +217,7 @@ packages/domain/   shared types, balance triangle, selection scoring, transition
 npm test             # domain and server tests (vitest; no network, no credits)
 npm run typecheck
 npm run build && npm run e2e   # needs Playwright with Chromium installed
+npm run e2e:online             # after the build; also needs Docker (starts its own LiveKit and server)
 ```
 
 S3 backend tests run against an S3-compatible test server when `S3_TEST_ENDPOINT` is set:
