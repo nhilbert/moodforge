@@ -12,7 +12,7 @@ import { keepAwake } from "./live/keepAwake";
 import { LiveScreen } from "./ui/LiveScreen";
 import { ScenesScreen } from "./ui/ScenesScreen";
 import { leaveScenes } from "./ui/leave";
-import { PrepScreen } from "./ui/PrepScreen";
+import { PrepScreen } from "./ui/prep/PrepScreen";
 import { SettingsScreen } from "./ui/SettingsScreen";
 import { LibraryScreen } from "./ui/LibraryScreen";
 import { Nav, type Screen } from "./ui/Nav";
