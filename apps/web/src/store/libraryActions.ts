@@ -6,7 +6,7 @@
 import { addToScene, guessCategory, takeFromScene, type Asset, type AssetKind, type ScenePlace } from "@moodforge/domain";
 import { planId, type Setup } from "./db";
 import type { Library } from "./library";
-import { groupOf, type Entry } from "./libraryView";
+import { groupOf, usage, type Entry } from "./libraryView";
 import { planMusic, PLAN_NOT_UPDATED } from "./planMusic";
 import { download, labelServerCopy, shareWithServer } from "./server";
 import { setupStore } from "./setupStore";
@@ -49,7 +49,7 @@ export function libraryActions({ lib, setup, used, online, onServer, onDeleted, 
     if (!(await mayDelete(e, scenes, onKey))) return;
     try {
       if (e.local) {
-        await takeOut(e.local, scenes.length > 0);
+        await takeOut(e.local);
         await lib.remove(e.local.id);
       }
       const sha = e.server?.sha256 ?? e.local?.sha256;
@@ -60,12 +60,14 @@ export function libraryActions({ lib, setup, used, online, onServer, onDeleted, 
     } catch (x) { onError(x); }
   };
   /** Takes a file out of every scene; in an adventure the plan forgets the track too, or the next build of the scenes brings it back. */
-  const takeOut = async (local: Asset, inScenes: boolean) => {
+  const takeOut = async (local: Asset) => {
     const id = local.id;
-    for (const sc of setup.scenes) for (const sl of sc.slots) {
-      if (sl.pins.includes(id) || sl.opener === id) void planMusic(lib, planId(setup), sc.id, sl.state, { remove: [local] }).catch(planFailed);
+    // The scenes as they are stored by now: a sync or another tab may have used the file while the question was open.
+    const now = (await setupStore.get()) ?? setup;
+    for (const sc of now.scenes) for (const sl of sc.slots) {
+      if (sl.pins.includes(id) || sl.opener === id) void planMusic(lib, planId(now), sc.id, sl.state, { remove: [local] }).catch(planFailed);
     }
-    if (inScenes) await setupStore.update((s) => { for (const sc of s.scenes) takeFromScene(sc, id); });
+    if (usage(now.scenes).has(id)) await setupStore.update((s) => { for (const sc of s.scenes) takeFromScene(sc, id); });
   };
   /** Frees the room a file takes here; the server library keeps it. */
   const removeHere = async (e: Entry) => { try { await lib.removeHere(e.local!.id); } catch (x) { onError(x); } };
@@ -105,7 +107,7 @@ export function libraryActions({ lib, setup, used, online, onServer, onDeleted, 
     if (!music && !a.category) patch.category = guessCategory(a.description ?? a.title, kind);
     if (music && !a.vocals) patch.vocals = "none";
     if (kind === "ambience_bed" && a.loop === undefined) patch.loop = true; // as an upload as background is taken
-    try { if (moves && e.local && scenes.length) await takeOut(e.local, true); } catch (x) { onError(x); return false; }
+    try { if (moves && e.local) await takeOut(e.local); } catch (x) { onError(x); return false; }
     await label(e, patch);
     return true;
   };

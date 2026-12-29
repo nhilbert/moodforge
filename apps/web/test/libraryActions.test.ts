@@ -103,6 +103,15 @@ describe("deleting a file that scenes use", () => {
   });
 });
 
+describe("a scene that starts to use the file while the question is open", () => {
+  it("loses it as well", async () => {
+    const p = await page({}, false);
+    p.mayDelete.mockImplementation(async () => { await p.setupStore.update((s) => { s.scenes[0].pads[0].asset_id = p.song.id; }); return true; });
+    await p.act.remove(p.entry());
+    expect(await p.inUse()).toBe(false);
+  });
+});
+
 describe("restoring a deleted file", () => {
   it("moves it from the deleted files back to the library", async () => {
     const p = await page({}, false);

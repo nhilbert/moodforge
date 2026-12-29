@@ -52,7 +52,7 @@ export function LibraryScreen({ lib, setup, srv }: {
   const counts = { all: entries.length, browser: entries.filter((e) => e.local).length, serverOnly: entries.filter((e) => !e.local).length };
 
   const act = libraryActions({
-    lib, setup, used, online: !!srv, onError: setErr, mayDelete: askDelete, mayRefile: askRefile,
+    lib, setup, used, online: !!srv, onError: setErr, mayDelete: (e, scenes, onKey) => askDelete(e, scenes, onKey, !!srv), mayRefile: askRefile,
     onServer: (change) => setServer((l) => l && change(l)),
     onDeleted: (change) => setDeleted((l) => l && change(l)),
   });
