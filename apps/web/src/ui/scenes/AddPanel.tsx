@@ -7,12 +7,13 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import { newPart, type AmbienceElement, type Asset, type AssetKind, type GameState } from "@moodforge/domain";
 import { ACCEPT } from "../../store/library";
 import type { Fetched } from "../../store/server";
-import { ensureLocal, matchesQuery, serverLibrary, titleStem, variantSets, wholeLibrary, type Found } from "../../store/variants";
+import { ensureLocal, serverLibrary, titleStem, wholeLibrary, type Found } from "../../store/variants";
 import { DropZone } from "../FileDrop";
 import { length } from "../format";
 import { GenerateButton } from "../Generate";
 import { Problem } from "../Problem";
 import type { Ctx } from "./ctx";
+import { offers } from "./librarySearch";
 import { MUSIC_KINDS } from "./music";
 
 function FilePick({ label, multiple = true, onFiles }: { label: string; multiple?: boolean; onFiles: (f: File[]) => void }) {
@@ -22,8 +23,6 @@ function FilePick({ label, multiple = true, onFiles }: { label: string; multiple
     </span>
   );
 }
-
-const words = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
 
 export function AddPart({ c, bedId }: { c: Ctx; bedId: string }) {
   const [type, setType] = useState<AmbienceElement["type"]>("continuous");
@@ -73,16 +72,8 @@ export function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind,
   }, [!!c.srv, kinds.join()]);
   // The scene's mood counts as context, so tracks tagged with it rank first.
   const context = `${c.sc.name} ${c.sc.summary} ${title} ${c.sc.default_mood}`;
-  const { sets, there } = useMemo(() => {
-    const ctx = words(context);
-    const text = (a: Asset) => [a.title, a.description ?? "", ...(a.tags ?? []), ...(a.moods ?? []), a.category ?? ""].join(" ").toLowerCase();
-    const found = wholeLibrary(c.lib, serverLib, kinds).filter((f) => matchesQuery(f.asset, q));
-    // What is in the scene already is no choice here: counted, not listed.
-    const free = found.filter((f) => !(f.local && inScene.includes(f.local.id)));
-    const score = (f: Found) => [...words(text(f.asset))].filter((w) => ctx.has(w)).length;
-    free.sort((x, y) => score(y) - score(x) || x.asset.title.localeCompare(y.asset.title, undefined, { numeric: true }));
-    return { sets: variantSets(free), there: found.length - free.length };
-  }, [c.lib.size, serverLib, q, kinds.join(), context, inScene.join()]);
+  const { sets, there } = useMemo(() => offers(wholeLibrary(c.lib, serverLib, kinds), { q, context, inScene }),
+    [c.lib.size, serverLib, q, kinds.join(), context, inScene.join()]);
   const SHOWN = 6;
   const shown = all ? sets.slice(0, 60) : sets.slice(0, SHOWN);
   const meta = (a: Asset, f: Found) => [
