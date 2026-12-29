@@ -82,6 +82,10 @@ flowchart LR
   - Library choice: Tone.js was recommended in the foundations report for scheduling and crossfades. Plain Web Audio
     covers gain ramps and buffer playback with less to learn; Tone.js earns its place only if the ambience scheduler
     gets complex. Decide at implementation.
+- **Live session** (`live/controller.ts`): what the screens call and draw. It starts the session, changes the scene and
+  answers for Silence, the hard stop and interruptions. Its parts know it only as `LiveHost` (`live/host.ts`), so none
+  imports it back: `music.ts` (changes of track, states) with `selection.ts` (what plays next), `ambience.ts`, `pads.ts`,
+  `sceneMusic.ts` (thumbs, order, takes), `sceneSaves.ts` (storing changes) and `session.ts` (what a reload keeps).
 - **Local store**: IndexedDB for metadata, LiveState and offline-queued feedback and play events; OPFS (Origin Private
   File System) for audio files of prepared sessions. `navigator.storage.persist()` on first start, result visible in
   settings.
