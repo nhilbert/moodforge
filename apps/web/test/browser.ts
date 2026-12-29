@@ -32,6 +32,10 @@ export function use(b: Browser) {
   (globalThis as { localStorage: Storage }).localStorage = b.ls;
 }
 
+/** Tabs opened so far: a sync they still had due would run in the next test, against its server. */
+const open = new Set<{ stop(): void; request(ms?: number): void }>();
+const closeTabs = () => { for (const s of open) { s.stop(); s.request = () => undefined; } open.clear(); };
+
 /** Opens a tab: fresh modules on the browser's stored data. */
 export async function tab(b: Browser) {
   use(b);
@@ -46,6 +50,7 @@ export async function tab(b: Browser) {
   await lib.load();
   lib.fetcher = server.fetchLibraryFile;
   const sync = new SceneSync(lib);
+  open.add(sync);
   const ctrl = new LiveController(lib);
   setupStore.subscribe((s) => ctrl.takeScenes(s.scenes));
   const stored = await setupStore.get();
@@ -69,6 +74,7 @@ export class FakeServer {
   count(re: RegExp) { return this.log.filter((l) => re.test(l)).length; }
 
   install() {
+    closeTabs();
     globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
       const url = String(input), m = init.method ?? "GET";
       this.log.push(`${m} ${url}`);
