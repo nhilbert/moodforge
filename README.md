@@ -32,11 +32,12 @@ git-ignored, so keys stay on your machine. `.env.example` lists every setting wi
 ELEVENLABS_API_KEY=sk_...                # ElevenLabs → Developers → API keys
 ANTHROPIC_API_KEY=sk-ant-...             # planner; console.anthropic.com → API keys
 BUDGET_CREDITS_MONTH=60000               # monthly ceiling; the app can only set it lower. 0 = none
+PLANNER_BUDGET_USD_MONTH=20              # monthly ceiling for the planner's model, in US dollars. 0 = none
 ```
 
 Claude Code may show a note that it does not use `ANTHROPIC_API_KEY` for its own login; that is expected.
 Restart `npm run server` after changing `.env`. The server never prints keys. An `apps/server/.env` works too and is
-read first; values already set in the shell win over both files.
+read first; values already set in the shell win over both files. A limit that is missing is named in a warning at start.
 
 First start opens the **prep view**:
 
@@ -140,9 +141,15 @@ the button does not show.
 - **Queue.** Jobs persist in SQLite. Queued jobs survive a restart; a take that was being made when the server
   stopped is not made again on its own (ElevenLabs may have charged it): it fails, is booked at its estimate, and
   can be asked for again. Only one server may use a data folder. Music runs at most two at a time (Creator plan), sound
-  effects in their own lane. Rate limits and provider errors are retried.
+  effects in their own lane. When ElevenLabs answers "too many requests", that lane waits as long as it asks (or 5 s to
+  a minute) without using up tries, and gives up after 15 minutes. A waiting take is made from its plan line as it is
+  then: changing the line's description changes it.
+- **Nothing paid is lost.** A finished take is written to `DATA_DIR/spool` before it is stored. While storage, the
+  database or the disk (less than 64 MB free) cannot take one, no new take is made; what is finished is stored as soon
+  as it works again, also after a restart. Settings and `GET /api/settings` (`server.queue`) say why generation waits.
 - **Cost.** Sound effects report their credits; music cost is estimated (`XI_MUSIC_CREDITS_PER_MIN`) and marked as an
-  estimate. `GET /api/usage` sums the month, including takes that were delivered but could not be stored. The monthly
+  estimate. `GET /api/usage` sums the month, including takes that never arrived and may have been charged
+  (`unclear`, booked at their estimate). The monthly
   cap is checked when a request comes in and again before each call to ElevenLabs, so queued jobs stop once it is
   reached. `BUDGET_CREDITS_MONTH` is a ceiling: the settings page can set a lower cap, not a higher one or none.
 - **Stop.** Takes that wait in the queue can be cancelled (Prep: Stop next to the progress; removing a line cancels
@@ -159,6 +166,11 @@ the button does not show.
 - **Storage.** `STORAGE=local` keeps files in `apps/server/data/objects` (git-ignored). `STORAGE=s3` keeps them in a
   private S3 bucket (eu-central-1) and backs up the index there; setup, key rights and moving existing files:
   [docs/s3-setup.md](docs/s3-setup.md). Either way the browser downloads through the server by signed, expiring links.
+- **Backup of the index.** A minute after a change (ten at the latest while changes go on) and once a day, next to the
+  audio files, with a copy per day. `npm run restore -w @moodforge/server -- --list` shows them; without `--list` it
+  restores one (`--day=YYYY-MM-DD`) and moves the present index aside. `GET /api/health` says `backup_late` when none
+  got through for a day; Settings says why. An update that changes the database's structure leaves a copy from before
+  it (`moodforge.sqlite.structure-N`).
 
 API (JSON; `Authorization: Bearer $MOODFORGE_TOKEN` when a token is set):
 
@@ -170,6 +182,7 @@ API (JSON; `Authorization: Bearer $MOODFORGE_TOKEN` when a token is set):
 | `POST /api/plays`, `GET /api/decisions` | Play log from the browser (`{plays: [{sha256, session_id, at}]}`); reuse decisions |
 | `GET /api/requests/:id`, `GET /api/groups/:id` | Status, jobs, finished assets (poll about once a second) |
 | `POST /api/requests/:id/takes` | One more take |
+| `GET /api/scenes/:adventure/versions`, `GET …/versions/:v`, `POST …/versions/:v/restore` | The last 20 saved versions of an adventure's scenes; restoring one saves it as the newest |
 | `GET /api/assets`, `POST /api/assets?kind=…&filename=…` | Library list (`?kind=`, `?status=`; `?sha256=` lists the file with that content, or nothing); import your own file (raw body; a file the library has is not stored twice) |
 | `GET /api/assets/:id/url` | Time-limited download URL |
 | `GET /api/usage`, `GET /api/jobs` | Credits this month (and the planner's cost in dollars), job list |
@@ -180,11 +193,16 @@ Prep view (adventures):
 | --- | --- |
 | `POST /api/adventures?filename=…` | Upload PDF or text (raw body); extracts pages, drops running headers |
 | `GET /api/adventures`, `GET/PATCH /api/adventures/:id` | List; plan with per-item credits, progress and assets; name and setting |
+| `GET /api/adventures/:id/progress` | State of planning and of the ordered lines only: small, for polling |
 | `POST /api/adventures/:id/plan` | Start the planner (background; poll the adventure) |
 | `PATCH /api/adventures/:id/items/:item` | Status, description, remove |
-| `POST /api/adventures/:id/generate` | Generate the given items (`{"items":[…]}`) or everything needed; checks the budget first |
+| `POST /api/adventures/:id/generate` | Generate the given items (`{"items":[…]}`) or everything needed; checks the budget first. Fight music named here that lacks only its opener (`opener_credits`) gets the opener alone |
 | `POST /api/adventures/:id/items/:item/takes` | One more take (from the line as it is now; refused while one is being made) |
 | `POST /api/adventures/:id/cancel`, `POST /api/groups/:id/cancel` | Cancel takes that wait in the queue |
+
+The four calls that order sounds (`/api/requests`, `/api/requests/:id/takes`, `/api/adventures/:id/generate`,
+`/api/adventures/:id/items/:item/takes`) take an optional `request_key` in their JSON body (8 to 64 letters, digits, `-`
+or `_`; one per click). The same call with the same key again, after an answer that got lost, orders nothing new.
 
 Example: `curl -s localhost:8787/api/requests -H 'content-type: application/json' -d '{"kind":"fx","description":"heavy wooden door slams"}'`
 
