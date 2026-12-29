@@ -20,6 +20,7 @@ import { SilenceControl } from "./Silence";
 import { overlayOpen, typingIn } from "./keys";
 import type { NavSlot } from "./types";
 import { VOCALS_LABEL } from "./labels";
+import { OnlineResume } from "./Online";
 
 const fmt = (s: number) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const fmtH = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
@@ -186,9 +187,9 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
         </div>
 
         {/* Phone and tablet: three pages to swipe; desktop: the pages are the side columns and the balance */}
-        <div class="pagetabs" role="tablist">
+        <div class="pagetabs" role="group" aria-label="Show">
           {PAGES.map((name, i) => (
-            <button key={name} role="tab" aria-selected={page === i} class={page === i ? "on" : ""} onClick={() => showPage(i)}>
+            <button key={name} aria-pressed={page === i} class={page === i ? "on" : ""} onClick={() => showPage(i)}>
               {name}{i === 0 && scape ? <small> {scape.elements.filter((e) => c.elementOn(e)).length}/{scape.elements.length}</small> : null}
             </button>
           ))}
@@ -228,7 +229,8 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
           <h3>{sc.name}</h3>
           <p>The browser plays sound only after a click. Starting fades in the scene's music and ambience.</p>
           <SoundsHere lib={c.lib} scenes={c.scenes} />
-          <button class="big" data-testid="start" onClick={() => void c.start()}>Start session</button>
+          <button class="big" data-testid="start" onClick={() => void c.start()}>{c.interruptedJustNow ? "Continue session" : "Start session"}</button>
+          <OnlineResume />
           {c.sessionChanges && (
             <p class="keys">Ambience parts you switched earlier in this session stay as you left them. <button class="lnk" onClick={() => c.forgetSession()}>New session: as the scenes have it</button></p>
           )}
@@ -473,7 +475,7 @@ function MoodSeg({ c, open, setOpen }: { c: LiveController; open: boolean; setOp
     : here;
   const behind = here.filter((m) => !shown.includes(m));
   const chip = (m: string, measure = false) => (
-    <button key={m} {...(measure ? { "data-m": m, tabIndex: -1 } : { role: "radio", "aria-checked": m === c.s.mood, onClick: () => pick(m) })}
+    <button key={m} {...(measure ? { "data-m": m, tabIndex: -1 } : { "aria-pressed": m === c.s.mood, onClick: () => pick(m) })}
       class={`${m === c.s.mood ? "on" : ""} ${count.has(m) ? "" : "none"}`} style={{ "--mc": DEFAULT_MOODS[m] }}
       title={count.has(m) ? `${count.get(m)} track${count.get(m) === 1 ? "" : "s"} here` : "No music for this mood here"}>
       <span class="mdot" />{m}
@@ -482,8 +484,8 @@ function MoodSeg({ c, open, setOpen }: { c: LiveController; open: boolean; setOp
   return (
     <>
       <div class="moodrow" ref={row}>
-        <div class="moodseg" role="radiogroup" aria-label="Mood">{shown.map((m) => chip(m))}</div>
-        {(behind.length > 0 || none.length > 0) && <button class="moodmore" ref={more} aria-expanded={open} onClick={() => setOpen(!open)} title="Other moods" aria-label="Other moods">More ▾</button>}
+        <div class="moodseg" role="group" aria-label="Mood">{shown.map((m) => chip(m))}</div>
+        {(behind.length > 0 || none.length > 0) && <button class="moodmore" ref={more} aria-expanded={open} onClick={() => setOpen(!open)} title="Other moods" aria-label="More moods">More ▾</button>}
         <div class="ms-measure" aria-hidden="true">
           <div class="moodseg">{here.map((m) => chip(m, true))}</div>
           <button class="moodmore" tabIndex={-1}>More ▾</button>

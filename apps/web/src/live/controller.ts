@@ -312,6 +312,8 @@ export class LiveController {
   elementLevel(el: AmbienceElement) { return this.ambience.elementLevel(el); }
   get partsChanged() { return this.ambience.partsChanged; }
   get sessionChanges() { return this.ambience.sessionChanges; }
+  /** Sound played here minutes ago, and this page has not started yet: it was reloaded in the middle of a session. */
+  get interruptedJustNow() { return !this.t.started && this.now() - (this.s.activeAt ?? 0) < 10 * 60_000; }
   resetParts() { this.ambience.resetParts(); }
   forgetSession() { this.ambience.forgetSession(); }
   toggleElement(id: string) { return this.ambience.toggleElement(id); }

@@ -36,6 +36,17 @@ export function OnlineControl({ always = false }: { /** Live screen: also while 
   );
 }
 
+/**
+ * Before the session starts: the players' link is live, but nothing sends. After a reload in the
+ * middle of a session players would hear nothing until the GM thinks of the sheet.
+ */
+export function OnlineResume() {
+  const [, force] = useState(0);
+  useEffect(() => online.subscribe(() => force((n) => n + 1)), []);
+  if (online.state !== "elsewhere") return null;
+  return <p class="keys">The players' link is live, and this device does not send to it. <button class="lnk" onClick={() => void online.start()}>Send from here</button></p>;
+}
+
 /** The stream broke off: the GM cannot hear that, so every tab says it until players hear the session again. */
 export function OnlineLost() {
   const [, force] = useState(0);

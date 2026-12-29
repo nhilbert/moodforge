@@ -48,7 +48,7 @@ try {
   ctx.on("page", (p) => p.on("websocket", (w) => sockets.push(w.url())));
   /** A press in the first moment after a question opens does not count (ui/Confirm.tsx). */
   const confirm = async (name) => { const b = page.getByRole("dialog").getByRole("button", { name, exact: true }); await b.waitFor(); await page.waitForTimeout(600); await b.click(); };
-  const tab = (name) => page.getByRole("tab", { name }).click();
+  const tab = (name) => page.locator(".nav .tabs").getByRole("button", { name, exact: true }).click();
 
   // The policy does report: without this a silent browser would look like a clean app.
   await page.goto(`${BASE}/`);

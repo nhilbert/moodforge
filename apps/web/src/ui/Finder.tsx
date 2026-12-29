@@ -14,7 +14,7 @@ import { useEffect, useState } from "preact/hooks";
 import { lengthInText, newPart, type AmbienceElement, type Asset, type AssetKind, type PlanItem, type Scene } from "@moodforge/domain";
 import { ensureLocal, matchesQuery, serverLibrary, variantSets, wholeLibrary, type VariantSet } from "../store/variants";
 import type { LiveController, Target } from "../live/controller";
-import { adventures as api, download, preview, requestAndFetch, type AdventureView } from "../store/server";
+import { adventures as api, download, poll, preview, requestAndFetch, type AdventureView } from "../store/server";
 import { codeOf } from "../store/errors";
 import { ask } from "./Confirm";
 import { costLines } from "./budget";
@@ -264,7 +264,7 @@ async function waitForItem(advId: string, itemId: string, progress: (t: string) 
   const t0 = Date.now();
   while (Date.now() - t0 < 10 * 60_000) {
     await new Promise((r) => setTimeout(r, 1500));
-    const x = (await api.get(advId)).extras[itemId];
+    const x = (await poll(() => api.get(advId), progress)).extras[itemId];
     const p = x?.progress;
     if (p?.state === "failed" && !x.assets.length) throw new Error(p.error ?? "Generation failed.");
     if (x?.assets.length && (!p || p.state === "ready")) return x.assets;

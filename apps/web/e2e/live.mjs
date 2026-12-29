@@ -29,7 +29,7 @@ async function open() {
   page.on("pageerror", (e) => check("no page error", false, e.message));
   page.on("dialog", (d) => { if (d.type() === "beforeunload") leaving.asked++; void d.accept(); });
   await page.goto(START);
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByText("Build test-tone demo").click();
   await page.waitForFunction(() => window.moodforge.ctrl.scenes.length === 3, null, { timeout: 120_000 });
   return { ctx, page, leaving, ev: (f, a) => page.evaluate(f, a) };
@@ -39,7 +39,7 @@ async function open() {
 async function session(page) {
   await page.goto(START);
   await page.waitForFunction(() => window.moodforge?.ctrl.scenes.length === 3);
-  await page.getByRole("tab", { name: "Play" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Play", exact: true }).click();
   await page.getByTestId("start").click();
   await sleep(1500);
 }
@@ -82,10 +82,10 @@ test("occasional sounds do not pile up while the device holds the sound", async 
 
 test("on another tab the screen stays on, and the ambience does not restart on return", async (name, { page, ctx, ev, leaving }) => {
   await ev(() => { window.scape = moodforge.ctrl.engineRef.soundscape; });
-  await page.getByRole("tab", { name: "Library" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Library", exact: true }).click();
   await sleep(500);
   const locks = await ev(() => window.locks.map((l) => !!l.released));
-  await page.getByRole("tab", { name: "Play" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Play", exact: true }).click();
   await sleep(500);
   check(name, locks.length === 1 && !locks[0] && (await ev(() => window.scape === moodforge.ctrl.engineRef.soundscape)), { locks });
 });

@@ -23,9 +23,9 @@ export function PlaceBar({ c }: { c: LiveController }) {
   return (
     <div class="placebar">
       <button class="pb-step" aria-label="Previous place" disabled={idx <= 0} onClick={() => go(idx - 1)}>◀</button>
-      <div class="pb-strip" ref={strip} role="tablist" aria-label="Places">
+      <div class="pb-strip" ref={strip} role="group" aria-label="Places">
         {c.scenes.map((x, i) => (
-          <button key={x.id} role="tab" aria-selected={i === idx} class={`pb-place ${i === idx ? "on" : ""} ${routes.has(x.id) ? "way" : ""}`} onClick={() => go(i)}>
+          <button key={x.id} aria-current={i === idx ? "true" : undefined} class={`pb-place ${i === idx ? "on" : ""} ${routes.has(x.id) ? "way" : ""}`} onClick={() => go(i)}>
             <span>{label(i)}</span><b>{x.name}{routes.has(x.id) ? " →" : ""}</b>
           </button>
         ))}

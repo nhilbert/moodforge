@@ -104,6 +104,13 @@ export function Tour({ steps, onNav, onClose }: { steps: TourStep[]; onNav: (s: 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); close(); }
+      else if (e.key === "Tab") {
+        // Round the card's own buttons: the app behind it cannot be used while the tour runs.
+        const all = [...(cardRef.current?.querySelectorAll<HTMLElement>("button, a[href]") ?? [])];
+        const at = all.indexOf(document.activeElement as HTMLElement);
+        e.preventDefault();
+        all[(at + (e.shiftKey ? -1 : 1) + all.length) % all.length]?.focus();
+      }
       // Enter presses the button that has the focus (Back, Skip); without one it goes on.
       else if (e.key === "ArrowRight" || (e.key === "Enter" && !(e.target as HTMLElement).closest?.("button"))) { e.preventDefault(); next(); }
       else if (e.key === "ArrowLeft") { e.preventDefault(); back(); }

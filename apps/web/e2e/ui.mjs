@@ -36,7 +36,7 @@ async function laptop({ browser, check, url }) {
   check("tour: the Settings step points at the test-tone demo", onDemo);
   await page.keyboard.press("Escape");
 
-  const tab = (name) => page.getByRole("tab", { name, exact: true }).click();
+  const tab = (name) => page.locator(".nav .tabs").getByRole("button", { name, exact: true }).click();
   await tab("Settings");
   await page.getByText("Build test-tone demo").click();
   await page.waitForFunction(() => window.moodforge?.ctrl.scenes.length === 3, null, { timeout: 90_000 });

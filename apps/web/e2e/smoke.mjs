@@ -30,7 +30,7 @@ async function open() {
   check("the first start shows the tour", await tourCard.waitFor({ timeout: 5000 }).then(() => true, () => false));
   await page.getByRole("button", { name: "Skip the tour" }).click();
   // An empty browser opens the Adventure tab; the test-tone demo is under Settings.
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByText("Build test-tone demo").click();
   await page.getByText(/Rendering test tones… 100%/).waitFor({ state: "detached", timeout: 120_000 }).catch(() => {});
   await page.waitForFunction(() => window.moodforge.ctrl.scenes.length === 3, null, { timeout: 120_000 });
@@ -54,9 +54,9 @@ async function open() {
 async function playing() {
   const { page, rms, title } = await open();
   await page.screenshot({ path: path.join(out, "setup.png"), fullPage: true });
-  await page.getByRole("tab", { name: "Scenes" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Scenes", exact: true }).click();
   await page.screenshot({ path: path.join(out, "scenes.png"), fullPage: true });
-  await page.getByRole("tab", { name: "Play" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Play", exact: true }).click();
   const counted = page.getByTestId("sounds-here");
   await counted.waitFor({ timeout: 5000 }).catch(() => undefined);
   check("before the start: every sound is in this browser", /^All \d+ sounds are in this browser/.test(await counted.textContent().catch(() => "")), await counted.textContent().catch(() => "nothing shown"));
@@ -138,7 +138,7 @@ async function playing() {
 async function around() {
   const { page, rms } = await open();
   let r;
-  await page.getByRole("tab", { name: "Play" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Play", exact: true }).click();
   await page.getByTestId("start").click();
   await sleep(2000);
   // Scene change with Space, after switching to another place's bed by hand
@@ -231,7 +231,7 @@ async function around() {
   await page.keyboard.press("ArrowUp");
   check("the arrow keys move the focused triangle", w0 !== (await page.evaluate(() => window.moodforge.ctrl.s.weights.join())));
   await page.keyboard.press("n");
-  const more = page.getByRole("button", { name: "Other moods" });
+  const more = page.getByRole("button", { name: "More moods" });
   if (await more.count()) {
     await more.click();
     await sleep(200);
@@ -240,9 +240,9 @@ async function around() {
     check("Esc closes the mood menu and does not silence",
       (await page.locator(".moodmenu").count()) === 0 && (await page.evaluate(() => window.moodforge.ctrl.t.silenced)) === 0);
   }
-  await page.getByRole("tab", { name: "Library" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Library", exact: true }).click();
   await sleep(1200);
-  await page.getByRole("tab", { name: "Play" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Play", exact: true }).click();
   const clock = await page.locator(".nav .ttl").textContent();
   check("the session clock goes on across tabs", !/0:00:0[0-2]$/.test(clock), clock);
 

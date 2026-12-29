@@ -74,12 +74,12 @@ function BackgroundMenu({ c, sc, close }: { c: LiveController; sc: Scene; close:
   ];
   const cur = c.s.soundscapeId ?? c.soundscape()?.id;
   return (
-    <div class="amb-menu" role="menu" ref={ref}>
+    <div class="amb-menu" data-overlay role="group" aria-label="Backgrounds" ref={ref}>
       {groups.filter(([, list]) => list.some((x) => x.soundscapes.length)).map(([title, list]) => (
         <div key={title}>
           <h6>{title}</h6>
           {list.flatMap((scene) => scene.soundscapes.map((b) => (
-            <button key={b.id} role="menuitem" class={b.id === cur ? "on" : ""} onClick={() => { close(); void c.switchSoundscape(scene.id, b.id); }}>
+            <button key={b.id} aria-current={b.id === cur ? "true" : undefined} class={b.id === cur ? "on" : ""} onClick={() => { close(); void c.switchSoundscape(scene.id, b.id); }}>
               {b.name}{scene.id !== sc.id && <small>{scene.name}</small>}
             </button>
           )))}

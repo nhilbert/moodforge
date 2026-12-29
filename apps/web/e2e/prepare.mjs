@@ -44,7 +44,7 @@ const scenesOf = (page) => page.evaluate(() => window.moodforge.ctrl.scenes.map(
 
 try {
   const a = await device();
-  await a.getByRole("tab", { name: "Adventure" }).click();
+  await a.locator(".nav .tabs").getByRole("button", { name: "Adventure", exact: true }).click();
   const pages = JSON.parse(readFileSync(path.join(fixtures, "mill-pages.json"), "utf8"));
   await a.locator("textarea").first().fill(pages.map((p) => (typeof p === "string" ? p : p.text)).join("\f"));
   await a.getByRole("button", { name: "Use pasted text" }).click();
@@ -67,7 +67,7 @@ try {
   check("the session plays the planned scenes", !!playing && first.length > 0, first);
 
   const b = await device();
-  await b.getByRole("tab", { name: "Adventure" }).click();
+  await b.locator(".nav .tabs").getByRole("button", { name: "Adventure", exact: true }).click();
   await b.getByRole("button", { name: /^Store \d+ in this browser/ }).click();
   await b.getByRole("button", { name: /^Open in Play/ }).click({ timeout: 30_000 });
   const second = await until(async () => { const s = await scenesOf(b); return s.length === first.length ? s : null; });
@@ -84,7 +84,7 @@ try {
   const stopped = await Promise.race([new Promise((r) => server.once("exit", () => r(true))), new Promise((r) => setTimeout(r, 15_000, false))]);
   check("the server stops cleanly", stopped, log.trim().split("\n").at(-1));
   await b.reload();
-  await b.getByRole("tab", { name: "Play" }).click();
+  await b.locator(".nav .tabs").getByRole("button", { name: "Play", exact: true }).click();
   await b.getByTestId("start").click();
   check("the second device plays without the server", !!(await until(() => b.evaluate(() => window.moodforge.ctrl.engineRef.rms("music") > -60 || window.moodforge.ctrl.engineRef.rms("ambience") > -60))));
 } catch (e) {

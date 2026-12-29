@@ -103,10 +103,10 @@ async function gmDevice() {
   const page = await ctx.newPage();
   page.on("pageerror", (e) => console.log("gm pageerror:", e.message));
   await page.goto(`${BASE}/`);
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByText("Build test-tone demo").click();
   await page.waitForFunction(() => window.moodforge.ctrl.scenes.length === 3, null, { timeout: 120_000 });
-  await page.getByRole("tab", { name: "Play" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Play", exact: true }).click();
   return page;
 }
 async function player(link, name) {
@@ -162,10 +162,10 @@ try {
   await gm.evaluate(() => window.moodforge.ctrl.resumeFromSilence());
   check("Resume reaches the player", !!(await hears(anna)), `meter ${(await meter(anna)).toFixed(0)}%`);
 
-  await gm.getByRole("tab", { name: "Library" }).click();
+  await gm.locator(".nav .tabs").getByRole("button", { name: "Library", exact: true }).click();
   await sleep(1500);
   check("the stream runs on while the GM is on another tab", (await meter(anna)) > 5 && (await gm.locator(".ic.online").count()) === 1, `meter ${(await meter(anna)).toFixed(0)}%`);
-  await gm.getByRole("tab", { name: "Play" }).click();
+  await gm.locator(".nav .tabs").getByRole("button", { name: "Play", exact: true }).click();
 
   // A new link shuts out the old one; the new one is heard (each connection sends its own copy of the track).
   await openSheet(gm);

@@ -3,6 +3,9 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0;height:100%}
+main{display:contents}
+/* For screen readers: the page's heading where the design has none. */
+.unseen{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 body{background:var(--b-bg);color:var(--b-fg);line-height:1.45;background-color:var(--b-bg);background-image:var(--sky);background-attachment:fixed;background-repeat:no-repeat;font-family:var(--f)}
 button{font:inherit;color:inherit;cursor:pointer}
 button:disabled{cursor:default;opacity:.5}

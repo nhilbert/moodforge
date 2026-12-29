@@ -19,7 +19,7 @@ import { KeptOnServer } from "./KeptOnServer";
 import { DraftInput, DraftTextarea } from "./Draft";
 import { Fragment } from "preact";
 import { FADE_DEFAULTS, FADE_RANGE, type LiveController } from "../live/controller";
-import { count } from "./format";
+import { count, mmss } from "./format";
 
 interface Props {
   lib: Library;
@@ -335,9 +335,8 @@ function ConnState({ c }: { c: Conn }) {
 
 /** One music length, typed as m:ss or seconds; saved when it changes and is in range. */
 function LengthRow({ id, label, secs, min, max, perMin, onSave }: { id: string; label: string; secs: number; min: number; max: number; perMin: number; onSave: (s: number) => void }) {
-  const show = (v: number) => `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`;
-  const [text, setText] = useState(show(secs));
-  useEffect(() => setText(show(secs)), [secs]);
+  const [text, setText] = useState(mmss(secs));
+  useEffect(() => setText(mmss(secs)), [secs]);
   const parse = (t: string): number | null => {
     const m = t.trim().match(/^(\d+):([0-5]?\d)$/);
     const v = m ? +m[1] * 60 + +m[2] : /^\d+$/.test(t.trim()) ? +t.trim() : NaN;
@@ -353,7 +352,7 @@ function LengthRow({ id, label, secs, min, max, perMin, onSave }: { id: string; 
           onInput={(e) => setText((e.target as HTMLInputElement).value)}
           onChange={() => { if (ok && v !== secs) onSave(v!); }} />
         <span>min:s</span>
-        <span class="hint">{ok ? `≈ ${Math.round((v! / 60) * perMin).toLocaleString("en")} credits per take` : `between ${show(min)} and ${show(max)}`}</span>
+        <span class="hint">{ok ? `≈ ${Math.round((v! / 60) * perMin).toLocaleString("en")} credits per take` : `between ${mmss(min)} and ${mmss(max)}`}</span>
       </dd>
     </>
   );

@@ -25,8 +25,9 @@ function offlineShell(): Plugin {
     apply: "build",
     enforce: "post",
     generateBundle(_options, bundle) {
-      // .woff is only the fallback of .woff2, which every browser this app supports reads.
-      const files = Object.keys(bundle).filter((f) => !f.endsWith(".woff") && !f.endsWith(".map") && f !== "index.html");
+      // .woff is only the fallback of .woff2, which every browser this app supports reads. Fonts for
+      // other scripts are fetched when a text needs them.
+      const files = Object.keys(bundle).filter((f) => !f.endsWith(".woff") && !/-(cyrillic|vietnamese)-/.test(f) && !f.endsWith(".map") && f !== "index.html");
       const shell = ["./", ...files, ...PUBLIC_FILES].map((f) => (f === "./" ? f : `./${f}`));
       // Names of built files carry their hash; the page and the files in public/ are told apart by what is in them.
       const contents = (f: string) => {

@@ -189,7 +189,7 @@ function App() {
     return <LiveScreen c={ctrl} nav={nav} adventureId={db.planId(setup)} online={!!srv} onSetup={() => setScreen("prep")} />;
   };
   // Keyed by the tab: another tab works although one broke.
-  return <><Boundary key={screen} c={ctrl} around={(page) => <>{nav()}{page}</>}><View view={view} /></Boundary>{tour}<LiveToast c={ctrl} live={screen === "live"} /><OnlineLost /></>;
+  return <><main>{(screen === "live" || screen === "prep" || screen === "setup") && <h1 class="unseen">{TAB_NAME[screen]}</h1>}<Boundary key={screen} c={ctrl} around={(page) => <>{nav()}{page}</>}><View view={view} /></Boundary></main>{tour}<LiveToast c={ctrl} live={screen === "live"} /><OnlineLost /></>;
 }
 
 /** For the browser's tab, its history and screen readers. */

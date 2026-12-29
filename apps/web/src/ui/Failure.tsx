@@ -88,8 +88,11 @@ export function Unexpected() {
   useEffect(() => {
     // Sounds that are stopped before they start, and the like, are no failures.
     const on = (e: PromiseRejectionEvent) => { if (e.reason instanceof Error && e.reason.name !== "AbortError" && e.reason.name !== "NotAllowedError") setMsg(e.reason.message); };
+    // A click that threw. What goes wrong in drawing a page has a page of its own (Boundary).
+    const thrown = (e: ErrorEvent) => { if (e.error instanceof Error) setMsg(e.error.message); };
     window.addEventListener("unhandledrejection", on);
-    return () => window.removeEventListener("unhandledrejection", on);
+    window.addEventListener("error", thrown);
+    return () => { window.removeEventListener("unhandledrejection", on); window.removeEventListener("error", thrown); };
   }, []);
   if (!msg) return null;
   return (

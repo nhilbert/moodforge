@@ -44,9 +44,9 @@ export function Nav({ screen, title, sub, srv, sync, onNav, children }: {
   const state = srv === undefined ? ["s-warn", "Checking server…"] : srv === null ? serverState() === "auth" ? ["s-bad", "Server refuses the token"] : serverState() === "signin" ? ["s-bad", "Sign-in expired: reload the page"] : ["s-bad", "Server offline"] : ["s-ok", "Server connected"];
   const go = (s: Screen) => { setMenu(false); onNav(s); };
   const tabs = (
-    <div class="tabs" role="tablist">
+    <div class="tabs">
       {TABS.map(([s, label, Ico]) => (
-        <button key={s} role="tab" data-tour={`tab-${s}`} aria-selected={screen === s} aria-label={label} class={`ic ${screen === s ? "on" : ""}`} onClick={() => go(s)}>
+        <button key={s} data-tour={`tab-${s}`} aria-current={screen === s ? "page" : undefined} aria-label={label} class={`ic ${screen === s ? "on" : ""}`} onClick={() => go(s)}>
           <Ico size={19} strokeWidth={1.6} aria-hidden /><span class="tip" aria-hidden="true">{label}</span>
         </button>
       ))}
@@ -66,13 +66,13 @@ export function Nav({ screen, title, sub, srv, sync, onNav, children }: {
         )}
         {children}
         {/* Help: opens on the page about the screen it was pressed on (ui/HelpScreen.tsx). Stays in the bar on a phone. */}
-        <button class={`ic help ${screen === "help" ? "on" : ""}`} data-tour="help" aria-label="Help" onClick={() => go("help")}>
+        <button class={`ic help ${screen === "help" ? "on" : ""}`} data-tour="help" aria-label="Help" aria-current={screen === "help" ? "page" : undefined} onClick={() => go("help")}>
           <CircleQuestionMark size={19} strokeWidth={1.6} aria-hidden /><span class="tip" aria-hidden="true">Help · ?</span>
         </button>
         <button class={`ic srv ${state[0]}`} aria-label={`${state[1]}: server settings`} onClick={() => go("settings")}><span class="dot" /><span class="tip" aria-hidden="true">{state[1]}</span></button>
       </div>
       {menu && (
-        <div class="nav-menu" role="menu">
+        <div class="nav-menu" data-overlay>
           {tabs}
           <button class={`pill btn ${state[0]}`} onClick={() => go("settings")}><span class="dot" />{state[1]}</button>
         </div>

@@ -80,9 +80,9 @@ async function offlineStart({ browser, check, target }) {
     // Another tab: what one changes the other shows.
     const other = await ctx.newPage();
     await other.goto(url);
-    await other.getByRole("tab", { name: "Scenes" }).click();
+    await other.locator(".nav .tabs").getByRole("button", { name: "Scenes", exact: true }).click();
     await page.goto(url);
-    await page.getByRole("tab", { name: "Scenes" }).click();
+    await page.locator(".nav .tabs").getByRole("button", { name: "Scenes", exact: true }).click();
     await page.locator("#advname").fill("Renamed next door");
     await page.locator("#advname").press("Enter");
     check("a change in one tab shows in the other", await other.waitForFunction(() => document.querySelector("#advname")?.value === "Renamed next door", null, { timeout: 5000 }).then(() => true, () => false));
