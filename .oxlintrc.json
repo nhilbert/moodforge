@@ -1,0 +1,8 @@
+{
+  "plugins": ["typescript", "react"],
+  "categories": { "correctness": "off" },
+  "rules": {
+    "typescript/no-floating-promises": "error"
+  },
+  "overrides": [{ "files": ["**/*.tsx", "apps/web/src/ui/**/*.ts"], "rules": { "react/rules-of-hooks": "error" } }]
+}
