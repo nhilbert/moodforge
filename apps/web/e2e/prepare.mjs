@@ -72,10 +72,12 @@ try {
   await b.getByRole("button", { name: /^Open live screen/ }).click({ timeout: 30_000 });
   const second = await until(async () => { const s = await scenesOf(b); return s.length === first.length ? s : null; });
   check("a second device gets the same scenes and files", JSON.stringify(second) === JSON.stringify(first), second);
-  await b.evaluate(async () => { const c = window.moodforge.ctrl, s = structuredClone(c.scenes[0]); await c.saveScene(s.id, (x) => { x.name = "Renamed on the phone"; }); });
-  await until(async () => (await api(`/api/scenes/${adv.id}`)).scenes?.[0].name === "Renamed on the phone");
-  await a.evaluate(() => window.dispatchEvent(new Event("online")));
-  check("a change made there arrives on the first device while it plays", !!(await until(async () => (await scenesOf(a))[0].name === "Renamed on the phone", 15_000)), (await scenesOf(a))[0].name);
+  // A sound put on a pad there, in the scene both show.
+  const label = "From the phone";
+  await b.evaluate((l) => { const { ctrl, lib } = window.moodforge; return ctrl.assignPad(lib.all()[0].id, l, 8, { ...ctrl.target(), sceneId: ctrl.scenes[0].id }); }, label);
+  await until(async () => JSON.stringify(await api(`/api/scenes/${adv.id}`)).includes(label));
+  await a.evaluate(() => window.dispatchEvent(new Event("online"))); // one of the moments at which a device looks for news
+  check("a change made there arrives on the first device while it plays", !!(await until(() => a.evaluate((l) => window.moodforge.ctrl.scenes[0].pads.some((p) => p.label === l), label))));
 
   // Without the server: what was fetched still plays.
   server.kill("SIGTERM");

@@ -122,10 +122,18 @@ describe("a database that cannot be written", () => {
   it("does not end the server; the outcome is written later and the queue goes on", async () => {
     await app.close();
     await start({ sfxConcurrency: 1 });
+    let bothOrdered = () => {};
+    const ordered = new Promise<void>((r) => { bothOrdered = r; });
+    const sfx = fake.sfx.bind(fake);
+    fake.sfx = async (p, signal) => {
+      fake.sfx = sfx;
+      await ordered;
+      app.db.sql.exec("PRAGMA query_only = ON"); // while the take is made: every write fails, as with a full disk
+      return sfx(p, signal);
+    };
     const id = await order("a heavy bell");
     const next = await order("a wooden wheel");
-    await expect.poll(() => fake.active.sfx).toBe(1);
-    app.db.sql.exec("PRAGMA query_only = ON"); // every write fails, as with a full disk
+    bothOrdered();
     await expect.poll(async () => (await api("/api/health")).body.generation_paused).toBe(true);
     await sleep(60);
     expect(fake.calls).toHaveLength(1);
