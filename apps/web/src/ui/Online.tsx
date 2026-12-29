@@ -20,6 +20,7 @@ export function OnlineControl({ always = false }: { /** Live screen: also while 
   const tip = o.state === "on" ? (o.sending ? `Online · ${n} listening` : "Online · sound starts with the session")
     : o.state === "connecting" ? "Going online…"
     : o.state === "reconnecting" ? "Online · reconnecting…"
+    : o.state === "lost" ? "Stream lost: players hear nothing, trying again"
     : o.state === "elsewhere" ? "Online on another device"
     : "Online play: let players listen";
   return (
@@ -31,6 +32,25 @@ export function OnlineControl({ always = false }: { /** Live screen: also while 
       </button>
       {open && <OnlineSheet close={() => setOpen(false)} />}
     </>
+  );
+}
+
+/** The stream broke off: the GM cannot hear that, so every tab says it until players hear the session again. */
+export function OnlineLost() {
+  const [, force] = useState(0);
+  useEffect(() => online.subscribe(() => force((n) => n + 1)), []);
+  const lost = online.state === "lost";
+  // The box is always there, so a screen reader announces what appears in it.
+  return (
+    <div class={lost ? "update-note online-lost" : ""} role="status">
+      {lost && (
+        <>
+          <span><b>Players hear nothing: the stream broke off.</b> Trying to reconnect…</span>
+          <button class="btn pri" onClick={() => void online.start()}>Send again</button>
+          <button class="lnk" onClick={() => void online.stop()}>Go offline</button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -56,7 +76,11 @@ function OnlineSheet({ close }: { close: () => void }) {
       <div class="pb-sheet online-sheet" role="dialog" aria-label="Online play">
         <div class="pb-sheet-h"><b>Online play</b><button aria-label="Close" onClick={close}>✕</button></div>
 
-        {!live && o.state !== "elsewhere" && (
+        {o.state === "lost" && (
+          <p class="muted">The connection to the stream server was lost, so players hear nothing. This page keeps trying to
+            reconnect; their pages come back by themselves once it does.</p>
+        )}
+        {!live && o.state !== "elsewhere" && o.state !== "lost" && (
           <p class="muted">Players open a link in their browser and hear what you hear, while you all talk on Discord.
             {o.link ? " The link stays the one you gave them last time." : ""}</p>
         )}
@@ -95,7 +119,8 @@ function OnlineSheet({ close }: { close: () => void }) {
           {o.state === "off" && <button class="btn pri" onClick={() => void o.start()}>Go online</button>}
           {o.state === "connecting" && <button class="btn pri" disabled>Going online…</button>}
           {o.state === "elsewhere" && <button class="btn pri" onClick={() => void o.start()}>Send from here</button>}
-          {(live || o.state === "elsewhere") && <button class="btn" onClick={() => void o.stop()}>Go offline</button>}
+          {o.state === "lost" && <button class="btn pri" onClick={() => void o.start()}>Send again</button>}
+          {(live || o.state === "elsewhere" || o.state === "lost") && <button class="btn" onClick={() => void o.stop()}>Go offline</button>}
           {o.link && o.state !== "connecting" && (newAsk
             ? <span class="online-new">The old link stops working. <button class="lnk" onClick={() => { setNewAsk(false); void o.start(true); }}>Make a new link</button> <button class="lnk" onClick={() => setNewAsk(false)}>Keep</button></span>
             : <button class="lnk" onClick={() => setNewAsk(true)}>New link…</button>)}

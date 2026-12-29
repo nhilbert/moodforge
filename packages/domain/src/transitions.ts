@@ -15,7 +15,10 @@ export const T = {
   soundscapeCrossfade: 4,
   moodCrossfade: 4,
   silenceFade: 2,
-  /** Success returns to normal after this many seconds unless held (mockup v4). */
+  /**
+   * Success lasts until the sound of its stinger ends. Only without one (no success music in the
+   * scene) does it return to normal after this many seconds. "Hold" keeps it either way.
+   */
   successReturn: 12,
   /** Continuous ambience takes overlap by this much when one take hands over to the next. */
   bedCrossfade: 3,

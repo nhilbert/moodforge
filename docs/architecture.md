@@ -61,10 +61,18 @@ flowchart LR
 - **Two modes** (foundations report section 2): Prep mode holds all editing, generation and approval. Live mode shows
   only scene, state, mood, ambience panel, fx pads (keys 1 to 8), the balance triangle and master volume, skip, thumbs, per-kind suggestions, and Silence. No file pickers live.
 - **Audio engine** on the Web Audio API. One gain bus per layer (music, ambience, fx) into a master bus.
-  - Music: two decks (A/B) for crossfades; a queue of the next two tracks from the slot.
+  - Before the speakers and before the players' stream stands a limiter (`audio/limiter.ts`): normal level passes
+    unchanged, peaks never leave above full scale. The stream keeps about 2 dB free for the encoder. The normalisation
+    turns a sound up only until its loudest sample reaches full scale.
+  - Music: a small pool of `<audio>` elements, started silently by the tap on Start session and used again for every
+    track (two for a crossfade, two more for quick skips): Safari on the iPhone may refuse a new element without a tap.
+    A refused start (`NotAllowedError`) shows "Continue"; only a file that cannot be played counts against the track.
   - Ambience: one stream per active soundscape element (typically two to four at once), each with its own gain node so
     it can be switched on and off live. Bed elements alternate loopable takes with crossfades; spot elements play short
-    sounds at random intervals with random gain and pan.
+    sounds at random intervals with random gain and pan. A take fades out only once the next one is loaded; without
+    one it repeats. While the device holds the sound (call, lock) nothing is started, so nothing piles up.
+  - Decoded sounds are kept within a budget (`audio/bufferCache.ts`: 160 MB on phones, tablets and small machines, else
+    480 MB), longest unused first out. The running and fading backgrounds and the current pads stay.
   - FX: decoded into memory at session start so a tap plays immediately (apart from Bluetooth delay, about 0.25 to
     0.5 s per the foundations report section 10).
   - Library choice: Tone.js was recommended in the foundations report for scheduling and crossfades. Plain Web Audio
@@ -197,7 +205,9 @@ All live controls act on local data only:
   soundscape independently of the scene (until the next scene change).
 - **Thumbs up / down** on the playing track: Feedback, stored locally, synced when online. Down also skips.
 - **FX pad**: play from memory.
-- **Silence**: two-stage panic.
+- **Silence**: two-stage panic. After the second stage nothing sounds until Resume: scene, state, mood and part changes
+  only set what plays then, a sound pad answers "Stopped: Resume to hear".
+- **Leaving the page**: `beforeunload` asks while a session sounds or this page is online.
 
 Network-dependent actions, shown greyed out when offline:
 
@@ -246,6 +256,12 @@ flowchart LR
 - **One sender.** The GM's identity is always `gm`; LiveKit drops the older connection when a second device goes
   online. A reloaded page never takes the stream over by itself (the phone opening the app must not cut the laptop
   off): it shows "online on another device" and offers "Send from here".
+- **Lost connection.** When LiveKit's own reconnecting gives up, the state is "lost": a note on every tab, and new tries
+  after 2, 5, 10, 20, 30, then every 60 s, and as soon as the network is back. Before each try the page looks whether the
+  stream is still on with the same link and, with a listen-only pass, whether another `gm` is in the room; then it stays
+  off or shows "online on another device". A connection ended by another device or by Go offline is never retried.
+- **Loading the client.** LiveKit's client is loaded with the running session (when online play is set up), because after
+  an update an open page can no longer load its version; a failure to load says so.
 - **Not built:** TURN on 443 (port 443/udp is Caddy's HTTP/3; add it if a player's network blocks both 7881 and
   7882), recording, per-player volume control by the GM, a Discord bot (players would need no tab, but voice-channel
   quality and more server work).

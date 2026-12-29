@@ -4,6 +4,8 @@ import "./ui/style.css";
 import { Library } from "./store/library";
 import * as db from "./store/db";
 import { LiveController } from "./live/controller";
+import { askBeforeLeaving } from "./live/askBeforeLeaving";
+import { keepAwake } from "./live/keepAwake";
 import { LiveScreen } from "./ui/LiveScreen";
 import { mutateStored, ScenesScreen } from "./ui/ScenesScreen";
 import { leaveScenes } from "./ui/leave";
@@ -17,7 +19,8 @@ import "./ui/starlight.css";
 import { encodeWav } from "./audio/testtones";
 import { ConfirmHost } from "./ui/Confirm";
 import { SilenceControl } from "./ui/Silence";
-import { OnlineControl } from "./ui/Online";
+import { OnlineControl, OnlineLost } from "./ui/Online";
+import { LiveToast } from "./ui/LiveToast";
 import { HelpScreen } from "./ui/HelpScreen";
 import { Tour, tourSeen } from "./ui/Tour";
 import { pageFor } from "./help/pages";
@@ -32,13 +35,15 @@ const lib = new Library();
 const ctrl = new LiveController(lib);
 // Online play sends the session's sound once there is some: the engine exists from Start session.
 ctrl.subscribe(() => { if (ctrl.engineRef) online.attach(ctrl.engineRef); });
+keepAwake(ctrl);
+const leaving = askBeforeLeaving(() => ctrl.sounding || online.active);
 // Files a browser only lists (from scenes synced from another device) are fetched from the server library.
 lib.fetcher = fetchLibraryFile;
 const sync = new SceneSync(lib);
 /** Before other scenes replace the ones on the live screen: those are sent to the server first (ui/leave.ts). */
 const leave: Leave = (opening, busy) => leaveScenes(sync, lib, opening, busy);
 // Exposed for the browser smoke test and for poking at the engine from devtools.
-(window as unknown as { moodforge: unknown }).moodforge = { lib, ctrl, encodeWav };
+(window as unknown as { moodforge: unknown }).moodforge = { lib, ctrl, online, encodeWav };
 
 function App() {
   const [setup, setSetup] = useState<db.Setup | null>(null);
@@ -150,7 +155,7 @@ function App() {
       return <>{nav()}<SettingsScreen lib={lib} save={save} persisted={persisted} onServer={setSrv} ctrl={ctrl} leave={leave} /></>;
     return <LiveScreen c={ctrl} nav={nav} adventureId={db.planId(setup)} online={!!srv} onSetup={() => setScreen("prep")} />;
   };
-  return <>{view()}{tour}</>;
+  return <>{view()}{tour}<LiveToast c={ctrl} live={screen === "live"} /><OnlineLost /></>;
 }
 
 /**
@@ -169,7 +174,7 @@ function UpdateNotice() {
   return (
     <div class="update-note" role="status">
       <span><b>A new version of moodforge is ready.</b>{ctrl.t.started ? " Reloading stops the sound until you start the session again." : ""}</span>
-      <button class="btn pri" onClick={() => location.reload()}>Reload</button>
+      <button class="btn pri" onClick={() => leaving.reload()}>Reload</button>
       <button class="lnk" onClick={() => setReady(false)}>Later</button>
     </div>
   );

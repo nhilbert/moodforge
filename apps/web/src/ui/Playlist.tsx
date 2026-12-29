@@ -39,7 +39,7 @@ export function Playlist({ c, close, adventureId, online }: { c: LiveController;
     void c.reorderPlaylist(pins).then((st) => {
       if (!st) return;
       const list = pins.map((id) => c.lib.get(id)).filter((a): a is Asset => !!a);
-      void planMusic(c.lib, adventureId, sc.id, st, { order: list, mode: "sequence" }).catch(() => c.toast("Saved here, but the adventure plan could not be updated"));
+      void planMusic(c.lib, adventureId, sc.id, st, { order: list, mode: "sequence" }).catch(() => c.toast("Saved here, but the adventure plan could not be updated", "error"));
     });
   };
   const r = useReorder(items, (from, to) => {
@@ -54,7 +54,7 @@ export function Playlist({ c, close, adventureId, online }: { c: LiveController;
     // Across the divider: the track's mood label changes, here and in the server library.
     void c.tagMood(id, mood, into).then((a) => {
       if (pl.mode === "sequence") order(placeWithin(all, part, id));
-      if (a?.sha256 && online) void labelServerCopy(a.sha256, { moods: a.moods }).catch(() => c.toast("Changed in this browser, but the server library could not be updated"));
+      if (a?.sha256 && online) void labelServerCopy(a.sha256, { moods: a.moods }).catch(() => c.toast("Changed in this browser, but the server library could not be updated", "error"));
     });
   });
   if (!sc) return null;

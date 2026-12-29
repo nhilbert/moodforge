@@ -284,7 +284,10 @@ music/ambience/fx triangle, stored as three barycentric weights summing to 1), `
 - `soundscape_id`: the active soundscape. Follows the scene; the GM can switch it by hand (also to another scene's
   soundscape), and the next scene change always replaces it with the new scene's soundscape (Norman, 2026-12-01).
   No hold.
-- `elements`: per element on/off and gain offset, as the GM set them.
+- `parts`: per element what the GM changed live (on/off, level), with the scene's value it was changed from. It belongs to
+  the session: a reload keeps it; a new session starts with the scene's values. A session is over after 12 hours without
+  sound (`SESSION_GAP_MS`), or when the GM presses "New session" on the start screen. An edit of the scene's own value
+  (Scenes tab, another device) ends the live change of that value.
 - `extra_elements`: elements added live from other soundscapes or the library ("rain on").
 
 Each element is an independent audio stream in the engine; a typical scene runs two to four at once. Balance and master survive scene and mood changes
@@ -377,7 +380,7 @@ The SessionManifest adds `reserve` extra library matches per slot, so offline pl
 | Next track in slot | Crossfade 4 s | unchanged | unchanged |
 | Skip | Fade out 2 s, gap 1 to 3 s, fade in 3 s | +3 dB during the gap, then back ("ambience bridge") | unchanged |
 | State normal ↔ fight | Crossfade 2 s | Switch to the fight soundscape if the scene has one: shared elements keep playing, others fade in/out over 4 s | unchanged |
-| Success | Stinger over ducked music, then return to normal after the stinger (configurable: stay) | unchanged | unchanged |
+| Success | Crossfade 2 s to the stinger, which plays to its audible end, then crossfade back to normal; "Hold" stays. Without a success track: back after 12 s | unchanged | unchanged |
 | Scene change | Fade out 3 s, then new scene music fades in 4 s | Crossfade to the new scene's soundscape over 6 s, also when the GM had switched it by hand | Playing fx finish |
 | Element on/off | unchanged | That element fades in/out over 2 s; others unchanged | unchanged |
 | Soundscape switched by hand | unchanged | Crossfade 4 s; lasts until the next scene change | unchanged |

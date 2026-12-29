@@ -100,7 +100,11 @@ PLANNER_RECORDING=<file>` it also replays a saved planner answer instead of call
 20 answers in `planner-answers` in its data folder).
 
 Keys on the live screen: `1`–`8` sounds, `N` `F` `S` normal / fight / success, `K` skip, `A` ambience tab,
-`Space` next scene, `Esc` silence (twice: hard stop).
+`Space` next scene, `Esc` silence (twice: hard stop). After a hard stop nothing sounds until **Resume**; what you choose
+meanwhile plays then.
+
+What you switch or turn up in the ambience card lasts for the session, across reloads. After 12 hours without sound (or
+with **New session** on the start screen) scenes begin with their own values again.
 
 ## Online play
 
@@ -114,6 +118,8 @@ Players open it, enter a name if they like, and press **Listen**. The sheet show
   a new one and shuts out the old. **Go offline** ends the stream; players' pages wait and reconnect by themselves
   when you go online again.
 - Going online on a second device takes the stream over; the first one shows that another device is sending.
+- If the connection breaks for longer, every tab says that players hear nothing, and the page reconnects by itself, but
+  never against another device that sends by then.
 - Players need headphones too: Discord's echo cancelling does not know about the browser tab, so music from their
   speakers would reach their microphone and come back to everyone.
 
@@ -222,8 +228,10 @@ pipeline in a throwaway directory; add `-- --music` for a 10 s music clip as wel
 
 ```
 apps/web/          browser app: Vite + Preact + TypeScript
-  src/audio/       engine.ts (Web Audio graph), fade.ts, testtones.ts
-  src/live/        controller.ts: taps -> transitions, LiveState, selection history
+  src/audio/       engine.ts (Web Audio graph), limiter.ts, bufferCache.ts (decoded sounds within a memory budget),
+                   mediaPool.ts (the <audio> elements music plays through), fade.ts, testtones.ts
+  src/live/        controller.ts: taps -> transitions, LiveState, selection history; online.ts; keepAwake.ts (screen
+                   stays on), askBeforeLeaving.ts (question before a reload)
   src/store/       IndexedDB metadata + OPFS audio files, demo builder, ownFiles.ts (own files, duplicate check)
   src/ui/          Nav (top bar), PrepScreen (Adventure tab), ScenesScreen (Scenes tab), SettingsScreen,
                    LiveScreen (Stage revision 4), Problem (error banner), FileDrop (drop places for own files),
@@ -231,6 +239,7 @@ apps/web/          browser app: Vite + Preact + TypeScript
   src/help/        pages.tsx (the help text) and tour.tsx (the tour's steps): written in the screens' own
                    labels, so a changed label or behaviour is changed there too
   e2e/smoke.mjs    headless browser check of the engine through bus meters, the tour and help
+  e2e/live.mjs     what goes wrong in play: missing files, a paused device, hard stop, clipping, reload
   e2e/online.mjs   online play end to end: the app goes online, players listen, through a real LiveKit
 apps/server/        library server: API, generation queue, ElevenLabs adapter, storage (local, S3), adventures
   src/planner/     LLM port: prompt + JSON schema, Anthropic adapter, recorded adapter
@@ -247,6 +256,7 @@ packages/domain/   shared types, balance triangle, selection scoring, transition
 npm run check        # typecheck, unit tests (no network, no credits) and build: what CI runs on every push
 npx playwright install chromium   # once, for the browser tests
 npm run e2e          # after a build
+npm run e2e:live     # after a build
 npm run e2e:online   # after a build; also needs Docker (starts its own LiveKit and server)
 ```
 

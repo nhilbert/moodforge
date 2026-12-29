@@ -252,7 +252,7 @@ export const HELP_PAGES: HelpPage[] = [
     Body: () => (
       <>
         <h3>Start</h3>
-        <p>Browsers play sound only after a click: press <U>Start session</U> (or <K>Space</K>). Music and ambience of the scene fade in. The screen stays on while a session runs.</p>
+        <p>Browsers play sound only after a click: press <U>Start session</U> (or <K>Space</K>). Music and ambience of the scene fade in. The screen stays on while a session runs, on every tab. Reloading or closing the page stops the sound, so the browser asks first.</p>
 
         <h3>Places</h3>
         <ul>
@@ -263,7 +263,7 @@ export const HELP_PAGES: HelpPage[] = [
         <h3>Normal, Fight, Success</h3>
         <ul>
           <li><U>Fight</U> (<K>F</K>) crossfades to fight music, with a short opener first when the scene has one.</li>
-          <li><U>Success</U> (<K>S</K>) plays a success cue and returns to Normal after 12 seconds; <U>Hold</U> stays in Success.</li>
+          <li><U>Success</U> (<K>S</K>) plays a success cue to its end and returns to Normal (without a success cue in the scene, after 12 seconds); <U>Hold</U> stays in Success.</li>
           <li><U>Normal</U> (<K>N</K>) goes back.</li>
         </ul>
 
@@ -282,6 +282,8 @@ export const HELP_PAGES: HelpPage[] = [
         <h3>Ambience</h3>
         <ul>
           <li>Switch parts on and off, set their level. The button with the background's name switches the whole background, also to one of another place.</li>
+          <li>Your switches and levels last for this session, also after a reload. A new session (12 hours without sound, or <U>New session</U> on the start screen) begins with the scene's values; <U>Reset</U> brings them back at once. A value you edit on <U>Scenes</U> counts from then on.</li>
+          <li><b>“file missing”</b> next to a part: none of its files can be played in this browser. It starts by itself once one arrives.</li>
           <li><U>Add a part, e.g. rain (A)</U> finds parts in your library, or generates one after asking. An added part stays in the scene.</li>
         </ul>
 
@@ -296,6 +298,7 @@ export const HELP_PAGES: HelpPage[] = [
 
         <h3>Silence</h3>
         <p>The Silence button in the top bar, or <K>Esc</K>: the first press fades everything out, a second press (<U>Stop now</U>) stops at once. <U>Resume</U> brings the sound back. It works from every tab while a session runs.</p>
+        <p>After a stop nothing sounds until <U>Resume</U>, not even a single sound: you can choose the next place, state or mood in quiet, and Resume starts with it.</p>
         <Tip>On a phone or tablet the screen has three pages, <U>Ambience</U>, <U>Balance</U> and <U>Sounds</U>: swipe or tap the tabs. If the phone locks or a call comes in, <U>Sound paused by the device</U> appears: tap <U>Continue</U>.</Tip>
         <p>All keys: <Go to="keys">Keyboard</Go>.</p>
       </>
@@ -349,6 +352,7 @@ export const HELP_PAGES: HelpPage[] = [
           <li>The stream runs on while you look at another tab.</li>
           <li><U>Go offline</U> ends it. <U>New link…</U> makes a new link and shuts out the old one.</li>
           <li>Going online on a second device takes the stream over only when you press <U>Send from here</U>; the first device then says so.</li>
+          <li>If the connection breaks for longer, a note says that players hear nothing. It reconnects by itself (not when another device sends by then); <U>Send again</U> tries at once.</li>
         </ul>
 
         <h3>For your players</h3>
@@ -364,6 +368,7 @@ export const HELP_PAGES: HelpPage[] = [
           <li><b>“Waiting for the GM to go online”:</b> you are offline, or they have an old link.</li>
           <li><b>“Connected. Waiting for the GM's sound…”:</b> press <U>Start session</U>, or <U>Send from here</U> if the sheet says another device is sending.</li>
           <li><b>“Listening” but silent:</b> check <U>Players' volume</U>, Silence, and their volume slider and system volume.</li>
+          <li><b>“The browser holds the sound back”:</b> they press <U>Turn the sound on</U>.</li>
           <li><b>“Listening” with the bar moving but nothing heard:</b> their browser tab or system output is muted.</li>
           <li><b>Never connects:</b> some company networks block the audio ports. Try another network.</li>
         </ul>
@@ -445,6 +450,7 @@ export const HELP_PAGES: HelpPage[] = [
         </ul>
         <h3>A place has no music</h3>
         <ul>
+          <li>“Cannot play …”: that track's file is missing or damaged; the next one plays. Import it again, or remove it from the scene.</li>
           <li>“No music in this slot”: the scene has no music for this state; add some on <U>Scenes</U>.</li>
           <li>A mood without music: the other music plays, and a note offers to add some.</li>
           <li>Files still arriving from the server start by themselves when they are there.</li>

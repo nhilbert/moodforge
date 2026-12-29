@@ -38,7 +38,7 @@ export async function newTake(c: LiveController, adventureId?: string) {
     cfg = await serverSettings.get();
     if (adventureId) adv = await api.get(adventureId).catch(() => null);
   } catch {
-    c.toast("The server is not reachable: new takes need it.");
+    c.toast("The server is not reachable: new takes need it.", "error");
     return;
   }
   const len = state === "fight" ? cfg.music_lengths.fight_s : state === "success" ? cfg.music_lengths.success_s : cfg.music_lengths.normal_s;
@@ -88,10 +88,10 @@ export async function newTake(c: LiveController, adventureId?: string) {
     if (!take) throw new Error("Nothing came back from the server.");
     await c.addTake(take.id, at);
     // A take that did not come from a line of the plan is written into it, so the next build of the scenes keeps it.
-    if (!(fromPlan && adv && item)) void planMusic(c.lib, adventureId, sc.id, state, { add: [take] }).catch(() => c.toast("The take plays here, but the adventure plan could not be updated"));
+    if (!(fromPlan && adv && item)) void planMusic(c.lib, adventureId, sc.id, state, { add: [take] }).catch(() => c.toast("The take plays here, but the adventure plan could not be updated", "error"));
   } catch (e) {
     c.setTakeStatus(null);
-    c.toast(e instanceof StillMaking ? e.message : `New take failed: ${(e as Error).message}`);
+    c.toast(e instanceof StillMaking ? e.message : `New take failed: ${(e as Error).message}`, "error");
   }
 }
 

@@ -13,13 +13,13 @@ export const spotPan = (range = 0.7, rng: Rng = Math.random) => (rng() * 2 - 1) 
 export const spotGainJitter = (rng: Rng = Math.random) => Math.pow(10, (-6 * rng()) / 20);
 
 /**
- * Pick the next take of a continuous element. Avoids repeating the take that just
- * played when the pool has more than one.
+ * The takes of a continuous element in the order to try them for the next turn: random, but the one
+ * that just played last (an audible repeat), and those that are `ready` before those still to be
+ * loaded. When one cannot be played the next in the order takes its place, so the element goes on.
  */
-export function nextTake(pool: string[], previous: string | undefined, rng: Rng = Math.random): string | undefined {
-  if (!pool.length) return undefined;
-  const others = pool.length > 1 ? pool.filter((p) => p !== previous) : pool;
-  return others[Math.floor(rng() * others.length) % others.length];
+export function takeOrder(pool: string[], previous: string | undefined, ready: (id: string) => boolean = () => true, rng: Rng = Math.random): string[] {
+  const place = (id: string) => (id === previous ? 2 : ready(id) ? 0 : 1);
+  return [...new Set(pool)].map((id) => ({ id, k: place(id) + rng() })).sort((a, b) => a.k - b.k).map((x) => x.id);
 }
 
 /** Human text for an interval, as on the live screen. */
