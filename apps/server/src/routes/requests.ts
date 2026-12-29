@@ -1,5 +1,6 @@
 // Asking for sounds: match against the library, order what is missing, follow the queue.
 
+import type { Preview, RequestsAnswer, Submitted } from "@moodforge/domain";
 import { json, readJson } from "../http/body";
 import { HttpError, need } from "../http/errors";
 import { GENERATOR_OFF, parseChoices, parseInput, requestKey } from "../http/parse";
@@ -8,7 +9,7 @@ import type { Route } from "../http/routes";
 export const requestRoutes: Route[] = [
   ["POST", "/api/match", async ({ d, req, res }) => {
     const b = await readJson(req);
-    json(res, 200, d.gen.preview(parseInput(b), parseChoices(b)));
+    json<Preview>(res, 200, d.gen.preview(parseInput(b), parseChoices(b)));
   }],
   ["POST", "/api/requests", async ({ d, req, res }) => {
     const b = await readJson(req);
@@ -18,11 +19,11 @@ export const requestRoutes: Route[] = [
       const pre = d.gen.preview(input, choices);
       if (pre.specs.some((s) => s.plan.generate > 0)) throw new HttpError(503, GENERATOR_OFF, "generator_off");
     }
-    json(res, 202, d.gen.submitOnce(requestKey(b), input, choices));
+    json<Submitted>(res, 202, d.gen.submitOnce(requestKey(b), input, choices));
   }],
   ["GET", "/api/requests", ({ d, res, url }) => {
     const limit = Math.min(200, Number(url.searchParams.get("limit")) || 50);
-    json(res, 200, { requests: d.db.recentRequests(limit).map((r) => d.gen.view(r.id)) });
+    json<RequestsAnswer>(res, 200, { requests: d.db.recentRequests(limit).map((r) => d.gen.view(r.id)!) });
   }],
   ["GET", "/api/requests/:id", ({ d, res }, id) => json(res, 200, { request: need(d.gen.view(id)) })],
   ["POST", "/api/requests/:id/takes", async ({ d, req, res }, id) => {
@@ -32,7 +33,7 @@ export const requestRoutes: Route[] = [
   ["GET", "/api/groups/:id", ({ d, res }, id) => {
     const requests = d.gen.group(id);
     if (!requests.length) throw new HttpError(404, "not found");
-    json(res, 200, { requests });
+    json<RequestsAnswer>(res, 200, { requests });
   }],
   ["POST", "/api/groups/:id/cancel", ({ d, res }, id) => {
     if (!d.gen.group(id).length) throw new HttpError(404, "not found");

@@ -1,5 +1,6 @@
 // Errors on their way to the caller: every one becomes a status, a code the app can act on and a message for the GM.
 
+import type { ApiErrorBody, ApiErrorCode } from "@moodforge/domain";
 import { KeyReused } from "../db";
 import { Conflict, NotFound } from "../errors";
 import { InvalidUpload } from "../extract";
@@ -10,20 +11,15 @@ import { SettingsError } from "../settings";
 import { StorageError } from "../store/types";
 
 export class HttpError extends Error {
-  constructor(readonly status: number, message: string, readonly code?: ErrorCode) {
+  constructor(readonly status: number, message: string, readonly code?: ApiErrorCode) {
     super(message);
   }
 }
 
-/** Machine-readable reason in every error answer, so the app can offer the right way out. */
-export type ErrorCode =
-  | "bad_request" | "auth" | "budget" | "not_found" | "conflict" | "invalid_file" | "too_large"
-  | "generator_off" | "live_off" | "storage" | "internal";
-
-const CODE_BY_STATUS: Record<number, ErrorCode> = { 400: "bad_request", 401: "auth", 402: "budget", 403: "auth", 404: "not_found", 409: "conflict", 413: "too_large", 422: "invalid_file", 503: "generator_off" };
+const CODE_BY_STATUS: Record<number, ApiErrorCode> = { 400: "bad_request", 401: "auth", 402: "budget", 403: "auth", 404: "not_found", 409: "conflict", 413: "too_large", 422: "invalid_file", 503: "generator_off" };
 
 /** Status, code and message for any error thrown while handling a request. */
-export function describeError(e: unknown): { status: number; body: { error: string; code: ErrorCode; needed?: number; left?: number } } {
+export function describeError(e: unknown): { status: number; body: ApiErrorBody } {
   if (e instanceof HttpError) return { status: e.status, body: { error: e.message, code: e.code ?? CODE_BY_STATUS[e.status] ?? "bad_request" } };
   if (e instanceof SettingsError) return { status: 400, body: { error: e.message, code: "bad_request" } };
   if (e instanceof BudgetError) return { status: 402, body: { error: e.message, code: "budget", needed: e.needed, left: Math.max(0, e.left) } };

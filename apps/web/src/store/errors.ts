@@ -1,10 +1,11 @@
 // Failures the app can say something useful about: a message for the GM and a code that says which
 // way out to offer (ui/Problem.tsx) and whether trying again can help.
 
+import type { ApiErrorCode } from "@moodforge/domain";
+
 export type ErrorCode =
   // answered by the server
-  | "bad_request" | "auth" | "budget" | "not_found" | "conflict" | "invalid_file" | "too_large"
-  | "generator_off" | "live_off" | "storage" | "internal"
+  | ApiErrorCode
   // found out in the browser
   /** No connection, or no answer in time. */
   | "offline"

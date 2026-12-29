@@ -4,6 +4,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { timingSafeEqual } from "node:crypto";
+import type { Health, ListenPass } from "@moodforge/domain";
 import { json } from "./http/body";
 import { describeError, HttpError } from "./http/errors";
 import { serveFile, serveStatic } from "./http/files";
@@ -50,7 +51,7 @@ async function handle(d: ApiDeps, req: IncomingMessage, res: ServerResponse) {
   if (path.startsWith("/files/")) return serveFile(d.lib, url, res);
   if (path === "/api/health") {
     // Open to anyone: whether something needs looking at, not what (GET /api/settings says that).
-    return json(res, 200, {
+    return json<Health>(res, 200, {
       ok: true, storage: d.storageName, generator: d.generatorReady, auth: !!d.token, planner: d.adventures.plannerInfo,
       backup_late: d.backup.status().late, generation_paused: d.gen.paused,
     });
@@ -61,7 +62,7 @@ async function handle(d: ApiDeps, req: IncomingMessage, res: ServerResponse) {
     res.setHeader("cache-control", "no-store");
     if (!isCode(lp[1])) throw new NotLive("This link is not live right now.");
     const pass = d.live.listen(lp[1], url.searchParams.get("name"));
-    return json(res, 200, { url: pass.url, token: pass.token });
+    return json<ListenPass>(res, 200, { url: pass.url, token: pass.token });
   }
   if (path.startsWith("/api/")) {
     if (d.token && !authorised(req, d.token)) throw new HttpError(401, d.token && req.headers.authorization ? "The server refuses this token. Check it in Settings." : "The server needs a token. Enter it in Settings.", "auth");

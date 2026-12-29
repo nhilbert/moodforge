@@ -2,14 +2,13 @@
 // `fetchFile`: it gives up when nothing arrives any more (not after a fixed time, so a large file on
 // a slow line gets through), and hands out only the file that was asked for. Uploads likewise.
 
+import { MAX_UPLOAD } from "@moodforge/domain";
 import { ApiError, mb, NO_ROOM } from "./errors";
 
 /** Without a byte for this long, a transfer has stalled. */
 const STALL_MS = 20_000;
 /** After the last byte is sent the server still measures the file. */
 const ANSWER_MS = 180_000;
-/** The server takes no larger file (apps/server/src/api.ts). */
-export const MAX_UPLOAD = 200 * 1024 * 1024;
 
 /** Whether this page can hash at all: only one served securely (https, or localhost) can. */
 export const canHash = () => !!globalThis.crypto?.subtle;

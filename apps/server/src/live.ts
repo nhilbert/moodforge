@@ -4,6 +4,7 @@
 // only send, a player's can only listen) and closes the room when the GM goes offline.
 
 import { createHmac, randomBytes } from "node:crypto";
+import type { LivePass, LiveStarted, LiveView } from "@moodforge/domain";
 import type { Db } from "./db";
 
 export interface LiveKitConfig {
@@ -17,16 +18,6 @@ export interface LiveKitConfig {
 
 /** What is stored: the code stays the same until the GM asks for a new link, so a shared link keeps working. */
 interface Stored { code: string; on: boolean }
-
-export interface LiveView {
-  /** LiveKit is configured on this server. */
-  available: boolean;
-  on: boolean;
-  /** Path of the players' page, e.g. /listen/k3m9x2qp7a4d. */
-  link?: string;
-}
-
-export interface Pass { url: string; token: string; room: string; identity: string }
 
 /** A link that is not live: unknown code, or the GM is offline. Players see the same either way. */
 export class NotLive extends Error {}
@@ -109,7 +100,7 @@ export class LiveService {
    * The GM goes online: the link stays the one from before (players may have it already) unless a new
    * one is asked for; then the old room is closed, so whoever had the old link is out.
    */
-  async start(newLink = false): Promise<LiveView & { pass: Pass }> {
+  async start(newLink = false): Promise<LiveStarted> {
     const cfg = this.need();
     const old = this.stored;
     const code = !old || newLink ? newCode() : old.code;
@@ -134,7 +125,7 @@ export class LiveService {
   }
 
   /** A player's pass: listen only, only while the GM is online with this code. */
-  listen(code: string, name?: string | null): Pass {
+  listen(code: string, name?: string | null): LivePass {
     const cfg = this.cfg;
     const s = this.stored;
     if (!cfg || !s?.on || s.code !== code) throw new NotLive("This link is not live right now.");

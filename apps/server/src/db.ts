@@ -4,66 +4,30 @@
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AdventurePlan, AdventureSetting, Asset, AssetRequestInput, RequestSpec } from "@moodforge/domain";
+import type { AdventurePlan, AdventureView, Asset, JobStatus, JobView, RequestView, SceneVersion } from "@moodforge/domain";
 
-export type RequestStatus = "matched" | "queued" | "generating" | "ready" | "failed" | "proposed";
-/** storing: made and paid for, kept in the spool folder until object storage and the index have it (generation.ts). */
-export type JobStatus = "queued" | "running" | "storing" | "done" | "failed";
 export type Lane = "music" | "sfx";
 
-export interface RequestRecord {
-  id: string;
-  /** Requests expanded from one input share a group (fight: opener + bed). */
-  group_id: string;
-  family_id: string;
-  status: RequestStatus;
-  input: AssetRequestInput;
-  spec: RequestSpec;
-  matches: { id: string; score: number }[];
-  reused: string[];
-  asset_ids: string[];
-  estimated_credits: number;
-  error?: string;
-  created_at: string;
-  updated_at: string;
-}
+/** A request as it is stored; the API adds its jobs and files. */
+export type RequestRecord = Omit<RequestView, "jobs" | "assets">;
 
-export interface AdventureRecord {
-  id: string;
-  name: string;
-  setting: AdventureSetting;
-  /** Uploaded text, never in the repository: published adventures are copyrighted. */
-  /** "hand": scenes built by hand in the Scenes tab, kept here so they are in step across devices; no text, no plan. */
-  source: { filename: string; kind: "pdf" | "text" | "hand"; pages: string[]; chars: number };
-  planning: { status: "idle" | "running" | "failed"; started_at?: string; error?: string; chars?: number; places?: number; /** The GM stopped the last run. */ stopped?: boolean };
-  plan: AdventurePlan | null;
+/** An adventure as it is stored. Its text (source.pages) is never in the repository: published adventures are copyrighted. */
+export interface AdventureRecord extends Pick<AdventureView, "id" | "name" | "setting" | "source" | "planning" | "plan" | "created_at" | "updated_at"> {
   /** The plan before the last planning, to go back to; after going back, the newer one. */
   previous_plan?: AdventurePlan;
-  created_at: string;
-  updated_at: string;
 }
 
-export interface JobRecord {
-  id: string;
+export interface JobRecord extends JobView {
   request_id: string;
   lane: Lane;
-  take: number;
-  status: JobStatus;
-  attempts: number;
   not_before: number;
   provider: string;
   model: string;
   params: Record<string, unknown>;
   estimated_credits: number;
-  credits?: number;
-  credits_source?: "provider" | "estimate";
-  asset_id?: string;
-  error?: string;
   /** Failed without an answer: the provider may have made and charged it. Booked at its estimate. */
   maybe_charged?: boolean;
   created_at: string;
-  started_at?: string;
-  finished_at?: string;
 }
 
 export interface DecisionRecord {
@@ -269,7 +233,7 @@ export class Db {
   }
 
   /** Kept versions, newest first, without their content. */
-  sceneVersions(id: string): { version: number; updated_at: string; scenes: number; names: string[] }[] {
+  sceneVersions(id: string): SceneVersion[] {
     const rows = this.sql.prepare(`SELECT version, updated_at, scenes FROM scene_versions WHERE id = ? ORDER BY version DESC`).all(id) as { version: number; updated_at: string; scenes: string }[];
     return rows.map((r) => {
       const list = JSON.parse(r.scenes) as { name?: unknown }[];

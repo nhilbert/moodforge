@@ -2,6 +2,7 @@
 // decided before the table is asked (api.ts).
 
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerInfo } from "@moodforge/domain";
 import type { AdventureService } from "../adventures";
 import type { Backup } from "../backup";
 import type { Db } from "../db";
@@ -25,8 +26,8 @@ export interface ApiDeps {
   live: LiveService;
   backup: Backup;
   token: string;
-  /** What the settings page shows about the server: never key values, only whether they are set. */
-  info: Record<string, unknown>;
+  /** What the settings page shows about the server. */
+  info: ServerInfo;
   generatorReady: boolean;
   storageName: string;
   webDist?: string;

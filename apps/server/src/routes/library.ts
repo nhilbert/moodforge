@@ -1,16 +1,17 @@
 // The library: its files, their labels, and what is known about how they were used.
 
 import { extname } from "node:path";
-import { INTENSITIES, isIntensity, isMusicMood, isSoundCategory, MUSIC_MOODS, SOUND_CATEGORIES, type Asset, type AssetKind, type Vocals } from "@moodforge/domain";
+import {
+  INTENSITIES, isIntensity, isMusicMood, isSoundCategory, MAX_UPLOAD, MUSIC_MOODS, SOUND_CATEGORIES, type Asset, type AssetAnswer, type AssetKind, type AssetLink, type AssetsAnswer, type MoodTagsAnswer,
+  type MusicPromptAnswer, type PlaysAnswer, type UploadAnswer, type Vocals,
+} from "@moodforge/domain";
 import { json, readBody, readJson } from "../http/body";
 import { HttpError, need } from "../http/errors";
 import { assetPatch, KINDS, parseMusicPrompt, VOCALS } from "../http/parse";
 import type { ApiDeps, Route } from "../http/routes";
 
-const MAX_UPLOAD = 200 * 1024 * 1024;
-
 /** Where to fetch a file, for an hour. */
-function link(d: ApiDeps, a: Asset) {
+function link(d: ApiDeps, a: Asset): AssetLink {
   const expires_in = 3600;
   return { url: d.lib.url(a, expires_in), expires_in, sha256: a.sha256, format: a.format };
 }
@@ -25,8 +26,8 @@ export const libraryRoutes: Route[] = [
     // Asked before a file from the GM's computer is added: is this content in the library already?
     // An empty list is the answer "no" (whatever its status, a file is listed: the browser decides what a deleted one means).
     const sha = url.searchParams.get("sha256");
-    if (sha !== null) return json(res, 200, { assets: [d.db.assetBySha(sha.toLowerCase())].filter((a) => !!a) });
-    json(res, 200, { assets: d.db.assets({ kind: url.searchParams.get("kind") ?? undefined, status: url.searchParams.get("status") ?? undefined }) });
+    if (sha !== null) return json<AssetsAnswer>(res, 200, { assets: [d.db.assetBySha(sha.toLowerCase())].filter((a) => !!a) });
+    json<AssetsAnswer>(res, 200, { assets: d.db.assets({ kind: url.searchParams.get("kind") ?? undefined, status: url.searchParams.get("status") ?? undefined }) });
   }],
   ["POST", "/api/assets", async ({ d, req, res, url }) => {
     const q = url.searchParams;
@@ -52,22 +53,22 @@ export const libraryRoutes: Route[] = [
       loop: q.get("loop") === "true" ? true : undefined,
       provenance: { original_filename: name || undefined, rights: "user-supplied" },
     });
-    json(res, duplicate ? 200 : 201, { asset, duplicate });
+    json<UploadAnswer>(res, duplicate ? 200 : 201, { asset, duplicate });
   }],
-  ["GET", "/api/assets/sha256/:sha/url", ({ d, res }, sha) => json(res, 200, link(d, bySha(d, sha)))],
-  ["PATCH", "/api/assets/sha256/:sha", async ({ d, req, res }, sha) => json(res, 200, { asset: need(d.lib.update(bySha(d, sha).id, assetPatch(await readJson(req)))) })],
-  ["GET", "/api/assets/:id", ({ d, res }, id) => json(res, 200, { asset: need(d.db.asset(id)) })],
-  ["PATCH", "/api/assets/:id", async ({ d, req, res }, id) => json(res, 200, { asset: need(d.lib.update(id, assetPatch(await readJson(req)))) })],
-  ["GET", "/api/assets/:id/url", ({ d, res }, id) => json(res, 200, link(d, need(d.db.asset(id))))],
+  ["GET", "/api/assets/sha256/:sha/url", ({ d, res }, sha) => json<AssetLink>(res, 200, link(d, bySha(d, sha)))],
+  ["PATCH", "/api/assets/sha256/:sha", async ({ d, req, res }, sha) => json<AssetAnswer>(res, 200, { asset: need(d.lib.update(bySha(d, sha).id, assetPatch(await readJson(req)))) })],
+  ["GET", "/api/assets/:id", ({ d, res }, id) => json<AssetAnswer>(res, 200, { asset: need(d.db.asset(id)) })],
+  ["PATCH", "/api/assets/:id", async ({ d, req, res }, id) => json<AssetAnswer>(res, 200, { asset: need(d.lib.update(id, assetPatch(await readJson(req)))) })],
+  ["GET", "/api/assets/:id/url", ({ d, res }, id) => json<AssetLink>(res, 200, link(d, need(d.db.asset(id))))],
   // The planner's model turns a scene (a place) into a text-to-music prompt.
-  ["POST", "/api/music-prompt", async ({ d, req, res }) => json(res, 200, { prompt: await d.music.prompt(parseMusicPrompt(await readJson(req))) })],
+  ["POST", "/api/music-prompt", async ({ d, req, res }) => json<MusicPromptAnswer>(res, 200, { prompt: await d.music.prompt(parseMusicPrompt(await readJson(req))) })],
   ["POST", "/api/library/tag-moods", async ({ d, req, res }) => {
     // "extra" are files only a browser has (own imports); their moods are
     // returned, not stored.
     const b = ((await readJson(req)) ?? {}) as { extra?: unknown };
     const extra = Array.isArray(b.extra) ? b.extra.slice(0, 2000).filter((x): x is { key: string; text: string } =>
       !!x && typeof x.key === "string" && typeof x.text === "string" && !!x.text.trim()) : [];
-    json(res, 200, await d.music.tagMoods(extra));
+    json<MoodTagsAnswer>(res, 200, await d.music.tagMoods(extra));
   }],
   ["POST", "/api/plays", async ({ d, req, res }) => {
     // The browser reports which files played in which session (by content hash).
@@ -81,6 +82,6 @@ export const libraryRoutes: Route[] = [
       if (!sid || !a) { unknown++; continue; }
       if (d.db.logPlay(a.id, sid, at)) added++;
     }
-    json(res, 200, { added, unknown });
+    json<PlaysAnswer>(res, 200, { added, unknown });
   }],
 ];

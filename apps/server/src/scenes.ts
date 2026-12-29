@@ -1,6 +1,6 @@
 // The scenes documents, one per adventure: saved on top of a version, with the last versions kept.
 
-import type { Asset } from "@moodforge/domain";
+import type { Asset, Scene, ScenesAnswer, ScenesRestored, SceneVersionsAnswer } from "@moodforge/domain";
 import type { AdventureService } from "./adventures";
 import type { Db, ScenesDoc } from "./db";
 import { NotFound } from "./errors";
@@ -9,10 +9,10 @@ export class ScenesService {
   constructor(private readonly db: Db, private readonly adventures: Pick<AdventureService, "scenesSaved">) {}
 
   /** The document as the devices get it, with the adventure's name and the library's files it uses. */
-  view(id: string) { return this.answer(id, this.db.scenes(id)); }
+  view(id: string): ScenesAnswer { return this.answer(id, this.db.scenes(id)); }
 
-  private answer(id: string, x: ScenesDoc | undefined) {
-    return { version: x?.version ?? 0, updated_at: x?.updated_at ?? null, name: this.db.adventure(id)?.name, scenes: x?.scenes ?? null, assets: x ? this.referencedAssets(x.scenes) : [] };
+  private answer(id: string, x: ScenesDoc | undefined): ScenesAnswer {
+    return { version: x?.version ?? 0, updated_at: x?.updated_at ?? null, name: this.db.adventure(id)?.name, scenes: (x?.scenes as Scene[] | undefined) ?? null, assets: x ? this.referencedAssets(x.scenes) : [] };
   }
 
   /** The library's files a scenes document refers to (every 64-digit hash in it), so a browser can list and fetch what it lacks. */
@@ -34,7 +34,7 @@ export class ScenesService {
     return { saved: { version: next.version, updated_at: next.updated_at } };
   }
 
-  versions(id: string) { return { current: this.db.scenes(id)?.version ?? 0, versions: this.db.sceneVersions(id) }; }
+  versions(id: string): SceneVersionsAnswer { return { current: this.db.scenes(id)?.version ?? 0, versions: this.db.sceneVersions(id) }; }
 
   version(id: string, version: number): ScenesDoc {
     const v = Number.isSafeInteger(version) ? this.db.sceneVersion(id, version) : undefined;
@@ -43,7 +43,7 @@ export class ScenesService {
   }
 
   /** Saves an old version's content as the newest, which the devices take over like any other change. */
-  restore(id: string, version: number) {
+  restore(id: string, version: number): ScenesRestored {
     const old = this.version(id, version);
     const next = this.db.putScenes(id, old.scenes);
     return { version: next.version, updated_at: next.updated_at, restored: old.version };

@@ -5,16 +5,8 @@
 // A monthly budget set in the environment (BUDGET_CREDITS_MONTH) is a ceiling: the app can set a
 // lower cap, never a higher one and never "no cap". Whoever holds the token cannot lift it.
 
-import { DEFAULT_MUSIC_LENGTHS, DEFAULT_SETTING, MUSIC_MAX_S, MUSIC_MIN_S, type AdventureSetting, type MusicLengths, type Vocals } from "@moodforge/domain";
+import { DEFAULT_MUSIC_LENGTHS, DEFAULT_SETTING, MUSIC_MAX_S, MUSIC_MIN_S, type AdventureSetting, type MusicLengths, type SettingsView, type Vocals } from "@moodforge/domain";
 import type { Db } from "./db";
-
-export interface SettingsView {
-  /** env_credits_month > 0 is the ceiling the app cannot go above (0 = none). */
-  budget: { credits_month: number; source: "app" | "env"; env_credits_month: number };
-  defaults: AdventureSetting;
-  /** Length of one music take per state, in seconds; the music model takes 10 to 300 s. */
-  music_lengths: MusicLengths & { min_s: number; max_s: number };
-}
 
 const VOCALS: Vocals[] = ["none", "wordless", "lyrics"];
 

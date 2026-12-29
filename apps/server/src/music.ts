@@ -1,5 +1,6 @@
 // The small jobs of the planner's model: a music prompt for a scene, and moods for tracks that have none.
 
+import type { MoodTagsAnswer } from "@moodforge/domain";
 import type { Db } from "./db";
 import { Conflict } from "./errors";
 import type { LibraryService } from "./library";
@@ -53,7 +54,7 @@ export class MusicService {
    * Music made before tracks carried a mood: the planner's model tags it from its prompt. Tracks with
    * a mood keep it. `extra` are files only a browser has; their moods are returned, not stored.
    */
-  async tagMoods(extra: MoodItem[]) {
+  async tagMoods(extra: MoodItem[]): Promise<MoodTagsAnswer> {
     const untagged = this.db.assets().filter((a) => (a.kind === "music" || a.kind === "stinger") && a.status !== "rejected" && !a.moods?.length);
     const items = [
       ...untagged.map((a) => ({ key: `s:${a.id}`, text: a.description || a.title })),

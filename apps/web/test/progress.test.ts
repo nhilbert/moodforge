@@ -1,13 +1,13 @@
 // Polling asks for the small progress answer; the whole adventure is fetched only when it says something new.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { adventures, isNews, type AdventureView, type Progress } from "../src/store/server";
+import { adventures, isNews, type AdventureView, type AdventureProgress } from "../src/store/server";
 
 const asset = { id: "a1" } as never;
 const view = (progress: object, assets: never[] = []) => ({
   id: "adv", planning: { status: "idle" }, extras: { i1: { credits: 0, take_credits: 0, progress, assets }, i2: { credits: 28, take_credits: 28, assets: [] } },
 }) as unknown as AdventureView;
 const running = { state: "generating", done: 0, total: 2 };
-const answer = (items: object, planning: object = { status: "idle" }) => ({ planning, items }) as unknown as Progress;
+const answer = (items: object, planning: object = { status: "idle" }) => ({ planning, items }) as unknown as AdventureProgress;
 
 afterEach(() => vi.unstubAllGlobals());
 

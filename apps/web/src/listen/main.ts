@@ -6,6 +6,7 @@
 // trying on its own once the player pressed Listen (that press also lets the browser play sound).
 
 import { DisconnectReason, Room, RoomEvent, Track, type RemoteAudioTrack, type RemoteTrack } from "livekit-client";
+import type { ListenPass } from "@moodforge/domain";
 import "./listen.css";
 
 const NAME_KEY = "moodforge.listen.name";
@@ -95,7 +96,7 @@ async function connect() {
   const n = ++attempt;
   const current = () => wanted && n === attempt;
   status("Connecting…", "wait");
-  let pass: { url: string; token: string };
+  let pass: ListenPass;
   try {
     const r = await fetch(`/api/listen/${encodeURIComponent(code)}?name=${encodeURIComponent(nameEl.value.trim())}`, { cache: "no-store" });
     if (!current()) return;

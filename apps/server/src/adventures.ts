@@ -3,57 +3,14 @@
 
 import {
   bringBackPlace, buildPlan, changePlaylist, itemRequest, isMusicMood, isSoundCategory, neededItems, newId, noteRemovedPlaces, planChanges, restorePlan, DEFAULT_SETTING,
-  type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanChanges, type PlanItem, type PlanPlace, type PlanStatus, type Vocals,
+  type AdventurePlan, type AdventureProgress, type AdventureSetting, type AdventureSummary, type AdventureView, type Asset, type ItemExtra, type ItemProgress, type PlanItem, type PlanPlace, type PlanStatus, type PlaylistPatch, type Vocals,
 } from "@moodforge/domain";
 import type { AdventureRecord, Db } from "./db";
 import { BudgetError, CANCELLED, type GenerationService, type MatchContext } from "./generation";
 import { Conflict, NotFound } from "./errors";
 import { extractPages, InvalidUpload } from "./extract";
 import type { PlannerBudget } from "./planner/budget";
-import type { PlanCost } from "./planner/cost";
 import { PlannerError, type LlmPlanner } from "./planner/types";
-
-export interface ItemProgress {
-  /** Of the line's last order. "ready" also when takes of it failed but the line has files: see `error`. */
-  state: "queued" | "generating" | "ready" | "failed";
-  done: number;
-  total: number;
-  /** Why takes of the last order are missing, also when the line has files from before or from the other takes. */
-  error?: string;
-  /** The takes that are missing were all stopped by the GM before they started: not a failure, nothing was charged. */
-  cancelled?: boolean;
-}
-
-export interface ItemExtra {
-  /** Credits still to spend if this item is generated now (0 when filled or fully matched). */
-  credits: number;
-  /** Credits of one more take ("Other take"), at today's lengths. */
-  take_credits: number;
-  /** Fight music that has its long takes but no opener (its take failed): credits to make the opener alone, with generate. */
-  opener_credits?: number;
-  progress?: ItemProgress;
-  assets: Asset[];
-}
-
-/** A change to a place's playlist for one state; tracks as sha256 of their content. */
-export interface PlaylistPatch {
-  state: GameState;
-  add?: string[];
-  /** Tracks a browser still holds: added unless the GM took them out. */
-  adopt?: string[];
-  remove?: string[];
-  order?: string[];
-  mode?: "shuffle" | "sequence";
-}
-
-export interface AdventureView extends Omit<AdventureRecord, "previous_plan"> {
-  extras: Record<string, ItemExtra>;
-  planner_ready: boolean;
-  /** What planning would cost now, in US dollars; absent when the model's price is not known. */
-  plan_cost?: PlanCost;
-  /** The other plan the GM can go to: the one before the last planning, or (`newer`) the one undone. */
-  other_plan?: { at: string; model: string; newer: boolean; changes: PlanChanges };
-}
 
 /** One planner run in this process. */
 interface Run {
@@ -109,7 +66,7 @@ export class AdventureService {
     return this.planner ? { provider: this.planner.provider, model: this.planner.model } : null;
   }
 
-  list() {
+  list(): AdventureSummary[] {
     return this.db.adventures().map(({ id, name, setting, plan, planning, updated_at, source }) => ({
       id, name, setting_name: setting.name, places: plan?.places.filter((p) => !p.removed).length ?? 0,
       planning: planning.status, updated_at, pages: source.pages.length, kind: source.kind,
@@ -547,10 +504,10 @@ export class AdventureService {
    * enough to be asked for every second. `files` counts a line's files; when it or a state changes,
    * the whole view has news.
    */
-  progress(id: string): { planning: AdventureRecord["planning"]; items: Record<string, ItemProgress & { files: number }> } {
+  progress(id: string): AdventureProgress {
     const r = this.get(id);
     if (this.sync(r)) this.save(r);
-    const items: Record<string, ItemProgress & { files: number }> = {};
+    const items: AdventureProgress["items"] = {};
     for (const { item } of this.items(r)) {
       if (item.removed) continue;
       const p = this.progressOf(item, !!item.asset_ids.length);
@@ -585,5 +542,3 @@ function otherPlan(other: AdventurePlan, plan: AdventurePlan): NonNullable<Adven
 /** Fight music with its long takes but without the opener that starts it: the opener's take failed. */
 const openerMissing = (item: PlanItem, files: Asset[]) =>
   item.layer === "music" && item.state === "fight" && !item.manual && files.some((a) => a.role === "bed") && !files.some((a) => a.role === "opener");
-
-export type { AdventurePlan };

@@ -3,7 +3,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { HttpError } from "./errors";
 
-export function json(res: ServerResponse, status: number, body: unknown) {
+/** `T`: the answer's type in packages/domain/src/api.ts, which the browser app reads it as. */
+export function json<T>(res: ServerResponse, status: number, body: T) {
   const s = JSON.stringify(body);
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "content-length": Buffer.byteLength(s), "cache-control": "no-store" });
   res.end(s);

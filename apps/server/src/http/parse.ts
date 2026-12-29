@@ -2,9 +2,8 @@
 
 import {
   isIntensity, isMusicMood, isSoundCategory, INTENSITIES, MUSIC_MOODS,
-  type AssetKind, type AssetRequestInput, type GameState, type RequestChoices, type RequestPolicy, type Vocals,
+  type AssetKind, type AssetRequestInput, type GameState, type PlaylistPatch, type RequestChoices, type RequestPolicy, type Vocals,
 } from "@moodforge/domain";
-import type { PlaylistPatch } from "../adventures";
 import type { LibraryService } from "../library";
 import type { MusicPromptInput } from "../planner/types";
 import { HttpError } from "./errors";
