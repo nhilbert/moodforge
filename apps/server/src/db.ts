@@ -34,8 +34,10 @@ export interface AdventureRecord {
   /** Uploaded text, never in the repository: published adventures are copyrighted. */
   /** "hand": scenes built by hand in the Scenes tab, kept here so they are in step across devices; no text, no plan. */
   source: { filename: string; kind: "pdf" | "text" | "hand"; pages: string[]; chars: number };
-  planning: { status: "idle" | "running" | "failed"; started_at?: string; error?: string; chars?: number; places?: number };
+  planning: { status: "idle" | "running" | "failed"; started_at?: string; error?: string; chars?: number; places?: number; /** The GM stopped the last run. */ stopped?: boolean };
   plan: AdventurePlan | null;
+  /** The plan before the last planning, to go back to; after going back, the newer one. */
+  previous_plan?: AdventurePlan;
   created_at: string;
   updated_at: string;
 }

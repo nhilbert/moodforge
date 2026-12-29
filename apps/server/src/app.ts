@@ -16,6 +16,7 @@ import { LibraryService } from "./library";
 import { LiveService } from "./live";
 import { AdventureService } from "./adventures";
 import { ServerSettings } from "./settings";
+import { answerFiles } from "./planner/answers";
 import { AnthropicPlanner } from "./planner/anthropic";
 import { RecordedPlanner } from "./planner/recorded";
 import type { LlmPlanner } from "./planner/types";
@@ -58,7 +59,7 @@ function signingSecret(dataDir: string): string {
 function makePlanner(cfg: Config, db: Db): LlmPlanner | null {
   const p = cfg.planner;
   if (p.kind === "anthropic")
-    return new AnthropicPlanner({ apiKey: cfg.anthropicApiKey, model: p.model, effort: p.effort, baseURL: p.baseUrl, maxTokens: p.maxTokens, onUsage: (u) => db.logLlm(u) });
+    return new AnthropicPlanner({ apiKey: cfg.anthropicApiKey, model: p.model, effort: p.effort, baseURL: p.baseUrl, maxTokens: p.maxTokens, onUsage: (u) => db.logLlm(u), saveAnswer: answerFiles(join(cfg.dataDir, "planner-answers"), console.error) });
   if (p.kind === "recorded" && p.recording) return new RecordedPlanner(p.recording, 3000);
   return null;
 }
@@ -132,6 +133,7 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
   return {
     server, db, lib, gen, adventures, backup, live,
     async close() {
+      await adventures.stop();
       await gen.stop();
       await new Promise<void>((res) => server.close(() => res()));
       await backup.flush();

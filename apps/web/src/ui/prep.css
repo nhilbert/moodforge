@@ -42,6 +42,7 @@
 .pbar i.indet{width:30%;animation:indet 1.4s ease-in-out infinite}
 @keyframes indet{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
 .skipd{margin-top:auto;padding:8px 4px 2px;font-size:.74rem;color:var(--b-dim)}
+.skipd+.skipd{margin-top:0}
 .skipd b{display:block;margin-bottom:2px}
 .skipd .lnk{font-size:.74rem;color:var(--b-dim)}
 

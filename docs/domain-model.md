@@ -315,7 +315,6 @@ repeat).
 
 ```
 score = tag_match            # 0..1, facet overlap with slot query + mood
-      + 0.3 * rating         # 0..1, from feedback, see below; only a rating above zero counts here
       - recency_penalty      # 1.0 if played in this session in the last 30 min, 0.5 if in the last 3 tracks of any session
       - family_penalty       # 0.5 if the previous track was from the same family
 excluded if: status != active, banned element, vocals not allowed for this slot, thumbs down in this slot
@@ -324,12 +323,14 @@ excluded if: status != active, banned element, vocals not allowed for this slot,
 `rating` = (ups − 2·downs − 0.5·skips) / (plays + 3), clipped to −1..1. The weights are starting values to tune by ear,
 not derived from data.
 
-A rating below zero (skips, a thumbs-down in another slot) is not part of the score. It makes the track's wait count for
+The rating is not part of the score. A rating below zero (skips, a thumbs-down in another slot) makes the track's wait count for
 less, see below: the wait is multiplied by 2^(4·rating), 0.71 after one skip, 0.5 when a track was skipped three times
 out of three, never less than 1/16. The track comes round later than its equals (after about 14 other tracks instead of
 11 in a list of twelve), and it does come round. (Until 2026-12-02 the minus was in the score, where the smallest one
 put a track behind all its equals for good: in a list longer than half an hour, a track skipped once was not played
-again that evening.)
+again that evening.) A rating above zero makes the wait count for more: times 2^(3·rating), 1.7 after a thumbs-up. A
+liked track comes round sooner and the others still get their turn. (Until 2026-12-29 it raised the score, and a dozen liked tracks
+in a list of 24 kept the other twelve from playing at all.)
 
 Most playlists are lists of equals (one mood, or no labels), so what happens between tracks with the same score decides
 whether "shuffle" is one (`packages/domain/src/selection.ts`):

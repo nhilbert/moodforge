@@ -240,7 +240,7 @@ describe("adventures", () => {
     expect(planner.calls).toHaveLength(1);
     const prompt = await api("/api/music-prompt", { json: { scene: "Mill", state: "normal" } });
     expect(prompt.status).toBe(402);
-    expect((await api("/api/usage")).body.planner).toEqual({ spent_usd: 2.5, cap_usd: 2 });
+    expect((await api("/api/usage")).body.planner).toEqual({ spent_usd: 2.5, cap_usd: 2, reserved_usd: 0 });
   });
 
   it("cancels what waits in the queue on Stop and when a line is removed; running takes finish", async () => {
@@ -336,6 +336,124 @@ describe("adventures", () => {
     const r = await api(`/api/adventures/${created.body.adventure.id}/plan`, { method: "POST", json: {} });
     expect(r.status).toBe(409);
     expect(r.body.error).toMatch(/ANTHROPIC_API_KEY/);
+  });
+});
+
+describe("a planner run", () => {
+  /** A planner the test answers by hand; `max` is what one plan reserves. */
+  function byHand(max = 3) {
+    const calls: { signal: AbortSignal; mayGoOn: () => string | undefined; answer: (r?: RawPlan) => void }[] = [];
+    return { calls, provider: "test", model: "hand", smallCallUsd: 0.1, estimate: () => ({ low: 0.5, high: 1, max, known: true }), musicPrompt: async () => "x",
+      plan: (_i: unknown, _p: unknown, signal: AbortSignal, mayGoOn: () => string | undefined) => new Promise((ok, no) => {
+        signal.addEventListener("abort", () => no(new Error("late")), { once: true });
+        calls.push({ signal, mayGoOn, answer: (r = raw) => ok({ raw: structuredClone(r) }) });
+      }) };
+  }
+  const upload = async () => (await api("/api/adventures?filename=mill.txt", { body: text })).body.adventure.id as string;
+  const restart = async (p: unknown, env = {}) => { await app.close(); planner = p as RecordedPlanner; await start(env); };
+
+  it("can be stopped: the plan there was stays, and a new run can start", async () => {
+    const hand = byHand();
+    await restart(hand);
+    const id = await upload();
+    expect((await api(`/api/adventures/${id}`)).body.adventure.plan_cost).toEqual({ low: 0.5, high: 1, max: 3 });
+    await api(`/api/adventures/${id}/plan`, { json: {} });
+    const r = await api(`/api/adventures/${id}/plan/cancel`, { json: {} });
+    expect(r.status).toBe(200);
+    expect(r.body.adventure.planning).toEqual({ status: "idle", stopped: true });
+    expect(hand.calls[0].signal.aborted).toBe(true);
+    await api(`/api/adventures/${id}/plan`, { json: {} });
+    hand.calls[1].answer();
+    await app.adventures.whenPlanned(id);
+    const a = (await api(`/api/adventures/${id}`)).body.adventure;
+    expect(a.planning).toEqual({ status: "idle" });
+    expect(a.plan.places).toHaveLength(2);
+    // Nothing runs: stopping changes nothing.
+    expect((await api(`/api/adventures/${id}/plan/cancel`, { json: {} })).body.adventure.planning).toEqual({ status: "idle" });
+  });
+
+  it("is stopped with the server", async () => {
+    const hand = byHand();
+    await restart(hand);
+    const id = await upload();
+    await api(`/api/adventures/${id}/plan`, { json: {} });
+    await restart(hand);
+    expect(hand.calls[0].signal.aborted).toBe(true);
+    expect((await api(`/api/adventures/${id}`)).body.adventure.planning).toMatchObject({ status: "failed", error: expect.stringMatching(/server restart/) });
+  });
+
+  it("ends at the deadline with a reason", async () => {
+    const { AdventureService } = await import("../src/adventures");
+    const s = new AdventureService(app.db, app.gen, byHand() as never, () => undefined, undefined, 0, 20);
+    const id = await upload();
+    s.startPlanning(id);
+    await s.whenPlanned(id);
+    expect(s.view(id).planning).toMatchObject({ status: "failed", error: expect.stringMatching(/took longer than/) });
+  });
+
+  it("holds back what running calls can cost, so that two together cannot pass the limit", async () => {
+    const hand = byHand(3);
+    await restart(hand, { PLANNER_BUDGET_USD_MONTH: "3.2" });
+    const [a, b] = [await upload(), await upload()];
+    expect((await api(`/api/adventures/${a}/plan`, { json: {} })).status).toBe(202);
+    const second = await api(`/api/adventures/${b}/plan`, { json: {} });
+    expect(second).toMatchObject({ status: 402, body: { error: expect.stringMatching(/still running/) } });
+    // Its own reservation does not stand in the way of a second attempt; what was booked meanwhile does.
+    expect(hand.calls[0].mayGoOn()).toBeUndefined();
+    app.db.logLlm({ purpose: "plan", model: "m", input_tokens: 1, output_tokens: 1, usd: 2.9 });
+    expect(hand.calls[0].mayGoOn()).toMatch(/only \$0.30 of this month/);
+    hand.calls[0].answer();
+    await app.adventures.whenPlanned(a);
+    // Less left than a plan needs at least: refused before anything is paid.
+    expect((await api(`/api/adventures/${b}/plan`, { json: {} })).body.error).toMatch(/about \$0.50 or more/);
+    expect(app.adventures.plannerUsage()).toMatchObject({ spent_usd: 2.9, reserved_usd: 0 });
+  });
+});
+
+describe("a place taken out by the GM", () => {
+  const save = (id: string, version: number, ids: string[]) => api(`/api/scenes/${id}`, { method: "PUT", json: { base: version, scenes: ids.map((x) => ({ id: x, name: x })) } });
+
+  it("is remembered when its scene is gone, also after planning again, until it is put back", async () => {
+    const a = await planned();
+    const [mill, cellar] = a.plan.places.map((p: { id: string }) => p.id);
+    expect((await save(a.id, 0, [mill])).status).toBe(200); // the cellar never had a scene here: not taken out
+    expect((await api(`/api/adventures/${a.id}`)).body.adventure.plan.places[1].removed).toBeFalsy();
+    await save(a.id, 1, [mill, cellar]);
+    await save(a.id, 2, [mill]);
+    await api(`/api/adventures/${a.id}/plan`, { json: {} });
+    await app.adventures.whenPlanned(a.id);
+    let v = (await api(`/api/adventures/${a.id}`)).body.adventure;
+    expect(v.plan.places.find((p: { id: string }) => p.id === cellar)).toMatchObject({ removed: true, removed_by_gm: true });
+    expect(userMessage(planner.calls[1])).toContain("place taken out by the game master");
+    v = (await api(`/api/adventures/${a.id}/places/${cellar}`, { method: "PATCH", json: { removed: false } })).body.adventure;
+    expect(v.plan.places.find((p: { id: string }) => p.id === cellar).removed).toBeUndefined();
+    await save(a.id, 3, [mill]); // before the live screen was opened again: still in
+    expect((await api(`/api/adventures/${a.id}`)).body.adventure.plan.places.every((p: { removed?: boolean }) => !p.removed)).toBe(true);
+  });
+});
+
+describe("undoing a replan", () => {
+  it("goes back and forward between the two plans", async () => {
+    const a = await planned();
+    expect(a.other_plan).toBeUndefined();
+    expect((await api(`/api/adventures/${a.id}/plan/undo`, { json: {} })).status).toBe(409);
+    const one = structuredClone(raw);
+    one.places = [one.places[0]];
+    one.places[0].routes = [];
+    await app.close();
+    planner = new RecordedPlanner(one);
+    await start();
+    await api(`/api/adventures/${a.id}/plan`, { json: {} });
+    await app.adventures.whenPlanned(a.id);
+    const v = (await api(`/api/adventures/${a.id}`)).body.adventure;
+    expect(v.previous_plan).toBeUndefined();
+    expect(v.other_plan).toMatchObject({ newer: false, changes: { places_dropped: [a.plan.places[1].name], places_added: [] } });
+    const live = (x: { plan: { places: { id: string; removed?: boolean }[] } }) => x.plan.places.filter((p) => !p.removed).map((p) => p.id);
+    expect(live(v)).toHaveLength(1);
+    const back = (await api(`/api/adventures/${a.id}/plan/undo`, { json: {} })).body.adventure;
+    expect(live(back)).toEqual(live(a));
+    expect(back.other_plan.newer).toBe(true);
+    expect(live((await api(`/api/adventures/${a.id}/plan/undo`, { json: {} })).body.adventure)).toEqual(live(v));
   });
 });
 

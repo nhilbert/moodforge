@@ -2,6 +2,7 @@
 // provider; the rest of the server only sees RawPlan, so providers are swappable.
 
 import type { AdventurePlan, AdventureSetting, GameState, PlannerUsage, RawPlan, Vocals } from "@moodforge/domain";
+import type { PlanCost } from "./cost";
 
 export interface PlannerInput {
   title: string;
@@ -21,6 +22,8 @@ export interface PlannerProgress {
 
 export interface PlannerResult {
   raw: RawPlan;
+  /** What of the answer could not be read and was left out. */
+  warnings?: string[];
   usage?: PlannerUsage;
 }
 
@@ -44,14 +47,27 @@ export interface MoodItem {
   text: string;
 }
 
+/** The moods found; `problem` says why some of the tracks were not judged. */
+export interface MoodResult {
+  moods: Record<string, string>;
+  problem?: string;
+}
+
+/** Asked before every further paid call of a run; a text says why it must not be made. */
+export type MayGoOn = () => string | undefined;
+
 export interface LlmPlanner {
   readonly provider: string;
   readonly model: string;
-  plan(input: PlannerInput, onProgress?: (p: PlannerProgress) => void, signal?: AbortSignal): Promise<PlannerResult>;
+  plan(input: PlannerInput, onProgress?: (p: PlannerProgress) => void, signal?: AbortSignal, mayGoOn?: MayGoOn): Promise<PlannerResult>;
+  /** What planning a text of so many characters will probably cost; `known` is false when the model's price is not (then counted at the highest). */
+  estimate?(chars: number, previous?: AdventurePlan): PlanCost & { known: boolean };
+  /** The most one short call (music prompt, one batch of moods) can cost, in US dollars. */
+  readonly smallCallUsd?: number;
   /** One English text-to-music prompt (genre, instruments, tempo, feeling) for a scene and state. */
   musicPrompt(input: MusicPromptInput, signal?: AbortSignal): Promise<string>;
   /** One mood from MUSIC_MOODS per track, judged from its prompt or title; keys absent when unsure. */
-  musicMoods(items: MoodItem[], signal?: AbortSignal): Promise<Record<string, string>>;
+  musicMoods(items: MoodItem[], signal?: AbortSignal, mayGoOn?: MayGoOn): Promise<MoodResult>;
 }
 
 export class PlannerError extends Error {}

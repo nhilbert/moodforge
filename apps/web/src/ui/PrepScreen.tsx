@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   activeItems, buildScenes, mergeBuiltScenes, playlistIds, DEFAULT_MOODS, DEFAULT_SETTING, locateQuote, MUSIC_MOODS, neededItems, paragraphs, soundCategory, SOUND_CATEGORIES, titleFromText,
-  type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanItem, type PlanPlace, type PlanSection,
+  type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanChanges, type PlanItem, type PlanPlace, type PlanSection,
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
@@ -68,6 +68,8 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
   const setErr = (e: unknown, again?: () => void) => { setErrState(e); setRetry(() => (e && again ? again : null)); };
   const [lost, setLost] = useState(0);
   const [toastMsg, setToast] = useState<string | null>(null);
+  /** A plan replaced the one before while this page was open: the plan step says what changed and offers the way back. */
+  const [replanned, setReplanned] = useState<string | null>(null);
   const [, force] = useState(0);
   const toastT = useRef<number | undefined>(undefined);
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -111,6 +113,23 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
     }
   };
 
+  /** A planner run ended without an error: stopped, or with a plan. */
+  const planEnded = (a: AdventureView) => {
+    if (a.planning.stopped) { toast(a.plan ? "Planning stopped. The plan is unchanged." : "Planning stopped"); return; }
+    if (!a.plan) return;
+    show(a, true);
+    if (a.other_plan && !a.other_plan.newer) setReplanned(a.id);
+    toast(`Plan ready: ${a.plan.places.filter((p) => !p.removed).length} places`);
+  };
+  const undoPlan = () => adv && act(null, async () => {
+    const a = await api.undoPlan(adv.id);
+    if (a.id !== shown.current) return;
+    setReplanned(null);
+    if (!a.plan?.places.some((p) => p.id === placeId && !p.removed)) { setPlaceId(a.plan?.places.find((p) => !p.removed)?.id ?? ""); setSel(null); }
+    toast(a.other_plan?.newer ? "The previous plan is back" : "The newer plan is back");
+    return a;
+  });
+
   // Poll while the planner or generation runs.
   const running = !!adv && (adv.planning.status === "running" || Object.values(adv.extras).some((x) => x.progress && (x.progress.state === "queued" || x.progress.state === "generating")));
   useEffect(() => {
@@ -126,7 +145,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
           // A failed run keeps the old plan: say that it failed, on the step in view, not "Plan ready".
           // (A first plan that fails shows its error in the intake step already.)
           if (a.planning.status === "failed") { if (a.plan) setErr(new Error(`Planning again failed: ${a.planning.error ?? "no reason given"}. The previous plan is unchanged.`)); }
-          else if (a.plan) { show(a, true); toast(`Plan ready: ${a.plan.places.filter((p) => !p.removed).length} places`); }
+          else planEnded(a);
           setList(await plannedList());
         }
       } catch { setLost((n) => n + 1); /* next tick; shown after a few misses */ }
@@ -274,6 +293,8 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
   const openLive = async () => {
     if (!plan || !adv) return;
     const other = setup.adventure_id !== adv.id;
+    /** The scenes on the live screen afterwards: a place without one is no place to start at. */
+    let opened: Set<string> | null = null;
     // The scenes there now are sent to the server first, so they come back when they are opened
     // again; the GM is asked only when that cannot be done.
     if (other && !(await leave(`“${adv.name}”`, setBusy))) return;
@@ -285,10 +306,16 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
       await syncNow();
       let here = (await db.setup.get()) ?? { id: "current" as const, name: adv.name, scenes: [], adventure_id: adv.id };
 
+      // The sync may have told the server of scenes that were removed: their places are out of the
+      // plan, so it is asked for again. Without an answer nothing new is added, else a scene removed
+      // a moment ago would come back.
+      let cur = adv, current = true;
+      try { cur = await api.get(adv.id); update(cur); } catch { current = false; }
+
       // 2. Music this browser added by hand that the plan does not know yet is handed to the plan.
-      let cur = adv;
       try {
-        const shaOf = new Map(Object.values(adv.extras).flatMap((x) => x.assets).map((a) => [a.id, a.sha256]));
+        const plan = cur.plan ?? adv.plan!;
+        const shaOf = new Map(Object.values(cur.extras).flatMap((x) => x.assets).map((a) => [a.id, a.sha256]));
         let changed = false;
         for (const sc of here.scenes) {
           const pl = plan.places.find((p) => p.id === sc.id && !p.removed);
@@ -318,13 +345,17 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
       // Files still named after their prompt take the name of their plan line (store/planNames.ts).
       try { await nameTracksAfterPlan(lib, fresh, cur.extras, local); } catch { /* the old names stay */ }
       here = (await db.setup.get()) ?? here;
-      const scenes = mergeBuiltScenes(here.adventure_id === adv.id ? here.scenes : [], buildScenes(fresh, local));
+      const mine = here.adventure_id === adv.id ? here.scenes : [];
+      const built = buildScenes(fresh, local);
+      const scenes = mergeBuiltScenes(mine, current || !mine.length ? built : built.filter((b) => mine.some((s) => s.id === b.id)));
+      opened = new Set(scenes.map((s) => s.id));
       // The name stays what the sync above left here (the server's, or one typed here that is still to be sent).
       await save(here.adventure_id === adv.id ? { ...here, scenes } : { id: "current", name: cur.name, scenes, adventure_id: adv.id });
     } finally { setBusy(null); }
     // Start at the place on screen if it is ready, else at the first ready place.
     const ready = (p: PlanPlace) => { const s = scopeItems(p); return s.length > 0 && s.every(isLocal); };
-    const start = place && ready(place) ? place : places.find(ready);
+    const there = places.filter((p) => !opened || opened.has(p.id));
+    const start = place && there.includes(place) && ready(place) ? place : there.find(ready);
     onLive(start?.id);
   };
 
@@ -400,6 +431,12 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
       {busy && !err && <div class="bar" role="status">{busy}{waiting && <button class="lnk" onClick={() => void stopGenerating()} title="Cancel the takes that have not started; the ones being made now finish">Stop</button>}</div>}
       {lost >= 3 && !err && <div class="bar" role="status">Lost the connection to the server. Planning and generation go on there; this page catches up when it is back.</div>}
       <Problem err={err} onRetry={retry ?? undefined} onDismiss={() => setErr(null)} />
+      {step === 2 && adv?.other_plan && replanned === adv.id && (
+        <div class="bar" role="status">Planned again: {changesText(adv.other_plan.changes)}.
+          <button class="lnk" onClick={() => void undoPlan()}>Undo: back to the previous plan</button>
+          <button class="lnk" onClick={() => setReplanned(null)}>Keep</button>
+        </div>
+      )}
       {step === 1 || !plan || !adv ? (
         <Intake
           srv={srv} adv={adv} list={list}
@@ -414,6 +451,8 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
           })}
           onSetting={(patch) => adv && act(null, () => api.update(adv.id, patch))}
           onPlan={() => adv && act(null, () => api.plan(adv.id))}
+          onStop={() => adv && act(null, async () => { const a = await api.stopPlan(adv.id); if (a.id === shown.current) planEnded(a); return a; })}
+          onUndo={() => void undoPlan()}
           onShowPlan={() => setStep(2)}
         />
       ) : (
@@ -423,6 +462,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
             progress={(p) => { const s = scopeItems(p); return [s.filter(isLocal).length, s.length]; }}
             onPlace={(id) => { setPlaceId(id); setSel(null); setSection(null); }}
             onSection={(s) => { setSection(s); setSel(null); }}
+            onBack={(p) => void act(null, () => api.place(adv.id, p.id, { removed: false })).then((ok) => { if (ok) toast(`“${p.name}” is back in the plan. Its scene comes with “Open live screen”.`); })}
           />
           <PlanColumn
             plan={plan} adv={adv} place={place} places={places} sel={sel} busy={!!busy}
@@ -442,6 +482,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
             onPrompt={(i, v) => void act(null, () => api.item(adv.id, i.id, { prompt: v }))}
             onFilter={(i, v) => void act(null, () => api.item(adv.id, i.id, i.layer === "music" ? { mood: v } : { category: v }))}
             onRemove={(i) => void act(null, () => api.item(adv.id, i.id, { removed: true })).then(() => { setSel(null); toast("Removed from the plan"); })}
+            onChecked={(i) => void act(null, () => api.item(adv.id, i.id, { checked: true }))}
             onGenerate={async (i) => {
               const c = extra(i)?.credits ?? 0;
               if (c && !(await ask({ title: `Generate “${i.label}” now?`, body: [`About ${fmt(c)} ElevenLabs credits (estimate).`], ok: "Generate" }))) return;
@@ -483,12 +524,12 @@ function Steps({ step, done = false, title, onRename, sub, canPlan, onStep, righ
 
 // ---------- step 1: adventure and setting ----------
 
-function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, onShowPlan }: {
+function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, onStop, onUndo, onShowPlan }: {
   srv: Health; adv: AdventureView | null; list: AdventureSummary[];
   onPick: (id: string) => void; onNew: () => void;
   onCreate: (body: Blob | string, name: string, setting: AdventureView["setting"]) => void;
   onSetting: (p: { name?: string; setting?: Partial<AdventureView["setting"]> }) => void;
-  onPlan: () => void; onShowPlan: () => void;
+  onPlan: () => void; onStop: () => void; onUndo: () => void; onShowPlan: () => void;
 }) {
   const [paste, setPaste] = useState("");
   // Before an adventure exists the setting is kept here and sent with the upload. It starts
@@ -555,6 +596,10 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
                 <dt>Fights</dt><dd>{fights.length ? `${fights.length} ${fights.length === 1 ? "place" : "places"} (${fights.map((p) => p.name).join(", ")})` : "none planned"}</dd>
                 {plan.warnings.length > 0 && <><dt>Check</dt><dd>{plan.warnings.join("; ")}</dd></>}
                 <dt>Planner</dt><dd>{plan.planner.model}{plan.planner.usage?.usd != null && plan.planner.usage.input_tokens ? ` · ${fmt(plan.planner.usage.input_tokens)} in, ${fmt(plan.planner.usage.output_tokens)} out · about $${plan.planner.usage.usd.toFixed(2)}` : ""}</dd>
+                {adv.other_plan && (
+                  <><dt>{adv.other_plan.newer ? "Newer plan" : "Planned again"}</dt>
+                    <dd>{adv.other_plan.newer ? "Compared to this one: " : ""}{changesText(adv.other_plan.changes)}. {pl?.status !== "running" && <button class="lnk" onClick={onUndo}>{adv.other_plan.newer ? "Use the newer plan again" : "Undo: back to the previous plan"}</button>}</dd></>
+                )}
               </dl>
             ) : <p class="muted">Not planned yet.</p>}
           </>
@@ -564,7 +609,8 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
             <div class="muted">The planner is off: set <code>ANTHROPIC_API_KEY</code> in the server's <code>.env</code> and restart it. Scenes can still be built by hand in the Scenes tab.</div>
           ) : pl?.status === "running" ? (
             <div class="reading">
-              <div>{pl.places ? `Writing the plan · ${pl.places} ${pl.places === 1 ? "place" : "places"} so far` : `Reading ${adv!.source.pages.length} pages and thinking`} · {elapsed} s</div>
+              <div class="row"><span>{pl.places ? `Writing the plan · ${pl.places} ${pl.places === 1 ? "place" : "places"} so far` : `Reading ${adv!.source.pages.length} pages and thinking`} · {elapsed} s</span>
+                <button class="lnk" onClick={onStop} title="What the planner read and wrote until now is charged">Stop</button></div>
               <div class="pbar"><i class="indet" /></div>
             </div>
           ) : (
@@ -573,7 +619,7 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
                 ? <><button class="btn pri" onClick={onShowPlan}>Show plan ▸</button><button class="btn" onClick={onPlan}>Plan again</button></>
                 : <button class="btn pri" disabled={!adv} onClick={onPlan}>Read and plan</button>}
               <span class="muted">
-                {adv ? `One request to ${srv.planner.model}, about ${fmt(Math.round(adv.source.chars / 3.2 / 1000))}k tokens of text.` : "Give the adventure first."}
+                {adv ? `One request to ${srv.planner.model}, about ${fmt(Math.round(adv.source.chars / 3.2 / 1000))}k tokens of text.${costText(adv.plan_cost)}` : "Give the adventure first."}
                 {plan && " Planning again keeps your edits."}
               </span>
             </div>
@@ -610,16 +656,36 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
   );
 }
 
+const dollars = (n: number) => (n < 0.01 ? "less than $0.01" : `$${n.toFixed(2)}`);
+/** What the next planning will cost, before it starts: a range, since how much the model writes shows only afterwards. */
+const costText = (c: AdventureView["plan_cost"]) =>
+  !c ? "" : ` Probably ${dollars(c.low)}${dollars(c.low) === dollars(c.high) ? "" : ` to ${dollars(c.high)}`}, at most ${dollars(c.max)} per answer.`;
+
+/** "2 places new (Mill, Cellar), 1 line gone", for the GM who planned again. */
+function changesText(c: PlanChanges): string {
+  const names = (l: string[]) => ` (${l.slice(0, 4).join(", ")}${l.length > 4 ? ", …" : ""})`;
+  const n = (k: number, what: string) => `${k} ${what}${k === 1 ? "" : "s"}`;
+  return [
+    c.places_added.length && `${n(c.places_added.length, "place")} new${names(c.places_added)}`,
+    c.places_dropped.length && `${n(c.places_dropped.length, "place")} gone${names(c.places_dropped)}`,
+    c.lines_added && `${n(c.lines_added, "line")} new`,
+    c.lines_dropped && `${n(c.lines_dropped, "line")} gone`,
+  ].filter(Boolean).join(", ") || "the same places and lines";
+}
+
 /** Fields of a draft setting the GM already changed from the built-in default. */
 const changedFields = (d: AdventureSetting) =>
   Object.fromEntries(Object.entries(d).filter(([k, v]) => DEFAULT_SETTING[k as keyof AdventureSetting] !== v));
 
 // ---------- places column ----------
 
-function Places({ plan, places, placeId, sectionId, progress, onPlace, onSection }: {
+function Places({ plan, places, placeId, sectionId, progress, onPlace, onSection, onBack }: {
   plan: AdventurePlan; places: PlanPlace[]; placeId: string; sectionId?: string;
   progress: (p: PlanPlace | null) => [number, number]; onPlace: (id: string) => void; onSection: (s: PlanSection) => void;
+  /** Puts a place back that the GM took out by removing its scene. */
+  onBack: (p: PlanPlace) => void;
 }) {
+  const out = plan.places.filter((p) => p.removed_by_gm);
   const other = plan.sections.filter((s) => s.kind !== "place");
   return (
     <div class="col places">
@@ -637,6 +703,12 @@ function Places({ plan, places, placeId, sectionId, progress, onPlace, onSection
       <button class={`pl dflt ${placeId === DEFAULTS ? "on" : ""}`} onClick={() => onPlace(DEFAULTS)}>
         <b>Whole adventure</b><span>fallback fight and success music</span>
       </button>
+      {out.length > 0 && (
+        <div class="skipd">
+          <b>Taken out: scene removed</b>
+          {out.map((p) => <div key={p.id}>{p.name} <button class="lnk" aria-label={`Put ${p.name} back into the plan`} onClick={() => onBack(p)}>Put back</button></div>)}
+        </div>
+      )}
       {other.length > 0 && (
         <div class="skipd">
           <b>Not turned into places</b>
@@ -655,6 +727,8 @@ interface PlanColProps {
   scope: { total: number; local: number; missing: number; credits: number; toStore: number; running: number } | null;
   onSel: (id: string) => void; onPlace: (id: string) => void; onPrepare: () => void; onMood: (m: string) => void;
   onCycle: (i: PlanItem) => void; onPrompt: (i: PlanItem, v: string) => void; onFilter: (i: PlanItem, v: string) => void; onRemove: (i: PlanItem) => void;
+  /** The GM listened: the files fit the line's new description. */
+  onChecked: (i: PlanItem) => void;
   onGenerate: (i: PlanItem) => void; onTake: (i: PlanItem) => void; onListen: (i: PlanItem) => void;
 }
 
@@ -694,7 +768,7 @@ function PlanColumn(props: PlanColProps) {
           {place.planned_minutes ? <span class="mchip">{place.planned_minutes} min</span> : <span class="mchip why">{place.optional ? "optional, " : ""}no time given</span>}
           <span class={`mchip ${place.fight.planned ? "" : "why"}`}>{place.fight.planned ? "Fight planned" : "No fight planned"}{place.fight.reason ? `: ${place.fight.reason}` : ""}</span>
         </div>
-        {place.routes.length > 0 && (
+        {place.routes.some((r) => places.some((p) => p.id === r.to)) && (
           <div class="meta routes"><span class="hd5">Ways</span>
             {place.routes.map((r) => { const to = places.find((p) => p.id === r.to); return to ? <button key={r.to} class="mchip lnkchip" onClick={() => props.onPlace(r.to)}>{r.label || to.name} → {to.name}</button> : null; })}
           </div>
@@ -760,7 +834,7 @@ function PlanColumn(props: PlanColProps) {
   );
 }
 
-function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, onRemove, onGenerate, onTake, onListen, busy }: PlanColProps & { i: PlanItem }) {
+function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, onRemove, onChecked, onGenerate, onTake, onListen, busy }: PlanColProps & { i: PlanItem }) {
   const on = sel === i.id;
   const p = pill(i);
   const x = adv.extras[i.id];
@@ -774,6 +848,7 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, o
     i.element && !i.element.default_on ? "starts off" : "",
     i.guess ? "guess, not in text" : "",
     i.source?.quote && !i.source.verified ? "quote not found" : "",
+    i.file_check && x?.assets.length ? "described differently now: listen" : "",
     x?.progress && p === "run" ? `${x.progress.done}/${x.progress.total}` : "",
   ].filter(Boolean);
   const title = p === "gen" ? "Click: keep as a suggestion only" : p === "dem" ? "Click: generate before play" : "";
@@ -824,6 +899,7 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, o
               <>
                 <button onClick={() => onListen(i)}>▶ Listen</button>
                 <button disabled={busy || p === "run"} onClick={() => onTake(i)}>Other take</button>
+                {i.file_check && <button title="The last plan describes this line differently from what its files were made for" onClick={() => onChecked(i)}>The files fit</button>}
               </>
             ) : p !== "run" ? <button disabled={busy} onClick={() => onGenerate(i)}>Generate this now{x?.credits ? ` · ~${fmt(x.credits)} credits` : ""}</button> : null}
             <button onClick={() => onRemove(i)}>Remove</button>

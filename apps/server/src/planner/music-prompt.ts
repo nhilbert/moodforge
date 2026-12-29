@@ -4,6 +4,7 @@
 // later by generationPrompt, so the prompt written here leaves it out.
 
 import { isMusicMood, MUSIC_MOODS } from "@moodforge/domain";
+import { jsonPart } from "./json";
 import type { MoodItem, MusicPromptInput } from "./types";
 
 export const MUSIC_PROMPT_SYSTEM = `You write prompts for a text-to-music model (ElevenLabs Music). The music plays quietly in the background of a tabletop role-playing game while people talk. The game master gives you a scene (a place or situation, often described in words about what is there, not how it sounds) and the game state the music is for. Turn it into music.
@@ -58,20 +59,19 @@ export const MOOD_SYSTEM = `You tag background music for a tabletop role-playing
 
 Fight music usually is Danger (or Horror, Epic), success cues Triumphant. Judge by the music described (tempo, instruments, feeling), not by single words. If a text says nothing about how the music feels, leave that track out.
 
-Answer with one JSON object only, mapping each track's key to its mood, e.g. {"a1": "Calm", "a2": "Danger"}.`;
+Answer with one JSON object only, mapping each track's key to its mood, e.g. {"1": "Calm", "2": "Danger"}.`;
 
+/** The tracks numbered 1, 2, 3…: the library's long ids would be copied into the answer, which costs more and goes wrong more easily. */
 export function moodMessage(items: MoodItem[]): string {
-  return items.map((i) => `${i.key}: ${i.text.replace(/\s+/g, " ").trim().slice(0, 400)}`).join("\n");
+  return items.map((i, n) => `${n + 1}: ${i.text.replace(/\s+/g, " ").trim().slice(0, 400)}`).join("\n");
 }
 
-/** The valid key → mood pairs of an answer; anything else is dropped. */
-export function readMoods(text: string, items: MoodItem[]): Record<string, string> {
-  const a = text.indexOf("{"), b = text.lastIndexOf("}");
+/** The valid pairs of an answer by the tracks' keys, anything else dropped; null when the answer cannot be read. */
+export function readMoods(text: string, items: MoodItem[]): Record<string, string> | null {
   let raw: unknown;
-  try { raw = JSON.parse(a >= 0 && b > a ? text.slice(a, b + 1) : text); } catch { return {}; }
-  const keys = new Set(items.map((i) => i.key));
+  try { raw = JSON.parse(jsonPart(text)); } catch { return null; }
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries((raw ?? {}) as Record<string, unknown>)) if (keys.has(k) && isMusicMood(v)) out[k] = v;
+  for (const [k, v] of Object.entries((raw ?? {}) as Record<string, unknown>)) { const i = items[Number(k) - 1]; if (i && isMusicMood(v)) out[i.key] = v; }
   return out;
 }
 
