@@ -61,6 +61,10 @@ flowchart LR
 - **Two modes** (foundations report section 2): Prep mode holds all editing, generation and approval. Live mode shows
   only scene, state, mood, ambience panel, fx pads (keys 1 to 8), the balance triangle and master volume, skip, thumbs, per-kind suggestions, and Silence. No file pickers live.
 - **Audio engine** on the Web Audio API. One gain bus per layer (music, ambience, fx) into a master bus.
+  - `audio/engine.ts` is what the rest of the app uses; it puts together `output.ts` (buses, levels, Silence, limiters,
+    stream), `music.ts` (tracks), `ambience.ts` with `ambiencePart.ts` (backgrounds and their parts), `effects.ts`
+    (single sounds) and `sounds.ts` (decoded files), and notices when the device pauses the sound. Each player ends
+    its own sounds in its `hardStop`.
   - Before the speakers and before the players' stream stands a limiter (`audio/limiter.ts`): normal level passes
     unchanged, peaks never leave above full scale. The stream keeps about 2 dB free for the encoder. The normalisation
     turns a sound up only until its loudest sample reaches full scale.
