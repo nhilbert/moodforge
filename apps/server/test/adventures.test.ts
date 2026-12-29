@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { TAKE_VARIATIONS, type RawPlan } from "@moodforge/domain";
-import { createApp, type App } from "../src/app";
+import { createApp, dbPath, type App } from "../src/app";
+import { Db } from "../src/db";
 import { readConfig } from "../src/config";
 import { extractPages } from "../src/extract";
 import { PlannerBudget } from "../src/planner/budget";
@@ -308,16 +309,26 @@ describe("adventures", () => {
   it("frees an adventure whose planning a restart interrupted", async () => {
     // A planner that never answers, then the server goes away mid-run (deploy, crash)
     await app.close();
-    const hanging = { provider: "test", model: "hang", plan: () => new Promise<never>(() => {}) };
+    const cost = { low: 0.5, high: 1, max: 3, known: true };
+    const hanging = { provider: "test", model: "hang", plan: () => new Promise<never>(() => {}), estimate: () => cost };
     app = await createApp(readConfig({ DATA_DIR: dir }), { generator: fake, planner: hanging as never, generation: { backoffMs: () => 10, log: () => undefined } });
     await new Promise<void>((r) => app.server.listen(0, "127.0.0.1", r));
     base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
     const id = (await api("/api/adventures?filename=mill.txt", { body: text })).body.adventure.id;
     await api(`/api/adventures/${id}/plan`, { method: "POST", json: {} });
     expect((await api(`/api/adventures/${id}`)).body.adventure.planning.status).toBe("running");
+    // As after a crash: the mark is still there, and nobody could book what the run cost.
+    const crashed = app.db.adventure(id)!;
+    await app.close();
+    const left = new Db(dbPath(readConfig({ DATA_DIR: dir })));
+    left.putAdventure({ ...left.adventure(id)!, planning: crashed.planning });
+    left.close();
+    app = await createApp(readConfig({ DATA_DIR: dir }), { generator: fake, planner: hanging as never, generation: { backoffMs: () => 10, log: () => undefined } });
+    expect(app.plannerBudget.usage().spent_usd).toBe(0.5);
     await app.close();
 
-    await start(); // same data directory, working planner
+    await start(); // same data directory, working planner; the run is counted once
+    expect(app.plannerBudget.usage().spent_usd).toBe(0.5);
     const after = (await api(`/api/adventures/${id}`)).body.adventure;
     expect(after.planning).toMatchObject({ status: "failed", error: expect.stringMatching(/interrupted by a server restart/) });
     expect((await api(`/api/adventures/${id}/plan`, { method: "POST", json: {} })).status).toBe(202);
@@ -668,5 +679,16 @@ describe("a database that cannot be written while a plan is made", () => {
     readOnly(false);
     expect(b.usage().spent_usd).toBe(3.5);
     expect(app.db.llmSpent(new Date().toISOString().slice(0, 7))).toBe(3.5);
+  });
+});
+
+describe("a change with a value of the wrong kind", () => {
+  it("is refused with its reason, not taken as done", async () => {
+    const a = await planned(), item = a.plan.places[0].items[0].id, place = a.plan.places[0].id;
+    const patch = (path: string, json: unknown) => api(`/api/adventures/${a.id}/${path}`, { method: "PATCH", json });
+    expect(await patch(`items/${item}`, { removed: "yes" })).toMatchObject({ status: 400, body: { error: "removed must be true or false" } });
+    expect((await patch(`items/${item}`, { status: "later" })).body.error).toMatch(/status must be one of library, generate, on_demand/);
+    expect((await patch(`places/${place}`, { name: 7 })).status).toBe(400);
+    expect((await patch(`items/${item}`, { label: "Renamed", prompt: null })).status).toBe(200);
   });
 });

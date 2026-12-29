@@ -1,10 +1,12 @@
 // Adventures: the text, the plan made from it, and what is generated for its lines.
 
-import { MAX_ADVENTURE, type AdventureAnswer, type AdventureProgress, type AdventuresAnswer, type CancelAnswer, type DeletedAnswer, type OrderAnswer } from "@moodforge/domain";
+import { MAX_ADVENTURE, type AdventureAnswer, type AdventureProgress, type AdventuresAnswer, type CancelAnswer, type DeletedAnswer, type OrderAnswer, type PlanStatus } from "@moodforge/domain";
 import { json, readBody, readJson } from "../http/body";
 import { HttpError } from "../http/errors";
-import { GENERATOR_OFF, parsePlaylist, requestKey } from "../http/parse";
+import { fields, GENERATOR_OFF, parsePlaylist, requestKey } from "../http/parse";
 import type { Route } from "../http/routes";
+
+const PLAN_STATUSES: PlanStatus[] = ["library", "generate", "on_demand"];
 
 export const adventureRoutes: Route[] = [
   ["GET", "/api/adventures", ({ d, res }) => json<AdventuresAnswer>(res, 200, { adventures: d.adventures.list() })],
@@ -46,28 +48,17 @@ export const adventureRoutes: Route[] = [
     json<OrderAnswer>(res, 202, d.adventures.generate(id, items, d.settings.budgetCreditsMonth, requestKey(b)));
   }],
   ["PATCH", "/api/adventures/:id/items/:item", async ({ d, req, res }, id, item) => {
-    const b = (await readJson(req)) as Record<string, unknown>;
-    json<AdventureAnswer>(res, 200, {
-      adventure: d.adventures.patchItem(id, item, {
-        status: typeof b?.status === "string" ? (b.status as "library") : undefined,
-        prompt: typeof b?.prompt === "string" ? b.prompt : undefined,
-        label: typeof b?.label === "string" ? b.label : undefined,
-        removed: typeof b?.removed === "boolean" ? b.removed : undefined,
-        checked: b?.checked === true || undefined,
-        category: typeof b?.category === "string" ? b.category : undefined,
-        mood: typeof b?.mood === "string" ? b.mood : undefined,
-      }),
-    });
+    const { checked, status, ...b } = fields(await readJson(req), { status: "string", prompt: "string", label: "string", removed: "boolean", checked: "boolean", category: "string", mood: "string" });
+    if (status !== undefined && !PLAN_STATUSES.includes(status as PlanStatus)) throw new HttpError(400, `status must be one of ${PLAN_STATUSES.join(", ")}`);
+    json<AdventureAnswer>(res, 200, { adventure: d.adventures.patchItem(id, item, { ...b, status: status as PlanStatus | undefined, checked: checked || undefined }) });
   }],
   ["POST", "/api/adventures/:id/items/:item/takes", async ({ d, req, res }, id, item) => {
     if (!d.generatorReady) throw new HttpError(503, GENERATOR_OFF, "generator_off");
     json<OrderAnswer>(res, 202, d.adventures.anotherTake(id, item, requestKey(await readJson(req))));
   }],
   ["PATCH", "/api/adventures/:id/places/:place", async ({ d, req, res }, id, place) => {
-    const b = (await readJson(req)) as Record<string, unknown>;
-    json<AdventureAnswer>(res, 200, { adventure: d.adventures.patchPlace(id, place, {
-      mood: typeof b?.mood === "string" ? b.mood : undefined, name: typeof b?.name === "string" ? b.name : undefined, music: parsePlaylist(b?.music),
-      removed: typeof b?.removed === "boolean" ? b.removed : undefined,
-    }) });
+    const body = await readJson(req);
+    const b = fields(body, { mood: "string", name: "string", removed: "boolean" });
+    json<AdventureAnswer>(res, 200, { adventure: d.adventures.patchPlace(id, place, { ...b, music: parsePlaylist((body as { music?: unknown }).music) }) });
   }],
 ];

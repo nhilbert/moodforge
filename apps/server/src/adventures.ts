@@ -60,7 +60,11 @@ export class AdventureService {
       if (r.planning.status !== "running") continue;
       r.planning = { status: "failed", error: INTERRUPTED_PLAN };
       this.save(r);
-      this.log(`planning of ${r.name} was interrupted by a restart`);
+      // A stop in order books what was read and written; after a crash or a power cut nobody knows. It
+      // counts with the least such a plan probably costs, so the month's limit is not passed unseen.
+      const usd = this.planner?.estimate?.(r.source.chars, r.plan ?? undefined).low;
+      if (usd) this.budget.book({ purpose: "plan", model: this.planner!.model, input_tokens: 0, output_tokens: 0, usd });
+      this.log(`planning of ${r.name} was interrupted by a restart${usd ? `; about $${usd} counted for it` : ""}`);
     }
   }
 

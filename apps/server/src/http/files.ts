@@ -39,7 +39,11 @@ export async function serveStatic(root: string, path: string, res: ServerRespons
   const body = await readFile(p);
   const type = ({ ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".woff": "font/woff", ".webmanifest": "application/manifest+json" } as Record<string, string>)[extname(p)] ?? "application/octet-stream";
   // The app's page, and the service worker, which has a policy of its own.
-  if (/\.(html|js)$/.test(p)) res.setHeader("content-security-policy-report-only", policy);
+  if (/\.(html|js)$/.test(p)) {
+    res.setHeader("content-security-policy-report-only", policy);
+    // Enforced: no other site may show the app in a frame and have its buttons pressed unseen.
+    res.setHeader("content-security-policy", "frame-ancestors 'none'");
+  }
   res.writeHead(200, { "content-type": type, "content-length": body.length });
   res.end(body);
 }

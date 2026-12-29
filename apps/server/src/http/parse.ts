@@ -29,6 +29,22 @@ export function parsePlaylist(v: unknown): PlaylistPatch | undefined {
   return { state: o.state as GameState, add: shas(o.add, "add"), adopt: shas(o.adopt, "adopt"), remove: shas(o.remove, "remove"), order: shas(o.order, "order"), mode: o.mode as PlaylistPatch["mode"] };
 }
 
+/**
+ * The named fields of a change, each of the kind it must have; a wrong one is refused, so that a
+ * change is never reported as made that was not. Fields left out (or null) stay undefined.
+ */
+export function fields<K extends Record<string, "string" | "boolean">>(b: unknown, kinds: K): { [P in keyof K]?: K[P] extends "string" ? string : boolean } {
+  if (!b || typeof b !== "object" || Array.isArray(b)) throw new HttpError(400, "JSON object expected");
+  const out: Record<string, unknown> = {};
+  for (const [k, kind] of Object.entries(kinds)) {
+    const v = (b as Record<string, unknown>)[k];
+    if (v === undefined || v === null) continue;
+    if (typeof v !== kind) throw new HttpError(400, `${k} must be ${kind === "string" ? "text" : "true or false"}`);
+    out[k] = v;
+  }
+  return out as ReturnType<typeof fields<K>>;
+}
+
 /** The fields of an asset the API lets callers change; unknown or invalid values are dropped. */
 export function assetPatch(body: unknown): Parameters<LibraryService["update"]>[1] {
   const b = (body ?? {}) as Record<string, unknown>;

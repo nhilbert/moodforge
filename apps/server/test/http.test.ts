@@ -178,7 +178,7 @@ describe("headers", () => {
     for (const p of ["/", "/listen/abc", "/sw.js"]) {
       const h = (await raw("GET", p)).headers;
       expect(h["content-security-policy-report-only"], p).toMatch(/connect-src 'self' blob: data: wss:\/\/live\.example https:\/\/live\.example;/);
-      expect(h["content-security-policy"], p).toBeUndefined();
+      expect(h["content-security-policy"], p).toBe("frame-ancestors 'none'");
     }
   });
 });
