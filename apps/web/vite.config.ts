@@ -6,6 +6,9 @@ import preact from "@preact/preset-vite";
 // the browser on one origin, as in production where the server also serves this app.
 const server = process.env.MOODFORGE_SERVER ?? "http://127.0.0.1:8787";
 
+/** How long the page may take from the network before the kept copy is shown. */
+const NAVIGATION_WAIT_MS = 3000;
+
 /** Files in public/ that the offline copy needs as well. */
 const PUBLIC_FILES = ["manifest.webmanifest", "icon.svg"];
 
@@ -37,18 +40,39 @@ const SHELL = ${JSON.stringify(shell)};
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
+// The version before stays one generation: a page still open from it asks for its own parts later
+// (online play is loaded when it is first used), and the server no longer has them. caches.keys()
+// lists the oldest first.
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((k) => k.startsWith("moodforge-shell-") && k !== CACHE).map((k) => caches.delete(k))))
+    .then((keys) => keys.filter((k) => k.startsWith("moodforge-shell-") && k !== CACHE).slice(0, -1))
+    .then((old) => Promise.all(old.map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
+const kept = () => caches.open(CACHE).then((c) => c.match("./"));
+// The page from the network when it answers in time (a new version shows at once), else the kept copy:
+// no network, a network that swallows everything, or a proxy whose server is down. A sign-in (a
+// redirect, 401, 403) and every other answer goes through to the browser.
+async function page(req) {
+  let timer;
+  const late = new Promise((res) => { timer = setTimeout(res, ${NAVIGATION_WAIT_MS}); });
+  const ctl = new AbortController();
+  const net = fetch(req, { signal: ctl.signal }).catch(() => Response.error());
+  const first = await Promise.race([net, late]);
+  clearTimeout(timer);
+  if (first && first.type !== "error" && first.status < 500) return first;
+  const copy = await kept();
+  // Not left hanging: the browser would let the next request for the page wait behind it.
+  if (copy) ctl.abort();
+  return copy || net;
+}
 self.addEventListener("fetch", (e) => {
   const req = e.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/files/")) return;
-  // The page: from the network when there is one (a new version shows at once), else the kept copy.
+  // Only the app's own page is kept; the players' page (/listen/) is always asked for.
   if (req.mode === "navigate") {
-    e.respondWith(fetch(req).catch(() => caches.open(CACHE).then((c) => c.match("./"))));
+    if (url.pathname === "/" || url.pathname === "/index.html") e.respondWith(page(req));
     return;
   }
   // Script, styles, fonts: names carry a content hash, so the kept copy is always right.

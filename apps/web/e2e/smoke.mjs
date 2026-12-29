@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { offlineStart } from "./offline.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -40,6 +41,9 @@ try {
   await page.getByRole("tab", { name: "Scenes" }).click();
   await page.screenshot({ path: path.join(out, "scenes.png"), fullPage: true });
   await page.getByRole("tab", { name: "Play" }).click();
+  const counted = page.getByTestId("sounds-here");
+  await counted.waitFor({ timeout: 5000 }).catch(() => undefined);
+  check("before the start: every sound is on this device", /^All \d+ sounds are on this device/.test(await counted.textContent().catch(() => "")), await counted.textContent().catch(() => "nothing shown"));
   await page.getByTestId("start").click();
   // Loudest of 8 readings over ~400 ms: one analyser window is only ~46 ms, and the test
   // tones (gated murmur, sparse spots) have quiet moments.
@@ -255,6 +259,7 @@ try {
   check("the tour ends where it started", (await page.locator(".help-page").count()) === 1);
   await page.getByRole("button", { name: "← Back to Play" }).click();
   check("Back to Play returns to the live screen", (await page.getByTestId("start").count()) + (await page.locator('[data-tour="play"]').count()) > 0);
+  await offlineStart({ browser, check, target: PORT, port: PORT + 1 });
 } catch (e) {
   check("no exception", false, String(e));
 } finally {
