@@ -31,8 +31,7 @@ RUN npm ci --omit=dev --workspace @moodforge/server --include-workspace-root=fal
     && mkdir -p /data && chown node:node /data
 COPY packages/domain/src packages/domain/src
 COPY apps/server/src apps/server/src
-# Not dry-run.ts: it needs the fakes of the tests, which are not in the image.
-COPY apps/server/scripts/backup.ts apps/server/scripts/restore.ts apps/server/scripts/migrate-to-s3.ts apps/server/scripts/s3-check.ts apps/server/scripts/live-check.ts apps/server/scripts/
+COPY apps/server/scripts apps/server/scripts
 COPY --from=build /app/apps/web/dist apps/web/dist
 USER node
 WORKDIR /app/apps/server
