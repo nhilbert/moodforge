@@ -188,7 +188,10 @@ describe("what the provider says", () => {
     await app.close();
     await start({ sfxConcurrency: 1 });
     fake.failures.push(new GenerationError("No credits left at ElevenLabs.", false, 401, { quota: true }));
+    let answer = () => {};
+    fake.hold = new Promise((r) => { answer = r; });
     await order("a heavy bell"); await order("a wooden wheel");
+    answer();
     await app.gen.whenIdle();
     expect(fake.calls).toHaveLength(1);
     expect(app.db.jobs("failed").map((j) => j.error)).toEqual(["No credits left at ElevenLabs.", "No credits left at ElevenLabs."]);
