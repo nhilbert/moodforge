@@ -1,5 +1,6 @@
 import { render, type JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import "./ui/tokens.css";
 import "./ui/style.css";
 import { Library } from "./store/library";
 import * as db from "./store/db";
