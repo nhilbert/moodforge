@@ -1,6 +1,5 @@
-// Subset of docs/domain-model.md needed by the browser audio core (build step 2).
-// Field names follow the domain model; entities not needed yet (Setting, Slot recipes,
-// AssetRequest, generation) are left out on purpose and added with their build step.
+// Assets, scenes and what plays. Requests and matching are in generation.ts, the plan in
+// plan.ts, the API's answers in api.ts; docs/domain-model.md has the overview.
 
 export type Layer = "music" | "ambience" | "fx";
 export type GameState = "normal" | "fight" | "success";

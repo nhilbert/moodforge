@@ -1,6 +1,6 @@
 // HTTP API. JSON in and out; one bearer token for /api when configured. The calls are listed in
 // routes/, by area; this file decides who may call and what is not part of the table.
-// Files: GET /api/assets/:id/url returns a time-limited URL (S3 presigned, or /files/... locally).
+// Files: GET /api/assets/:id/url returns a time-limited URL (/files/..., signed by this server).
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Health, ListenPass } from "@moodforge/domain";

@@ -2,7 +2,6 @@
 // starting points to tune by ear; no source gives preferred crossfade lengths.
 
 export const T = {
-  nextTrackCrossfade: 4,
   skipFadeOut: 2,
   skipGap: [1, 3] as [number, number],
   skipFadeIn: 3,

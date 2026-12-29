@@ -57,7 +57,7 @@ above, and a reverse proxy with HTTPS: away from `localhost`, browsers only offe
 
 ## Updating an existing installation
 
-What to know when updating from a version before 29 December 2026:
+What to know when updating from a version whose Settings do not show a line about the backup:
 
 - **Stopping takes longer.** Set `stop_grace_period: 30s` in the compose file, or Docker kills the server after 10 seconds,
   before its last backup is through. Nothing is lost then, but the backup waits for the next start.
