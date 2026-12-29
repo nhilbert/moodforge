@@ -9,7 +9,7 @@
     "dev:listen": "vite -c vite.listen.config.ts"
   },
   "dependencies": {
-    "@fontsource/cormorant-garamond": "^5.3.0",
+    "@fontsource/cormorant-garamond": "^6.0.0",
     "@fontsource/nunito-sans": "^5.3.0",
     "@moodforge/domain": "0.1.0",
     "livekit-client": "^2.26.2",
