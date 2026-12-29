@@ -335,7 +335,7 @@ describe("shuffle", () => {
     expect(share).toBeLessThan(1 / 3);
   });
 
-  it("a thumbs-up brings a track back sooner, as before", () => {
+  it("a thumbs-up brings a track back sooner", () => {
     const rng = seeded(11);
     const plain = Array.from({ length: 40 }, () => backAfter(eveningWith(12, 4, 3, rng, () => undefined)));
     const liked = Array.from({ length: 40 }, () => backAfter(eveningWith(12, 4, 3, rng, (time) => (time === 1 ? "up" : undefined))));
@@ -343,18 +343,40 @@ describe("shuffle", () => {
     expect(Math.min(...liked)).toBeGreaterThanOrEqual(7); // not within the half hour after it played
   });
 
+  it("many liked tracks play more often and leave none of the others out", () => {
+    const rng = seeded(21);
+    const c = list(24), liked = new Set(c.slice(0, 12).map((x) => x.id));
+    let up = 0, rest = 0;
+    for (let e = 0; e < 20; e++) {
+      const h = emptyHistory(), n = new Map<string, number>();
+      let last: string | undefined;
+      for (let k = 0; k < 60; k++) {
+        last = pickNext(c, "Calm", h, k * 240_000, last, rng)!.id;
+        h.played.push({ id: last, at: k * 240_000 });
+        const st = h.stats.get(last) ?? { ups: 0, downs: 0, skips: 0, plays: 0 };
+        if (liked.has(last) && !st.ups) st.ups = 1;
+        st.plays++;
+        h.stats.set(last, st);
+        n.set(last, (n.get(last) ?? 0) + 1);
+      }
+      expect(n.size).toBe(24); // every track of the list was heard that evening
+      for (const [id, k] of n) if (liked.has(id)) up += k; else rest += k;
+    }
+    expect(up).toBeGreaterThan(rest * 1.1);
+  });
+
   it("what counts against a track shortens its wait, and never to nothing", () => {
     expect(waitCounts(undefined)).toBe(1);
-    expect(waitCounts({ ups: 1, downs: 0, skips: 0, plays: 1 })).toBe(1); // liked: in the score, not here
+    expect(waitCounts({ ups: 1, downs: 0, skips: 0, plays: 1 })).toBeCloseTo(2 ** 0.75); // liked: its turn comes sooner
     expect(waitCounts({ ups: 0, downs: 0, skips: 1, plays: 1 })).toBeCloseTo(Math.SQRT1_2); // one skip: waits 1.4 times as long
     expect(waitCounts({ ups: 0, downs: 0, skips: 3, plays: 3 })).toBeCloseTo(0.5);
     expect(waitCounts({ ups: 0, downs: 9, skips: 0, plays: 0 })).toBeCloseTo(1 / 16);
-    // A skip no longer lowers the score, a thumbs-up still raises it.
+    // Neither a skip nor a thumbs-up changes the score.
     const h = emptyHistory();
     h.stats.set("a", { ups: 0, downs: 0, skips: 1, plays: 1 });
     h.stats.set("b", { ups: 1, downs: 0, skips: 0, plays: 1 });
     expect(score({ id: "a" }, "Calm", h, 0)).toBe(score({ id: "c" }, "Calm", h, 0));
-    expect(score({ id: "b" }, "Calm", h, 0)).toBeGreaterThan(score({ id: "c" }, "Calm", h, 0));
+    expect(score({ id: "b" }, "Calm", h, 0)).toBe(score({ id: "c" }, "Calm", h, 0));
   });
 });
 
