@@ -382,8 +382,12 @@ describe("budget and auth", () => {
 
   it("does not leave a wait for the queue hanging when the budget ends the last waiting job", async () => {
     fake.failures.push(new GenerationError("busy", true, 429));
+    const sfx = fake.sfx.bind(fake);
+    fake.sfx = async (p, signal) => { // while the take is being made
+      await api("/api/settings", { method: "PATCH", json: { budget_credits_month: 1 } });
+      return sfx(p, signal);
+    };
     await api("/api/requests", { method: "POST", json: { kind: "fx", description: "a creaking gate", duration_s: 1, policy: "generate" } });
-    await api("/api/settings", { method: "PATCH", json: { budget_credits_month: 1 } }); // while the take is being made
     // The take fails once and waits for its second try. The next pass of the queue holds it back
     // for the budget without running anything: that pass has to tell those who wait.
     const idle = await Promise.race([app.gen.whenIdle().then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))]);
