@@ -79,6 +79,15 @@ try {
   await a.evaluate(() => window.dispatchEvent(new Event("online"))); // one of the moments at which a device looks for news
   check("a change made there arrives on the first device while it plays", !!(await until(() => a.evaluate((l) => window.moodforge.ctrl.scenes[0].pads.some((p) => p.label === l), label))));
 
+  // The Adventure tab counts the files as they are now, also when only their place changes: let go, and fetched again.
+  await b.getByRole("tab", { name: "Adventure" }).click();
+  const open = b.getByRole("button", { name: /^Open in Play/ }), store = b.getByRole("button", { name: /^Store \d+ in this browser/ });
+  await open.waitFor();
+  await b.evaluate(async () => { const { lib } = window.moodforge; for (const x of lib.all()) await lib.removeHere(x.id); });
+  const gone = await store.waitFor({ timeout: 5000 }).then(() => true, () => false);
+  if (gone) await store.click();
+  check("files let go of are offered to be stored again, and then count as here", gone && await open.waitFor({ timeout: 20_000 }).then(() => true, () => false));
+
   // Without the server: what was fetched still plays.
   server.kill("SIGTERM");
   const stopped = await Promise.race([new Promise((r) => server.once("exit", () => r(true))), new Promise((r) => setTimeout(r, 15_000, false))]);
