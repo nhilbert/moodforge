@@ -242,6 +242,7 @@ apps/web/          browser app: Vite + Preact + TypeScript
                    labels, so a changed label or behaviour is changed there too
   e2e/smoke.mjs    headless browser check of the engine through bus meters, the tour and help
   e2e/live.mjs     what goes wrong in play: missing files, a paused device, hard stop, clipping, reload
+  e2e/ui.mjs       the screens in use: window sizes, sheets and keys, Back, Undo, a phone upright and sideways
   e2e/online.mjs   online play end to end: the app goes online, players listen, through a real LiveKit
 apps/server/        library server: API, generation queue, ElevenLabs adapter, storage (local, S3), adventures
   src/planner/     LLM port: prompt + JSON schema, Anthropic adapter, recorded adapter
