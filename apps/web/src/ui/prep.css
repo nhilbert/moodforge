@@ -18,10 +18,10 @@
 .step{border:1px solid var(--b-line);background:var(--b-card);border-radius:var(--r-pill);padding:6px 14px;font-size:var(--fs-l);font-weight:600;color:var(--b-dim);display:inline-flex;gap:8px;align-items:center}
 .step i{font-style:normal;width:18px;height:18px;border-radius:50%;background:var(--b-sunk);display:grid;place-items:center;font-size:.7rem}
 .step.on{color:var(--b-fg);border-color:var(--b-fg)}
-.step.done i{background:var(--ok);color:var(--fill-fg)}
-/* The third step is where the first two lead, not a place to go: no button shape, dim until it is reached */
-.step.state{border-color:transparent;background:transparent;padding-left:4px;padding-right:4px;opacity:.6}
-.step.state.on{opacity:1;border-color:transparent}.step.state.on i{background:var(--ok);color:var(--fill-fg);box-shadow:none}
+.step.done i{background:var(--ok-bg);color:var(--fill-fg)}
+/* The third step is where the first two lead, not a place to go: no button shape */
+.step.state{border-color:transparent;background:transparent;padding-left:4px;padding-right:4px}
+.step.state.on{opacity:1;border-color:transparent}.step.state.on i{background:var(--ok-bg);color:var(--fill-fg);box-shadow:none}
 .steps .sp{flex:1}
 .sum{font-size:var(--fs-m);color:var(--b-dim);display:flex;gap:12px;flex-wrap:wrap}
 .sum b{color:var(--b-fg);font-variant-numeric:tabular-nums}
@@ -49,7 +49,7 @@
 .meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .mchip{border:1px solid var(--b-line);background:var(--b-card);border-radius:var(--r-pill);padding:3px 11px;font-size:.78rem;font-weight:600;color:var(--b-fg)}
 select.mchip{appearance:none;cursor:pointer;padding-right:11px}
-.mchip.mood{background:var(--mood);color:var(--fill-fg);border-color:var(--mood)}
+.mchip.mood{background:color-mix(in oklab,var(--mood) var(--mood-fill),#000);color:var(--fill-fg);border-color:var(--mood)}
 .mchip.why{border-style:dashed;font-weight:400;color:var(--b-dim)}
 .mchip.lnkchip{font-weight:400}
 .mchip.okchip{color:var(--ok-fg);border-color:var(--ok-fg)}
@@ -71,7 +71,7 @@ select.mchip{appearance:none;cursor:pointer;padding-right:11px}
 
 .st.dem{border-style:dashed;color:var(--b-dim)}
 .st.run{color:var(--busy-fg);border-color:var(--busy-fg)}
-.st.rdy{background:var(--ok);border-color:var(--ok);color:var(--fill-fg)}
+.st.rdy{background:var(--ok-bg);border-color:var(--ok-bg);color:var(--fill-fg)}
 .st.fail{color:var(--bad-fg);border-color:var(--bad-fg)}
 .ed{grid-column:1/-1;display:grid;gap:6px;padding-top:6px}
 .ed textarea{width:100%;min-height:58px;border:1px solid var(--b-line);color:var(--b-fg);font:inherit;font-size:var(--fs-l);padding:6px 8px;resize:vertical}
@@ -86,7 +86,7 @@ select.mchip{appearance:none;cursor:pointer;padding-right:11px}
 .src p{margin:0 0 10px}
 .src .pgno{font-size:.7rem;color:var(--b-dim);border-top:1px dashed var(--b-line);margin:10px 0 6px;padding-top:4px}
 .src mark{background:color-mix(in oklab,var(--mk) 22%,transparent);color:inherit;border-radius:3px;padding:0 2px;cursor:pointer;border-bottom:2px solid var(--mk)}
-.src mark.act{background:var(--mk);color:#fff}
+.src mark.act{background:var(--mk);color:var(--b-bg)}
 .src .lang{font-size:.74rem;color:var(--b-dim);border-top:1px solid var(--b-line);padding-top:8px;margin-top:4px}
 
 .intake{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:6px 16px 16px;align-content:start;min-height:0;overflow:auto}

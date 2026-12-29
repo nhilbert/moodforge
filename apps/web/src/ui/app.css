@@ -118,9 +118,9 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .mode.seg2 button,.mode.seg3 button{border-radius:8px;padding:5px 8px;font-size:.82rem;font-weight:600}
 .moods{display:flex;flex-wrap:wrap;gap:5px}
 .moods button{border:1px solid var(--b-line);background:var(--b-card);padding:3px 10px;font-size:var(--fs-m)}
-.moods button.on{background:var(--mc);border-color:var(--mc);color:var(--fill-fg);font-weight:700}
+.moods button.on{background:color-mix(in oklab,var(--mc) var(--mood-fill),#000);border-color:var(--mc);color:var(--fill-fg);font-weight:700}
 .tagrow{display:flex;flex-wrap:wrap;gap:4px}
-.tagc{display:inline-block;border:1px solid var(--mc,var(--b-line));color:var(--mc,var(--b-fg));border-radius:var(--r-pill);padding:1px 9px;font-size:.78rem;font-weight:700;line-height:1.5}
+.tagc{display:inline-block;border:1px solid var(--mc,var(--b-line));color:color-mix(in oklab,var(--mc,var(--b-fg)) var(--mood-text),var(--b-fg));border-radius:var(--r-pill);padding:1px 9px;font-size:.78rem;font-weight:700;line-height:1.5}
 .tagc.v{--mc:var(--b-dim)}
 .tagc.v.voice{--mc:var(--c-music)}
 .lbled{display:grid;gap:8px;border:1px solid var(--b-line);border-radius:10px;padding:10px}
@@ -218,7 +218,7 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .library .kind small{color:var(--b-dim);font-variant-numeric:tabular-nums}
 .library .kind:hover{background:var(--b-sunk)}
 .library .kind.on{background:var(--on-bg,var(--b-fg));color:var(--on-fg,var(--b-bg));font-weight:700}
-.library .kind.on small{color:inherit;opacity:.75}
+.library .kind.on small{color:inherit}
 .library .lib-top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px}
 .library .lib-top p{margin:0}
 .library .sortby{display:flex;align-items:center;gap:8px;font-size:var(--fs-m);color:var(--b-dim)}
@@ -255,7 +255,7 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 /* Rename in place (ui/EditableTitle.tsx) */
 .etitle{display:flex;align-items:baseline;gap:4px;min-width:0}
 .etitle>b,.etitle>h4{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin:0}
-.etitle .ren{flex:none;border:0;background:transparent;color:var(--b-dim);padding:2px 4px;border-radius:6px;opacity:.6;line-height:0}
+.etitle .ren{flex:none;border:0;background:transparent;color:var(--b-dim);padding:2px 4px;border-radius:6px;opacity:.85;line-height:0}
 .etitle:hover .ren,.etitle .ren:focus-visible{opacity:1;color:var(--b-fg)}
 @media (pointer:coarse){.etitle .ren{opacity:1}}
 .retitle{width:100%;min-width:0;box-sizing:border-box;font:inherit;border:1px solid var(--b-fg);padding:3px 8px;color:var(--b-fg)}

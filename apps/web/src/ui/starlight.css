@@ -42,7 +42,7 @@
 
 /* ---- sound pads ---- */
 .pad{border-radius:18px;background:color-mix(in oklab,var(--b-card) 70%,transparent)}
-.pad kbd{border:0;background:transparent;color:var(--gold);font-family:var(--f);font-style:normal;font-size:var(--fs-xs);opacity:.85}
+.pad kbd{border:0;background:transparent;color:var(--gold);font-family:var(--f);font-style:normal;font-size:var(--fs-xs);opacity:1}
 .pad.hit{background:var(--on-bg);color:var(--on-fg);border-color:var(--accent);box-shadow:var(--glow)}
 .pad.hit .pi{color:var(--on-fg);border-color:currentColor;background:transparent}
 .pad.empty .pi{border:1px dashed var(--b-line)}

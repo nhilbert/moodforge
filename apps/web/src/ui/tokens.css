@@ -20,16 +20,16 @@
   --gap:14px; --edge:16px; --r-ctl:12px; --r-card:22px; --r-pill:999px;
   /* light: morning in the valley */
   --b-bg:#f4efe2; --b-fg:#2c322c; --b-dim:#5d665c; --b-card:#fffdf6; --b-line:#ddd3bc; --b-sunk:#f0e9d8;
-  --c-music:#476b9e; --c-atmo:#4c7a5c; --c-fx:#9a6f22; --accent:#3f5d4b;
-  --gold:#82662c; --hair:rgba(184,153,79,.2); --on-bg:#2f4a3c; --on-fg:#fbf8ef;
+  --c-music:#43679a; --c-atmo:#436f53; --c-fx:#85601b; --accent:#3f5d4b;
+  --gold:#7d6229; --hair:rgba(184,153,79,.2); --on-bg:#2f4a3c; --on-fg:#fbf8ef;
   --glow:0 4px 14px rgba(47,74,60,.2); --shadow:0 10px 30px rgba(90,74,40,.1);
   --track:rgba(63,93,75,.18);
   --knob:radial-gradient(circle,#fffdf6 0 42%,#b8994f 46% 56%,rgba(184,153,79,.25) 60% 68%,rgba(184,153,79,0) 71%);
   --tip-bg:#2f4a3c; --tip-fg:#fbf8ef; --warn:#a4382c;
   /* what went well, what is under way, what failed: as a dot or a filled button, and as text */
-  --ok:#3aa66b; --ok-fg:#2f8a57; --busy:#d99a2b; --busy-fg:#b77a12; --bad:#c2412d; --bad-fg:#c2412d;
+  --ok:#2f8f5a; --ok-bg:#2c7d50; --ok-fg:#226d47; --busy:#b0770f; --busy-fg:#8a5a08; --bad:#c2412d; --bad-fg:#b03a26;
   /* filled with the state or a mood, with this text on it */
-  --st-normal:#3f6b55; --st-fight:#a4382c; --st-success:#a8822f; --fill-fg:#fff;
+  --st-normal:#3f6b55; --st-fight:#a4382c; --st-success:#8a6a1f; --fill-fg:#fff; --mood-text:55%; --mood-fill:75%;
   --sky:radial-gradient(ellipse at 82% -12%,rgba(232,206,140,.5),transparent 55%),radial-gradient(ellipse at -5% 112%,rgba(140,170,150,.34),transparent 55%),radial-gradient(circle at 22% 14%,rgba(184,153,79,.4) 0 1px,transparent 2px),radial-gradient(circle at 58% 7%,rgba(184,153,79,.35) 0 1px,transparent 2px),radial-gradient(circle at 90% 30%,rgba(184,153,79,.35) 0 1px,transparent 2px),linear-gradient(180deg,#f8f4ea,#efe9da);
 }
 /* The dark theme twice: by the device's setting, and when it is asked for. */
@@ -41,7 +41,7 @@
   --track:rgba(200,222,234,.18);
   --knob:radial-gradient(circle,#fff 0 30%,#bfe2f5 56%,rgba(191,226,245,0) 71%);
   --tip-bg:#e9f2f6; --tip-fg:#0d1a21; --warn:#f0b3ad;
-  --ok:#3aa66b; --ok-fg:#2f8a57; --busy:#d99a2b; --busy-fg:#b77a12; --bad:#c2412d; --bad-fg:#c2412d;
+  --ok:#3aa66b; --ok-bg:#2c7d50; --ok-fg:#63c08d; --busy:#d99a2b; --busy-fg:#dba43f; --bad:#cc4632; --bad-fg:#f0897a;
   --sky:radial-gradient(circle at 14% 10%,rgba(255,255,255,.75) 0 1px,transparent 2px),radial-gradient(circle at 61% 5%,rgba(255,255,255,.6) 0 1px,transparent 2px),radial-gradient(circle at 86% 16%,rgba(255,255,255,.55) 0 1px,transparent 2px),radial-gradient(circle at 37% 3%,rgba(255,255,255,.5) 0 1px,transparent 2px),radial-gradient(circle at 74% 9%,rgba(255,255,255,.45) 0 1px,transparent 2px),radial-gradient(circle at 6% 30%,rgba(255,255,255,.4) 0 1px,transparent 2px),radial-gradient(circle at 95% 4%,rgba(255,255,255,.5) 0 1px,transparent 2px),radial-gradient(ellipse at 72% -12%,rgba(120,170,200,.3),transparent 55%),linear-gradient(180deg,#0e1d27 0%,#0b151b 55%,#0a1a16 100%);
   color-scheme:dark }}
 :root[data-theme="dark"]{
@@ -52,6 +52,6 @@
   --track:rgba(200,222,234,.18);
   --knob:radial-gradient(circle,#fff 0 30%,#bfe2f5 56%,rgba(191,226,245,0) 71%);
   --tip-bg:#e9f2f6; --tip-fg:#0d1a21; --warn:#f0b3ad;
-  --ok:#3aa66b; --ok-fg:#2f8a57; --busy:#d99a2b; --busy-fg:#b77a12; --bad:#c2412d; --bad-fg:#c2412d;
+  --ok:#3aa66b; --ok-bg:#2c7d50; --ok-fg:#63c08d; --busy:#d99a2b; --busy-fg:#dba43f; --bad:#cc4632; --bad-fg:#f0897a;
   --sky:radial-gradient(circle at 14% 10%,rgba(255,255,255,.75) 0 1px,transparent 2px),radial-gradient(circle at 61% 5%,rgba(255,255,255,.6) 0 1px,transparent 2px),radial-gradient(circle at 86% 16%,rgba(255,255,255,.55) 0 1px,transparent 2px),radial-gradient(circle at 37% 3%,rgba(255,255,255,.5) 0 1px,transparent 2px),radial-gradient(circle at 74% 9%,rgba(255,255,255,.45) 0 1px,transparent 2px),radial-gradient(circle at 6% 30%,rgba(255,255,255,.4) 0 1px,transparent 2px),radial-gradient(circle at 95% 4%,rgba(255,255,255,.5) 0 1px,transparent 2px),radial-gradient(ellipse at 72% -12%,rgba(120,170,200,.3),transparent 55%),linear-gradient(180deg,#0e1d27 0%,#0b151b 55%,#0a1a16 100%);
   color-scheme:dark }

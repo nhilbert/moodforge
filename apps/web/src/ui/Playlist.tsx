@@ -81,7 +81,7 @@ export function Playlist({ c, close, adventureId, online }: { c: LiveController;
           <b>{a?.title ?? "(file missing in this browser)"}</b>
           <small>{mmss(a?.duration_ms)}</small>
           <em>
-            {(a?.moods ?? []).map((m, i) => <span key={m} class="pl-mood" style={{ color: DEFAULT_MOODS[m] }}>{i ? " · " : ""}{m}</span>)}
+            {(a?.moods ?? []).map((m, i) => <span key={m} class="pl-mood" style={{ "--mc": DEFAULT_MOODS[m] }}>{i ? " · " : ""}{m}</span>)}
             {[on ? "playing now" : "", a?.vocals && a.vocals !== "none" ? (a.vocals === "wordless" ? "wordless choir" : "lyrics") : "", pl.skipped.has(id) ? "set aside with 👎" : ""].filter(Boolean).map((t) => <span key={t}> · {t}</span>)}
           </em>
         </button>
