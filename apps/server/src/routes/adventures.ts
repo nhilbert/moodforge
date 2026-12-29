@@ -1,6 +1,6 @@
 // Adventures: the text, the plan made from it, and what is generated for its lines.
 
-import { MAX_ADVENTURE, type AdventureAnswer, type AdventureProgress, type AdventuresAnswer, type CancelAnswer, type DeletedAnswer } from "@moodforge/domain";
+import { MAX_ADVENTURE, type AdventureAnswer, type AdventureProgress, type AdventuresAnswer, type CancelAnswer, type DeletedAnswer, type OrderAnswer } from "@moodforge/domain";
 import { json, readBody, readJson } from "../http/body";
 import { HttpError } from "../http/errors";
 import { GENERATOR_OFF, parsePlaylist, requestKey } from "../http/parse";
@@ -43,7 +43,7 @@ export const adventureRoutes: Route[] = [
     const view = d.adventures.view(id);
     const needs = (items?.length ? items : Object.keys(view.extras)).some((i) => (view.extras[i]?.credits ?? 0) + (view.extras[i]?.opener_credits ?? 0) > 0);
     if (!d.generatorReady && needs) throw new HttpError(503, GENERATOR_OFF, "generator_off");
-    json<AdventureAnswer>(res, 202, { adventure: d.adventures.generate(id, items, d.settings.budgetCreditsMonth, requestKey(b)) });
+    json<OrderAnswer>(res, 202, d.adventures.generate(id, items, d.settings.budgetCreditsMonth, requestKey(b)));
   }],
   ["PATCH", "/api/adventures/:id/items/:item", async ({ d, req, res }, id, item) => {
     const b = (await readJson(req)) as Record<string, unknown>;
@@ -61,7 +61,7 @@ export const adventureRoutes: Route[] = [
   }],
   ["POST", "/api/adventures/:id/items/:item/takes", async ({ d, req, res }, id, item) => {
     if (!d.generatorReady) throw new HttpError(503, GENERATOR_OFF, "generator_off");
-    json<AdventureAnswer>(res, 202, { adventure: d.adventures.anotherTake(id, item, requestKey(await readJson(req))) });
+    json<OrderAnswer>(res, 202, d.adventures.anotherTake(id, item, requestKey(await readJson(req))));
   }],
   ["PATCH", "/api/adventures/:id/places/:place", async ({ d, req, res }, id, place) => {
     const b = (await readJson(req)) as Record<string, unknown>;

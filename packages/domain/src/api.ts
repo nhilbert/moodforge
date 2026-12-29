@@ -167,6 +167,8 @@ export interface AdventureView {
   updated_at: string;
 }
 export interface AdventureAnswer { adventure: AdventureView }
+/** To an order: `repeated` says its request_key was known, so nothing was ordered now. */
+export interface OrderAnswer extends AdventureAnswer { repeated?: true }
 
 export interface AdventureSummary {
   id: string;

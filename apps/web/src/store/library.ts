@@ -203,22 +203,26 @@ export class Library {
    * that could not be fetched. `again`: the GM asked for it, so nothing is left alone.
    */
   async fetchAll(ids: string[], progress?: (done: number, total: number) => void, again = false): Promise<Asset[]> {
-    const todo = [...new Set(ids)].map((id) => this.map.get(id)).filter((a): a is Asset => !!a?.remote);
+    const todo = [...new Set(ids)].map((id) => this.map.get(id)).filter((a): a is Asset => !!a?.remote)
+      // Those that failed before go last, so that one the server cannot deliver holds up no other.
+      .sort((a, b) => (this.missing.get(a.id)?.tries ?? 0) - (this.missing.get(b.id)?.tries ?? 0));
     if (again) this.fullAt = null;
     const failed: Asset[] = [];
-    let stop: Missing | undefined;
+    let stop: Missing | undefined, offline = 0;
     for (const [i, a] of todo.entries()) {
       progress?.(i, todo.length);
       if (!this.map.get(a.id)?.remote) continue; // deleted, or fetched by someone else meanwhile
       // What stopped this one stops the next as well (no connection, no room, no sign-in).
-      if (stop) { this.missing.set(a.id, stop); failed.push(a); continue; }
+      if (stop) { this.missing.set(a.id, { ...stop, tries: this.missing.get(a.id)?.tries ?? 0 }); failed.push(a); continue; }
       if (!again && (await this.wait(a))) { failed.push(a); continue; }
       await this.blob(a.id);
       const now = this.map.get(a.id);
-      if (!now?.remote) continue;
+      if (!now?.remote) { offline = 0; continue; }
       failed.push(now);
       const m = this.missing.get(a.id);
-      if (m && ["offline", "signin", "auth", "full"].includes(m.code)) stop = m;
+      // No answer for one file may be that file's trouble; for two in a row it is the connection's.
+      offline = m?.code === "offline" ? offline + 1 : 0;
+      if (m && (offline >= 2 || ["signin", "auth", "full"].includes(m.code))) stop = m;
     }
     if (todo.length) progress?.(todo.length, todo.length);
     return failed;

@@ -153,7 +153,10 @@ export class LiveController {
     if (this.s.scapeSceneId && !this.scene(this.s.scapeSceneId)) { this.s.scapeSceneId = this.s.sceneId; this.s.soundscapeId = null; }
     this.ambience.followEdits(scenes);
     // The background that plays follows the edit, so the screen and the sound say the same.
-    if (this.sounding && this.engine?.soundscape?.scape.id === this.soundscape()?.id) void this.reloadAmbience();
+    // One that was removed (here or on another device) stops; a new one still loading is left alone.
+    const plays = this.engine?.soundscape?.scape.id;
+    const gone = !!plays && !scenes.some((s) => s.soundscapes.some((x) => x.id === plays));
+    if (this.sounding && (gone || plays === this.soundscape()?.id)) void this.reloadAmbience();
     this.changed();
   }
 
@@ -389,7 +392,11 @@ export class LiveController {
     this.t.silenced = 0;
     // The device may have paused the sound in the meantime; this tap wakes it.
     this.t.interrupted = !(await this.engine.recover());
-    if (this.t.silenced) return; // silenced again meanwhile
+    if (this.t.silenced) { // silenced again meanwhile
+      // Nothing was started yet, so there is nothing to fade in later: it is still the hard stop.
+      if (was === 2) { this.t.silenced = 2; this.changed(false); }
+      return;
+    }
     this.playback("playing");
     this.engine.unfade(was === 2 ? 0.3 : T.silenceFade);
     if (was === 2) {

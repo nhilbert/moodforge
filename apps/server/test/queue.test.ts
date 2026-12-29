@@ -280,7 +280,7 @@ describe("adventure lines", () => {
 
   it("orders a line and a further take once per request key", async () => {
     const line = lines(await plan()).find((i) => i.layer === "fx");
-    for (let i = 0; i < 2; i++) expect((await api(`/api/adventures/${id}/generate`, { items: [line.id], request_key: "generate-1" })).status).toBe(202);
+    for (let i = 0; i < 2; i++) expect(await api(`/api/adventures/${id}/generate`, { items: [line.id], request_key: "generate-1" })).toMatchObject({ status: 202, body: i ? { repeated: true } : { adventure: {} } });
     await app.gen.whenIdle();
     const n = fake.calls.length;
     await api(`/api/adventures/${id}`); // takes the files over into the line

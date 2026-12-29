@@ -337,3 +337,49 @@ describe("the play log", () => {
     expect(sent).toHaveLength(2);
   });
 });
+
+describe("a save that arrived although its answer got lost", () => {
+  /** The next PUT reaches the server; what it answers does not come back. */
+  const loseAnswer = () => {
+    const real = globalThis.fetch;
+    let once = true;
+    globalThis.fetch = (async (u: string, i: RequestInit = {}) => {
+      const res = await real(u, i);
+      if (once && i.method === "PUT") { once = false; throw new TypeError("answer lost"); }
+      return res;
+    }) as typeof fetch;
+  };
+
+  it("does not bring back what is removed here afterwards", async () => {
+    const t = await tab(browser());
+    t.sync.request = () => undefined;
+    await start(t);
+    await t.sync.now();
+    server.add(serverAsset(1));
+    const id = (await t.lib.placeholder(serverAsset(1))).id;
+    loseAnswer();
+    await t.setupStore.update((s) => { s.scenes[0].slots[0].pins.push(id); s.scenes.push(scene("NEW")); });
+    await t.sync.now();
+    expect(server.doc.scenes).toHaveLength(2);
+    expect(t.sync.unsent(await t.setupStore.get())).toBe(true); // as far as this browser knows
+    await t.setupStore.update((s) => { s.scenes[0].slots[0].pins = []; s.scenes.pop(); });
+    await t.sync.now();
+    expect((await t.setupStore.get())!.scenes.map((s) => s.id)).toEqual(["A"]);
+    expect(await pinsHere(t)).toEqual([]);
+    expect(server.doc.scenes!.map((s) => s.id)).toEqual(["A"]);
+  });
+
+  it("does not undo what another device had added to it", async () => {
+    const t = await tab(browser());
+    t.sync.request = () => undefined;
+    await start(t);
+    await t.sync.now();
+    server.doc = { ...server.doc, version: server.doc.version + 1, scenes: [...server.doc.scenes!, scene("PHONE")] };
+    loseAnswer();
+    await t.setupStore.update((s) => { s.scenes[0].name = "Renamed"; });
+    await t.sync.now(); // merged with the phone's scene and sent, but this browser never heard
+    await t.sync.now();
+    expect(server.doc.scenes!.map((s) => s.name)).toEqual(["Renamed", scene("PHONE").name]);
+    expect((await t.setupStore.get())!.scenes.map((s) => s.id)).toEqual(["A", "PHONE"]);
+  });
+});

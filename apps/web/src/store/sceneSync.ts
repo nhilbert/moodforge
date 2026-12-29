@@ -40,8 +40,19 @@ export interface Stuck { asset: Asset; code: ErrorCode; text: string }
 
 /** What this browser and the server last agreed on, per adventure. `refs`: the content hash of each file id used here then. */
 interface Base { version: number; scenes: Scene[]; refs?: Record<string, string> }
-const readBase = (id: string): Base | null => { try { return JSON.parse(localStorage.getItem(db.syncBaseKey(id)) ?? "null") as Base | null; } catch { return null; } };
-const writeBase = (id: string, b: Base) => { try { localStorage.setItem(db.syncBaseKey(id), JSON.stringify(b)); } catch { /* no room or private mode: the next sync merges without a base, which only keeps more */ } };
+/**
+ * A save on its way to the server. If only its answer gets lost, the server has `sent` as its next
+ * version, and `mine` (the scenes as they were here) is what both sides have in common; else it is still `before`.
+ */
+interface Sent { sent: Scene[]; mine: Base; before: Base | null }
+const readStored = (id: string): Base | Sent | null => { try { return JSON.parse(localStorage.getItem(db.syncBaseKey(id)) ?? "null") as Base | Sent | null; } catch { return null; } };
+/** What was agreed on last, given what the server has now: a save whose answer got lost counts if it arrived. */
+function readBase(id: string, remote?: { version: number; scenes: Scene[] | null }): Base | null {
+  const b = readStored(id);
+  if (!b || !("sent" in b)) return b;
+  return remote?.version === b.mine.version + 1 && remote.scenes && canon(remote.scenes) === canon(b.sent) ? b.mine : b.before;
+}
+const writeBase = (id: string, b: Base | Sent) => { try { localStorage.setItem(db.syncBaseKey(id), JSON.stringify(b)); } catch { /* no room or private mode: the next sync merges without a base, which only keeps more */ } };
 
 /** Everything that was stored here was deleted, or is about to be: the run ends without a trace. */
 class Stopped extends Error {}
@@ -171,7 +182,7 @@ export class SceneSync {
       const snapshot = canon(setup.scenes);
       const remote = await scenesDoc.get(id);
       this.alive(era);
-      const stored = readBase(id);
+      const stored = readBase(id, remote);
       const names = this.namer(stored);
       const mine = mapSceneAssets(setup.scenes, names.name);
       // A set built by hand that the server does not know yet gets its record first (once it has a scene).
@@ -199,6 +210,9 @@ export class SceneSync {
 
       let version = remote.version;
       if (remote.scenes === null || canon(out) !== canon(remote.scenes)) {
+        // Noted before it goes: if only the answer gets lost, both sides agree on this all the same.
+        // Without it, what is removed here before the next sync would come back as another device's news.
+        writeBase(id, { sent: out, mine: { version: remote.version, scenes: sendable(mine, remote.scenes), refs: this.refs(setup.scenes, names.name) }, before: stored });
         const r = await scenesDoc.put(id, remote.version, out);
         this.alive(era);
         if ("conflict" in r) continue;
@@ -229,8 +243,7 @@ export class SceneSync {
         if (unsent) delete now.name_unsent;
       }, "sync");
       this.alive(era);
-      const refs: Record<string, string> = {};
-      for (const x of used(scenes ?? setup.scenes)) { const sha = names.name(x); if (sha && isHash(sha) && !isHash(x)) refs[x] = sha; }
+      const refs = this.refs(scenes ?? setup.scenes, names.name);
       if (stale) {
         // The server has the scenes as they were here a moment ago, together with what others changed.
         // That moment is what both sides now have in common, so the next round merges against it.
@@ -246,6 +259,12 @@ export class SceneSync {
     }
     this.set("error", "Sync did not settle; it tries again shortly");
     this.request(20_000);
+  }
+
+  private refs(scenes: Scene[], name: (x: string) => string | null | undefined) {
+    const refs: Record<string, string> = {};
+    for (const x of used(scenes)) { const sha = name(x); if (sha && isHash(sha) && !isHash(x)) refs[x] = sha; }
+    return refs;
   }
 
   /** Synced scenes with this browser's ids. Files it does not hold are listed now and fetched later; one the server cannot name keeps its hash. */

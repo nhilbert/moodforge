@@ -70,6 +70,12 @@ async function offlineStart({ browser, check, target }) {
     };
     const one = await caches("v2"), two = await caches("v3");
     check("an update keeps the previous version's files for open pages, one generation", one.length === 2 && two.join() === "moodforge-shell-v2,moodforge-shell-v3", `${one.join()} → ${two.join()}`);
+    // The manifest has the same name in every version: the running version's copy counts.
+    const manifest = await page.evaluate(async () => {
+      await (await window.caches.open("moodforge-shell-v2")).put("./manifest.webmanifest", new Response("old"));
+      return (await fetch("./manifest.webmanifest")).text();
+    });
+    check("the manifest is this version's, not the kept one before", manifest !== "old" && manifest.includes("moodforge"));
 
     // Another tab: what one changes the other shows.
     const other = await ctx.newPage();

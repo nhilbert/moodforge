@@ -164,3 +164,63 @@ describe("an order that costs credits", () => {
     use(b);
   });
 });
+
+describe("an order that had arrived although its answer got lost", () => {
+  const made = () => {
+    const orders = new Set<string>();
+    let cut = true;
+    server.rules.push({ match: /takes|generate/, answer: (i) => {
+      const key = JSON.parse(i.body as string).request_key as string, repeated = orders.has(key);
+      orders.add(key);
+      if (cut) { cut = false; throw new TypeError("cut off"); }
+      return Response.json({ adventure: { id: "adv" }, ...(repeated ? { repeated } : {}) });
+    } });
+    return orders;
+  };
+
+  it("another take: says that none was ordered now, and orders one with the next press", async () => {
+    const t = await tab(browser()), orders = made();
+    const take = () => t.server.adventures.take("adv", "i1").then(() => "ordered", (e) => e.code as string);
+    expect(await take()).toBe("unclear");
+    expect(await take()).toBe("repeated");
+    expect(orders.size).toBe(1);
+    expect(await take()).toBe("ordered");
+    expect(orders.size).toBe(2);
+  });
+
+  it("generating what is missing: asks again, since the server makes only what is not there", async () => {
+    const t = await tab(browser()), orders = made();
+    await t.server.adventures.generate("adv").catch(() => undefined);
+    await t.server.adventures.generate("adv");
+    expect(orders.size).toBe(2);
+  });
+});
+
+describe("fetching what is not here yet", () => {
+  const four = async () => {
+    const t = await tab(browser()), ids: string[] = [];
+    for (let i = 1; i <= 4; i++) {
+      const b = new Blob([`f${i}`]), a = serverAsset(i, { sha256: await sha256(b), bytes: b.size });
+      server.add(a, b);
+      ids.push((await t.lib.placeholder(a)).id);
+    }
+    return { t, ids, left: () => ids.map((id) => !!t.lib.get(id)!.remote) };
+  };
+
+  it("a file the server cannot deliver holds up no other", async () => {
+    const { t, ids, left } = await four();
+    const bad = t.lib.get(ids[0])!.sha256!;
+    server.rules.push({ match: new RegExp(`/files/${bad}`), answer: () => new Response("x", { status: 500 }) });
+    await t.lib.fetchAll(ids);
+    expect(left()).toEqual([true, false, false, false]);
+  });
+
+  it("without a connection it gives up after two", async () => {
+    const { t, ids, left } = await four();
+    let asked = 0;
+    server.rules.push({ match: /./, answer: () => { asked++; throw new TypeError("no network"); } });
+    await t.lib.fetchAll(ids);
+    expect(left()).toEqual([true, true, true, true]);
+    expect(asked).toBeLessThanOrEqual(4);
+  });
+});

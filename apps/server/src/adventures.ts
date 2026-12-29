@@ -3,7 +3,7 @@
 
 import {
   bringBackPlace, buildPlan, changePlaylist, itemRequest, isMusicMood, isSoundCategory, neededItems, newId, noteRemovedPlaces, planChanges, restorePlan, DEFAULT_SETTING,
-  type AdventurePlan, type AdventureProgress, type AdventureSetting, type AdventureSummary, type AdventureView, type Asset, type ItemExtra, type ItemProgress, type PlanItem, type PlanPlace, type PlanStatus, type PlaylistPatch, type Vocals,
+  type AdventurePlan, type AdventureProgress, type AdventureSetting, type AdventureSummary, type AdventureView, type Asset, type ItemExtra, type ItemProgress, type OrderAnswer, type PlanItem, type PlanPlace, type PlanStatus, type PlaylistPatch, type Vocals,
 } from "@moodforge/domain";
 import { isDbError, type AdventureRecord, type Db } from "./db";
 import { BudgetError, CANCELLED, type GenerationService, type MatchContext } from "./generation";
@@ -432,9 +432,9 @@ export class AdventureService {
    * A line asked for by name that has its fight music but lost the opener gets the opener alone.
    * All orders and the plan that points to them are written together, once per request key.
    */
-  generate(id: string, itemIds?: string[], budgetCap = 0, key?: string): AdventureView {
-    this.db.once(key, `generate:${id}`, () => (this.order(id, itemIds, budgetCap), id));
-    return this.view(id);
+  generate(id: string, itemIds?: string[], budgetCap = 0, key?: string): OrderAnswer {
+    const { repeated } = this.db.once(key, `generate:${id}`, () => (this.order(id, itemIds, budgetCap), id));
+    return { adventure: this.view(id), ...(repeated ? { repeated } : {}) };
   }
 
   private order(id: string, itemIds: string[] | undefined, budgetCap: number) {
@@ -477,9 +477,9 @@ export class AdventureService {
    * first takes. Refused while a take of the line is still being made, so a second click cannot buy a second take;
    * asked again with the same request key, it is the same take.
    */
-  anotherTake(id: string, itemId: string, key?: string): AdventureView {
-    this.db.once(key, `take:${id}/${itemId}`, () => (this.orderTake(id, itemId), id));
-    return this.view(id);
+  anotherTake(id: string, itemId: string, key?: string): OrderAnswer {
+    const { repeated } = this.db.once(key, `take:${id}/${itemId}`, () => (this.orderTake(id, itemId), id));
+    return { adventure: this.view(id), ...(repeated ? { repeated } : {}) };
   }
 
   private orderTake(id: string, itemId: string) {

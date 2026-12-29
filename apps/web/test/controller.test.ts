@@ -32,10 +32,11 @@ class FakeEngine {
   scape: { id: string; parts: () => Part[]; how: string } | null = null;
   scapeCalls: string[] = [];
   recovers = true;
+  recoverMs = 0;
   on(f: (e: EngineEvent) => void) { this.listeners.add(f); return () => this.listeners.delete(f); }
   emit(e: EngineEvent) { for (const f of this.listeners) f(e); }
   async resume() {}
-  async recover() { return this.recovers; }
+  async recover() { if (this.recoverMs) await new Promise((r) => setTimeout(r, this.recoverMs)); return this.recovers; }
   async preload() { return []; }
   setPads() {} setLayerGains() {} setMaster() {} setStreamLevel() {} bridge() {} fadeAll() {} unfade() {} setElementLevel() {}
   streamTrack() { return {} as MediaStreamTrack; }
@@ -259,5 +260,41 @@ describe("interruptions and messages", () => {
     expect(toastMs("x".repeat(90))).toBeGreaterThan(4000);
     c.dismissError();
     expect(c.t.error).toBeNull();
+  });
+});
+
+describe("the screen and the sound say the same", () => {
+  const two = () => { const s = scene("tavern"); s.soundscapes.push({ id: "second", name: "second", elements: [{ id: "second-hum", label: "Hum", type: "continuous", assets: ["h"], default_on: true, level: 0.6 }] }); return s; };
+
+  it("a background removed elsewhere stops, and the scene's other one takes its place", async () => {
+    const { c, engine } = setup({ scenes: [two()] });
+    await c.start();
+    await c.switchSoundscape("tavern", "second");
+    expect(engine.scape?.id).toBe("second");
+    c.setScenes([scene("tavern")]);
+    await wait(1);
+    expect([engine.scape?.id, c.soundscape()?.id]).toEqual(["tavern-bg", "tavern-bg"]);
+    c.setScenes([scene("tavern", { soundscapes: [] })]);
+    await wait(1);
+    expect(engine.scape).toBeNull();
+  });
+
+  it("Silence pressed while Resume wakes the device is still the hard stop: the next Resume plays", async () => {
+    const { c, engine } = setup();
+    await c.start();
+    c.stopNow();
+    engine.recoverMs = 1000;
+    const resumed = c.resumeFromSilence();
+    await wait(0.3);
+    c.silence();
+    await wait(1);
+    await resumed;
+    expect(c.t.silenced).toBe(2);
+    expect(engine.playing).toBeNull();
+    void c.resumeFromSilence();
+    await wait(2);
+    expect(c.t.silenced).toBe(0);
+    expect(engine.playing).not.toBeNull();
+    expect(engine.scape).not.toBeNull();
   });
 });

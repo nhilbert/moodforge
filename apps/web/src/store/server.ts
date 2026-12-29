@@ -3,7 +3,7 @@
 // never depends on the network.
 
 import type {
-  AdventureAnswer, AdventureProgress, AdventureSetting, ApiErrorBody, AdventuresAnswer, AdventureView, Asset, AssetAnswer, AssetKind, AssetLink, AssetRequestInput,
+  AdventureAnswer, OrderAnswer, AdventureProgress, AdventureSetting, ApiErrorBody, AdventuresAnswer, AdventureView, Asset, AssetAnswer, AssetKind, AssetLink, AssetRequestInput,
   AssetsAnswer, CancelAnswer, DeletedAnswer, GameState, Health, LiveStarted, LiveView, MoodTagsAnswer, MusicPromptAnswer, PlanStatus, PlaylistPatch, Preview,
   RequestChoices, RequestsAnswer, RequestSpec, Scene, ScenesAnswer, ScenesRestored, ScenesSaved, SceneVersionsAnswer, ServerSettings, SettingsPatch, Submitted, UploadAnswer, Usage,
 } from "@moodforge/domain";
@@ -460,12 +460,19 @@ export const adventures = {
   /** Back to the plan before the last planning, or forward again. */
   undoPlan: (id: string) => call<AdventureAnswer>(`/api/adventures/${id}/plan/undo`, { method: "POST", body: "{}" }).then((r) => r.adventure),
   generate: (id: string, items?: string[]) =>
-    order<AdventureAnswer>(`/api/adventures/${id}/generate`, { items }).then((r) => r.adventure),
+    order<OrderAnswer>(`/api/adventures/${id}/generate`, { items })
+      // An order from before had arrived without our knowing. Asked for again under a new key, the server
+      // makes only what is neither there nor in the making.
+      .then((r) => (r.repeated ? order<OrderAnswer>(`/api/adventures/${id}/generate`, { items }) : r)).then((r) => r.adventure),
   item: (id: string, item: string, patch: { status?: PlanStatus; prompt?: string; removed?: boolean; category?: string; mood?: string; checked?: boolean }) =>
     call<AdventureAnswer>(`/api/adventures/${id}/items/${item}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
   /** Cancels what of this adventure still waits in the queue; running takes finish. */
   cancel: (id: string) => call<CancelAnswer>(`/api/adventures/${id}/cancel`, { method: "POST", body: "{}" }),
-  take: (id: string, item: string) => order<AdventureAnswer>(`/api/adventures/${id}/items/${item}/takes`, {}).then((r) => r.adventure),
+  take: (id: string, item: string) => order<OrderAnswer>(`/api/adventures/${id}/items/${item}/takes`, {}).then((r) => {
+    // Only the GM knows whether this click meant the take from before or one more.
+    if (r.repeated) throw new ApiError("The take asked for before had arrived at the server after all, so none was ordered now. It appears at its line in the plan. Press again for one more.", "repeated");
+    return r.adventure;
+  }),
   place: (id: string, place: string, patch: { mood?: string; removed?: false }) =>
     call<AdventureAnswer>(`/api/adventures/${id}/places/${place}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
   /** A change to a place's playlist for one state; tracks as content hashes (see store/planMusic.ts). */

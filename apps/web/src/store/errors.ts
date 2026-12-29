@@ -13,6 +13,8 @@ export type ErrorCode =
   | "signin"
   /** An order went out and no answer came back: it may have arrived. */
   | "unclear"
+  /** The same order had arrived although its answer got lost: nothing was ordered now. */
+  | "repeated"
   /** This browser has no room left. */
   | "full"
   /** A download is not the file it should be. */
