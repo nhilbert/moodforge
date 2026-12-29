@@ -19,10 +19,11 @@ const check = (name, ok, detail = "") => { results.push({ name, ok, detail }); c
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
-const page = await browser.newPage({ viewport: { width: 1366, height: 700 } });
-page.on("pageerror", (e) => console.log("pageerror:", e.message));
-page.on("dialog", (d) => void d.accept()); // a reload while a session sounds is asked about
-try {
+/** A browser of its own with the demo built; the two halves of this file run side by side. */
+async function open() {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 700 } });
+  page.on("pageerror", (e) => check("no page error", false, e.message));
+  page.on("dialog", (d) => void d.accept()); // a reload while a session sounds is asked about
   await page.goto(`http://localhost:${PORT}/`);
   // The first start shows the guided tour; skipping it marks it seen.
   const tourCard = page.getByRole("dialog", { name: /^Tour, step 1 of/ });
@@ -33,14 +34,6 @@ try {
   await page.getByText("Build test-tone demo").click();
   await page.getByText(/Rendering test tones… 100%/).waitFor({ state: "detached", timeout: 120_000 }).catch(() => {});
   await page.waitForFunction(() => window.moodforge.ctrl.scenes.length === 3, null, { timeout: 120_000 });
-  await page.screenshot({ path: path.join(out, "setup.png"), fullPage: true });
-  await page.getByRole("tab", { name: "Scenes" }).click();
-  await page.screenshot({ path: path.join(out, "scenes.png"), fullPage: true });
-  await page.getByRole("tab", { name: "Play" }).click();
-  const counted = page.getByTestId("sounds-here");
-  await counted.waitFor({ timeout: 5000 }).catch(() => undefined);
-  check("before the start: every sound is on this device", /^All \d+ sounds are on this device/.test(await counted.textContent().catch(() => "")), await counted.textContent().catch(() => "nothing shown"));
-  await page.getByTestId("start").click();
   // Loudest of 8 readings over ~400 ms: one analyser window is only ~46 ms, and the test
   // tones (gated murmur, sparse spots) have quiet moments.
   const rms = () => page.evaluate(async () => {
@@ -54,6 +47,20 @@ try {
   });
   const title = () => page.getByTestId("now-playing").innerText();
 
+  return { page, rms, title };
+}
+
+/** Music, ambience, sounds and the states of one scene. */
+async function playing() {
+  const { page, rms, title } = await open();
+  await page.screenshot({ path: path.join(out, "setup.png"), fullPage: true });
+  await page.getByRole("tab", { name: "Scenes" }).click();
+  await page.screenshot({ path: path.join(out, "scenes.png"), fullPage: true });
+  await page.getByRole("tab", { name: "Play" }).click();
+  const counted = page.getByTestId("sounds-here");
+  await counted.waitFor({ timeout: 5000 }).catch(() => undefined);
+  check("before the start: every sound is on this device", /^All \d+ sounds are on this device/.test(await counted.textContent().catch(() => "")), await counted.textContent().catch(() => "nothing shown"));
+  await page.getByTestId("start").click();
   await sleep(5000);
   let r = await rms();
   check("music audible after start", r.music > -50, `${r.music.toFixed(1)} dB`);
@@ -125,6 +132,15 @@ try {
   check("one part on again -> audible", r.amb > -65, `${r.amb.toFixed(1)} dB`);
   await page.screenshot({ path: path.join(out, "ambience.png") });
 
+}
+
+/** Scene change, balance, silence, reload, keys, help and tour. */
+async function around() {
+  const { page, rms } = await open();
+  let r;
+  await page.getByRole("tab", { name: "Play" }).click();
+  await page.getByTestId("start").click();
+  await sleep(2000);
   // Scene change with Space, after switching to another place's bed by hand
   const scene0 = await page.evaluate(async () => {
     const c = window.moodforge.ctrl, other = c.scenes[2];
@@ -255,8 +271,11 @@ try {
   check("the tour ends where it started", (await page.locator(".help-page").count()) === 1);
   await page.getByRole("button", { name: "← Back to Play" }).click();
   check("Back to Play returns to the live screen", (await page.getByTestId("start").count()) + (await page.locator('[data-tour="play"]').count()) > 0);
-} catch (e) {
-  check("no exception", false, String(e));
+}
+
+const half = (f) => f().catch((e) => check(`no exception in ${f.name}`, false, String(e)));
+try {
+  await Promise.all([half(playing), half(around)]);
 } finally {
   await browser.close();
   server.close();
