@@ -11,6 +11,7 @@ import type { Asset, GameState, PlanItem, Vocals } from "@moodforge/domain";
 import type { LiveController } from "../live/controller";
 import { adventures as api, download, musicPrompt, requestAndFetch, settings as serverSettings, type AdventureView } from "../store/server";
 import { ask } from "./Confirm";
+import { costLines } from "./budget";
 import { planMusic } from "../store/planMusic";
 
 const plus = <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>;
@@ -52,7 +53,7 @@ export async function newTake(c: LiveController, adventureId?: string) {
   const what = fromPlan ? item!.label : fromTrack ? np!.title : `${mood} music for ${sc.name}`;
   if (!(await ask({
     title: `Generate a new ${mood} ${state} take?`,
-    body: [`For “${what}”: one track of ${mmss(len)}, about ${credits.toLocaleString("en")} ElevenLabs credits (estimate).`,
+    body: [...await costLines(credits, `For “${what}”: one track of ${mmss(len)}. `),
       fromPlan || fromTrack ? "The music keeps playing; the new take crossfades in when it is ready."
         : `Nothing here is ${mood} yet, so Claude writes a fresh prompt for it first. The music keeps playing; the new take crossfades in when it is ready.`],
     ok: "Generate",

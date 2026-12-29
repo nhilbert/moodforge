@@ -154,6 +154,7 @@ function App() {
     });
   }, []);
   useEffect(() => { void checkServer(); }, [screen]);
+  useEffect(() => { document.title = `${TAB_NAME[screen]} · moodforge`; }, [screen]);
 
   if (failed && !setup) return <StartFailed err={failed} onRetry={() => void start()} />;
   if (!setup) return null;
@@ -190,6 +191,9 @@ function App() {
   // Keyed by the tab: another tab works although one broke.
   return <><Boundary key={screen} c={ctrl} around={(page) => <>{nav()}{page}</>}><View view={view} /></Boundary>{tour}<LiveToast c={ctrl} live={screen === "live"} /><OnlineLost /></>;
 }
+
+/** For the browser's tab, its history and screen readers. */
+const TAB_NAME: Record<Screen, string> = { live: "Play", prep: "Adventure", setup: "Scenes", library: "Library", settings: "Settings", help: "Help" };
 
 /** What a tab shows, as a component of its own, so that what goes wrong in drawing it is caught around it. */
 const View = ({ view }: { view: () => JSX.Element }) => view();

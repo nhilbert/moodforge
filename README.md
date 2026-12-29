@@ -5,7 +5,7 @@ matching music, ambience and sound effects, and a reusable library keeps generat
 
 Status: the browser audio engine and live screen, the library server (finds matching sounds in the shared library and
 generates only what is missing with ElevenLabs), and the prep view with the LLM planner (reads the adventure, plans
-places with music, ambience and sounds, shows each line next to its source passage). Design: [docs/domain-model.md](docs/domain-model.md), [docs/architecture.md](docs/architecture.md).
+places with music, ambience and sounds, shows each line next to its source passage). Design: [docs/domain-model.md](docs/domain-model.md), [docs/architecture.md](docs/architecture.md), [docs/glossary.md](docs/glossary.md).
 
 This repository contains code and documentation only. It never contains generated or imported audio.
 
@@ -52,7 +52,7 @@ First start opens the **prep view**:
    **Prepare only this place** generates and stores one place (plus the fallback fight and success music it needs):
    the cheap way to test with real ElevenLabs credits.
 3. **Ready to play**: **Generate N missing** (credit estimate first), files are copied into this browser, then
-   **Open live screen**. **Play what is ready** opens it with the places stored so far.
+   **Open in Play**. **Play what is ready** opens it with the places stored so far.
 
 **Plan again** keeps the ids of everything that stays, your edited descriptions and statuses, and generated files.
 
@@ -61,8 +61,8 @@ parts and sounds from your library (this browser and the server library), your o
 Scenes built by hand are kept on the server like an adventure's, from their first scene on, and are in step with your
 other devices. **Open other scenes…** in the Scenes tab opens such a set again, or starts a new one.
 
-**Switching scenes loses nothing.** The live screen holds one adventure or set at a time. Before another one takes its
-place (**Open live screen**, **Play what is ready**, **Open other scenes…**, the test-tone demo), what the current one
+**Switching scenes loses nothing.** **Play** holds one adventure or set at a time. Before another one takes its
+place (**Open in Play**, **Play what is ready**, **Open other scenes…**, the test-tone demo), what the current one
 has not sent yet goes to the server, so it comes back as you left it when you open it again. Only when that cannot be
 done (the server is not reachable, or the scenes play test tones) are you asked, and **Keep** leaves everything as it
 is: changes made while the server is away are sent as soon as it is back.
@@ -84,7 +84,7 @@ Scenes of an adventure are kept in step across your devices: what you change on 
 sound keys, names) shows up on the phone and the other way round, merged so that nothing added on either side is lost.
 Files a device does not have yet are fetched in the background or when they are first needed. An own file that cannot be
 sent (over 200 MB, for example) is named, stays on its device and holds up nothing else. **Settings** can free the files
-the open scenes do not use from a device; the server library keeps them. **Open live screen**
+the open scenes do not use from a browser; the server library keeps them. **Open in Play**
 adds what is new in the plan to the scenes and leaves your changes alone.
 
 An adventure can be renamed: the pencil next to its name on the **Adventure** tab, or the **Adventure** field on the
@@ -101,7 +101,7 @@ fake generator (sine tones, own data folder `apps/server/data-dry-run`). With `P
 PLANNER_RECORDING=<file>` it also replays a saved planner answer instead of calling Claude (the server keeps the last
 20 answers in `planner-answers` in its data folder).
 
-Keys on the live screen: `1`–`8` sounds, `N` `F` `S` normal / fight / success, `K` skip, `A` ambience tab,
+Keys on the Play tab: `1`–`8` sounds, `N` `F` `S` normal / fight / success, `K` skip, `A` ambience tab,
 `Space` next scene, `Esc` silence (twice: hard stop). After a hard stop nothing sounds until **Resume**; what you choose
 meanwhile plays then.
 
@@ -110,7 +110,7 @@ with **New session** on the start screen) scenes begin with their own values aga
 
 ## Online play
 
-Players hear the session in their browser while everyone talks on Discord (or any voice chat). On the live screen,
+Players hear the session in their browser while everyone talks on Discord (or any voice chat). On the **Play** tab,
 the tower button in the top bar opens **Online play**: **Go online**, then **Copy** the link and post it in Discord.
 Players open it, enter a name if they like, and press **Listen**. The sheet shows who is listening.
 

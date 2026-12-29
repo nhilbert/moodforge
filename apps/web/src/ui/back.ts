@@ -4,7 +4,7 @@
 // takes its entry along. The way back is kept short, so that Back is never a trap: after a long evening
 // of going to and fro a few presses still leave the page.
 
-import { useEffect, useRef } from "preact/hooks";
+import { useLayoutEffect, useRef } from "preact/hooks";
 
 /** What an entry holds: the tabs up to here (the last one shows) and how many sheets are open on it. */
 interface Entry { tabs: string[]; sheets: number }
@@ -97,5 +97,6 @@ export const back = new Back(typeof window === "undefined" ? { history: { state:
 export function useBack(open: boolean, close: () => void) {
   const now = useRef(close);
   now.current = close;
-  useEffect(() => (open ? back.open(() => now.current()) : undefined), [open]);
+  // Before the next frame: a quick Back already finds the entry.
+  useLayoutEffect(() => (open ? back.open(() => now.current()) : undefined), [open]);
 }

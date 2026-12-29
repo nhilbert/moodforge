@@ -9,5 +9,5 @@ const run = (name) => new Promise((done) => {
   for (const s of [p.stdout, p.stderr]) s.on("data", (d) => (out += d));
   p.on("close", (code) => { console.log(`\n== ${name}\n${out.trimEnd()}`); done(code === 0); });
 });
-const ok = await Promise.all(["smoke", "live", "offline"].map(run));
+const ok = await Promise.all(["smoke", "live", "offline", "ui"].map(run));
 process.exit(ok.every(Boolean) ? 0 : 1);

@@ -17,6 +17,7 @@ import type { LiveController, Target } from "../live/controller";
 import { adventures as api, download, preview, requestAndFetch, type AdventureView } from "../store/server";
 import { codeOf } from "../store/errors";
 import { ask } from "./Confirm";
+import { costLines } from "./budget";
 import { message } from "./Problem";
 
 export type FinderKind = "ambience" | "fx";
@@ -84,7 +85,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
     if (!assets.length) {
       if (!(await ask({
         title: `Generate “${p.label}”?`,
-        body: [`About ${fmtN(p.credits)} ElevenLabs credits (estimate).`, "Everything keeps playing; it is ready in a moment."],
+        body: [...await costLines(p.credits), "Everything keeps playing; it is ready in a moment."],
         ok: "Generate",
       }))) return;
       busy(p.key, "starting…");
@@ -136,7 +137,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
     const pre = await preview(input);
     if (pre.estimated_credits > 0 && !(await ask({
       title: `Generate “${text}”?`,
-      body: [`Nothing close enough in the library. About ${fmtN(pre.estimated_credits)} ElevenLabs credits (estimate).`,
+      body: [...await costLines(pre.estimated_credits, "Nothing close enough in the library. "),
         kind === "fx" ? (lengthInText(text) ? `Length: ${lengthInText(text)} s.` : "Length: chosen by the generator, often about a second. Add a length to the text, like “6 s”, to set one.") : "",
         "Everything keeps playing; it is ready in a moment."].filter(Boolean),
       ok: "Generate",
@@ -159,7 +160,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
             <small>{pending[p.key] ?? (p.src === "local" ? p.from : p.stored ? "library" : `~${fmtN(p.credits)} cr`)}</small>
           </button>
         ))}
-        {!proposals.length && <span class="foot">{adventureId && offline ? `${offline}: only ${what}s stored here can be added.` : `No ${what} proposals for this place.`}</span>}
+        {!proposals.length && <span class="foot">{adventureId && offline ? `${offline}: only ${what}s in this browser can be added.` : `No ${what} proposals for this place.`}</span>}
       </div>
       <div class="srch">
         <input id={inputId} type="search" placeholder={placeholder} value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} autocomplete="off" />
@@ -171,7 +172,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
                 title={set.items[0].asset.description || set.title}>
                 {kind === "ambience" ? "+" : "▶"} {set.title}
                 <span style={{ color: "var(--b-dim)" }}>
-                  {n > 1 ? ` · ${n} variants, one part` : ""} · {pending[`h:${set.key}`] ?? (here ? "stored here" : "in the library")}
+                  {n > 1 ? ` · ${n} variants, one part` : ""} · {pending[`h:${set.key}`] ?? (here ? "in this browser" : "in the library")}
                 </span>
               </button>
             );
@@ -181,7 +182,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
               {pending.search ? `“${q.trim()}”: ${pending.search}` : <>⌕ Find or generate “{q.trim()}” <span style={{ color: "var(--b-dim)" }}>· asks before it costs credits</span></>}
             </button>
           )}
-          {ql && offline && !hits.length && <div class="none">Nothing stored here. {offline}.</div>}
+          {ql && offline && !hits.length && <div class="none">Nothing in this browser. {offline}.</div>}
         </div>
       </div>
       {err && <p class="foot finder-err">{err}</p>}

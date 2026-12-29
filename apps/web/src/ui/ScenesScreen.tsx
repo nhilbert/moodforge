@@ -728,9 +728,9 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
                 <button class="play" aria-label={`Listen to ${first.asset.title}`} onClick={() => void listen(first)}>{first.local && c.playing === first.local.id ? "■" : "▶"}</button>
                 <span class="nm" title={first.asset.description || set.title}>
                   <b>{set.title}</b>
-                  <small><button class="lnk" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : set.key)}>{n} variants {isOpen ? "▴" : "▾"}</button> · {meta(first.asset, first).replace(/^[^·]*\d:\d\d · /, "")}</small>
+                  <small><button class="lnk" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : set.key)}>{n} takes {isOpen ? "▴" : "▾"}</button> · {meta(first.asset, first).replace(/^[^·]*\d:\d\d · /, "")}</small>
                 </span>
-                <button class="btn" disabled={!!busy} aria-label={`Add all ${n} variants of ${set.title}`} onClick={() => void add(set.key, set.items)}>{busy === set.key ? "Adding…" : `Add all ${n}`}</button>
+                <button class="btn" disabled={!!busy} aria-label={`Add all ${n} takes of ${set.title}`} onClick={() => void add(set.key, set.items)}>{busy === set.key ? "Adding…" : `Add all ${n}`}</button>
               </div>
               {isOpen && set.items.map((f) => row(f, true))}
             </div>

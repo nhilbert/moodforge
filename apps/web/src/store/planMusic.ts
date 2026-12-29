@@ -1,4 +1,4 @@
-// A scene built from an adventure is a copy of the plan on the server: "Open live screen" builds it
+// A scene built from an adventure is a copy of the plan on the server: "Open in Play" builds it
 // again, and another device builds its own. So what the game master changes in such a scene's music
 // (tracks added or taken out, their order, shuffle or in order) is also written into the plan.
 // Tracks travel as content hashes; a file only this browser has is uploaded first.
@@ -51,4 +51,4 @@ export function planMusic(lib: Library, adventureId: string | undefined, placeId
   return run;
 }
 
-export const PLAN_NOT_UPDATED = "It is saved in this browser, but the adventure plan could not be updated. Until it is, “Open live screen” in the Adventure view would undo this change.";
+export const PLAN_NOT_UPDATED = "It is saved in this browser, but the adventure plan could not be updated. Until it is, “Open in Play” on the Adventure tab would undo this change.";

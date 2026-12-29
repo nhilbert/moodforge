@@ -4,7 +4,7 @@
 // Putting back changes the scenes as they are stored by then: a sync or another tab may have been at
 // them meanwhile, so the thing itself goes back to its place, never the whole scene as it was.
 
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { AmbienceElement, FxPad, GameState, Scene } from "@moodforge/domain";
 import type { Setup } from "../store/db";
 import { setupStore } from "../store/setupStore";
@@ -37,7 +37,7 @@ export function UndoHost() {
     catch (e) { setErr(`Not put back: ${(e as Error).message}`); }
     finally { busy.current = false; }
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!cur) return;
     const k = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== "z" || e.shiftKey || e.altKey || !(e.ctrlKey || e.metaKey) || typingIn(e.target) || overlayOpen()) return;

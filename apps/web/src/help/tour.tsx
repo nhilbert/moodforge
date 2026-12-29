@@ -52,7 +52,7 @@ export const TOUR: TourStep[] = [
     title: "Settings: try it right away",
     body: (
       <>
-        <p><b>Build test-tone demo</b> makes three scenes of synthetic tones: the quickest way to try the live screen, without files or costs.</p>
+        <p><b>Build test-tone demo</b> makes three scenes of synthetic tones: the quickest way to try Play, without files or costs.</p>
         <p>Here too: the server connection, the budget for generation, and crossfades.</p>
       </>
     ),
