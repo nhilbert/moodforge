@@ -22,7 +22,7 @@ export interface Ctx {
   sc: Scene;
   edit: (f: (s: Scene, all: Setup) => void) => Promise<void>;
   /** Takes something out of the scene and offers it back ("Undo" calls `put`, then `after`). */
-  takeOut: (what: string, take: (s: Scene) => void, put: (s: Scene) => void | boolean, after?: () => void) => Promise<void>;
+  takeOut: (what: string, take: (s: Scene) => void, put: (s: Scene) => void | boolean, after?: () => void | Promise<void>) => Promise<void>;
   /** Writes a change to this scene's music into the adventure plan too (nothing happens for scenes built by hand). */
   plan: (state: GameState, edit: PlaylistEdit) => void;
   /**

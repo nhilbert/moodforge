@@ -67,7 +67,7 @@ export function OverDialog() {
   const [at, setAt] = useState<{ top: number; right: number } | null>(null);
   useLayoutEffect(() => {
     const look = () => {
-      const r = [...document.querySelectorAll(".nav .silence-st, .nav .silence")].map((e) => e.getBoundingClientRect()).find((b) => b.width);
+      const r = [...document.querySelectorAll(".nav .silence-st, .nav .silence")].filter((e) => !e.closest("dialog")).map((e) => e.getBoundingClientRect()).find((b) => b.width);
       setAt(r ? { top: Math.max(4, r.top), right: document.documentElement.clientWidth - r.right } : { top: 12, right: 12 });
     };
     look();

@@ -44,7 +44,7 @@
   .pb-place{padding:3px 10px;gap:0}
   .gate .box{padding:16px 22px;max-height:94dvh;overflow:auto}
   .gate h3{font-size:1.5rem;margin:0}
-  .sheet-box{max-height:92dvh}
+  .sheet-box{max-height:calc(100dvh - 56px)}
 }
 /* ---- fingers: everything to press is 44 px high and wide. Where that would tear the layout apart
    (switches, links in a line, the small Triangle/Slider switch) only the area that reacts grows. ---- */

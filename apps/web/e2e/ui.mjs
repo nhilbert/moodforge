@@ -133,6 +133,29 @@ async function laptop({ browser, check, url }) {
   await undo.waitFor();
   await page.keyboard.press("Control+z");
   check("undo: Ctrl+Z puts a sound back on its key", await until(page, () => !!window.moodforge.ctrl.scenes[0].pads[0].asset_id));
+  for (const k of [0, 1]) {
+    await page.locator(".tile").nth(k).click();
+    await page.getByRole("button", { name: "Empty this slot" }).click();
+    await until(page, (i) => !window.moodforge.ctrl.scenes[0].pads[i].asset_id, k);
+  }
+  await undo.click();
+  await until(page, () => !!window.moodforge.ctrl.scenes[0].pads[1].asset_id);
+  await undo.click();
+  const pads = JSON.parse(before)[0].pads.map((p) => p.asset_id).join();
+  check("undo: two removals come back one after the other", await until(page, (b) => window.moodforge.ctrl.scenes[0].pads.map((p) => p.asset_id).join() === b, pads));
+
+  // ---- changing the scenes while a session runs ----
+  const inPlay = await page.evaluate(() => window.moodforge.ctrl.s.sceneId);
+  await tab("Scenes");
+  const at = (await page.evaluate(() => window.moodforge.ctrl.scenes.map((x) => x.id))).indexOf(inPlay);
+  await page.locator(".sleft .place:not(.add)").nth(at).click();
+  await page.getByRole("button", { name: "Remove scene" }).click();
+  const gone = await until(page, (id) => window.moodforge.ctrl.s.sceneId !== id, inPlay);
+  await undo.click();
+  check("undo: the scene that was playing is in play again", gone && (await until(page, (id) => window.moodforge.ctrl.s.sceneId === id, inPlay)));
+  await page.evaluate(() => window.moodforge.ctrl.takeScenes([]));
+  await tab("Play");
+  check("no scenes left while a session runs: Silence is still in the bar", await page.getByText("No scenes yet").isVisible() && (await page.locator(".nav .silence").count()) === 1);
 
   check("no errors on the laptop", !errors.length, errors.join(" | "));
 }
@@ -191,7 +214,7 @@ const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gestur
 const results = [];
 const check = (name, ok, info = "") => results.push([!!ok, name, info]);
 const url = `http://localhost:${server.port}/`;
-const crash = (part) => (e) => check(`${part} ran to its end`, false, e.message.split("\n")[0]);
+const crash = (part) => (e) => check(`${part} ran to its end`, false, e.message.split("\n").slice(0, 4).join(" "));
 await Promise.all([laptop({ browser, check, url }).catch(crash("laptop")), phone({ browser, check, url }).catch(crash("phone"))]);
 await browser.close();
 server.close();

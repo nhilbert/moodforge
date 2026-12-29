@@ -279,6 +279,28 @@ describe("the screen and the sound say the same", () => {
     expect(engine.scape).toBeNull();
   });
 
+  it("the scene in play removed: another takes over with its music too, and with none left the music ends", async () => {
+    const other = scene("cave", { slots: [{ state: "normal", pins: ["r"], mode: "sequence" }] });
+    const { c, engine } = setup({ scenes: [scene("tavern"), other] });
+    await c.start();
+    await c.setState("fight");
+    c.setScenes([other]);
+    await wait(1);
+    expect([c.s.sceneId, c.s.state, engine.playing?.assetId, engine.scape?.id]).toEqual(["cave", "normal", "r", "cave-bg"]);
+    c.setScenes([]);
+    await wait(1);
+    expect([engine.playing, engine.scape, c.t.nowPlaying]).toEqual([null, null, null]);
+  });
+
+  it("the scene in play removed after a hard stop: nothing sounds until Resume", async () => {
+    const { c, engine } = setup();
+    await c.start();
+    c.stopNow();
+    c.setScenes([scene("cave")]);
+    await wait(1);
+    expect([engine.playing, engine.scape]).toEqual([null, null]);
+  });
+
   it("Silence pressed while Resume wakes the device is still the hard stop: the next Resume plays", async () => {
     const { c, engine } = setup();
     await c.start();

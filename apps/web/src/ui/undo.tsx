@@ -19,21 +19,25 @@ export const removed = (text: string, undo: () => Promise<void>) => show({ text,
 const STAYS_MS = 10_000;
 
 export function UndoHost() {
-  const [cur, setCur] = useState<Removal | null>(null);
+  /** The newest last: it is offered first, and after it the one before. */
+  const [list, setList] = useState<Removal[]>([]);
+  const cur = list.at(-1) ?? null;
   const [err, setErr] = useState("");
   /** Pointer or focus on the message: it waits. */
   const [held, setHeld] = useState(false);
   const busy = useRef(false);
-  show = (r) => { setErr(""); setHeld(false); setCur(r); };
+  show = (r) => { setErr(""); setHeld(false); setList((l) => [...l, r]); };
   useEffect(() => {
     if (!cur || held || err) return;
-    const t = setTimeout(() => setCur(null), STAYS_MS);
-    return () => clearTimeout(t);
+    let left = STAYS_MS;
+    // Behind a sheet or a question the message cannot be reached: its time stands still.
+    const t = setInterval(() => { if (!document.querySelector("dialog[open]") && (left -= 500) <= 0) setList([]); }, 500);
+    return () => clearInterval(t);
   }, [cur, held, err]);
   const undo = async () => {
     if (!cur || busy.current) return;
     busy.current = true;
-    try { await cur.undo(); setCur((now) => (now === cur ? null : now)); }
+    try { await cur.undo(); setErr(""); setList((l) => l.filter((x) => x !== cur)); }
     catch (e) { setErr(`Not put back: ${(e as Error).message}`); }
     finally { busy.current = false; }
   };
@@ -53,7 +57,7 @@ export function UndoHost() {
         <div class="undo" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)} onFocusIn={() => setHeld(true)} onFocusOut={() => setHeld(false)}>
           <span>{err || cur.text}</span>
           <button class="btn" onClick={() => void undo()}>{err ? "Try again" : "Undo"}</button>
-          <button class="x" aria-label="Close this message" onClick={() => setCur(null)}>✕</button>
+          <button class="x" aria-label="Close this message" onClick={() => { setErr(""); setList([]); }}>✕</button>
         </div>
       )}
     </div>

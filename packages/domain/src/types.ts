@@ -101,7 +101,7 @@ export interface FxPad {
 
 export interface MusicSlot {
   state: GameState;
-  /** Pinned assets, always eligible. Query and recipe come with the library step. */
+  /** The tracks of this state, in their order. */
   pins: string[];
   mode: "sequence" | "shuffle";
   /** Fight only: short crescendo played once when the fight starts, then the pins take over. */

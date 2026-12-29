@@ -67,8 +67,6 @@ input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:2
 /* ambience switches */
 .sw.on{background:color-mix(in oklab,var(--c-atmo) 70%,transparent);box-shadow:0 0 10px color-mix(in oklab,var(--c-atmo) 40%,transparent)}
 
-/* triangle */
-
 /* ---- place bar ---- */
 .pb-place,.place,.tile,.tcard,.hit,.srcline,.drop{border-radius:16px}
 .pb-place b,.place b{font-family:var(--serif);font-weight:600;font-size:1.1rem}

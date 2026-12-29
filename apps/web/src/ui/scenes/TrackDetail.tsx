@@ -3,6 +3,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { DEFAULT_MOODS, MUSIC_MOODS, type Asset, type GameState } from "@moodforge/domain";
 import { labelServerCopy } from "../../store/server";
+import { setupStore } from "../../store/setupStore";
 import { EditableTitle } from "../EditableTitle";
 import { length } from "../format";
 import { STATE_LABEL, VOCALS, VOCALS_LABEL } from "../labels";
@@ -70,13 +71,16 @@ export function TrackDetail({ c }: { c: Ctx }) {
       ) : <p class="muted">The file is not stored in this browser any more. Remove it here, or prepare the adventure again.</p>}
       <div class="danger">
         <button class="btn del" onClick={() => {
-          const opener = sel.k === "opener", at = slot.pins.indexOf(id), order = slot.mode === "sequence" ? slot.pins : null;
+          const opener = sel.k === "opener", at = slot.pins.indexOf(id);
           if (a) c.plan(slot.state, { remove: [a] });
           c.setSel(null);
           void c.takeOut(`“${a?.title ?? "the missing file"}”`, (s) => {
             const p = s.slots.find((x) => x.state === slot.state)!;
             if (opener) p.opener = null; else p.pins = p.pins.filter((x) => x !== id);
-          }, (s) => putTrack(s, slot.state, id, opener ? "opener" : at), () => {
+          }, (s) => putTrack(s, slot.state, id, opener ? "opener" : at), async () => {
+            // The order as it is stored now: the tracks may have been moved since.
+            const now = (await setupStore.get())?.scenes.find((x) => x.id === c.sc.id)?.slots.find((x) => x.state === slot.state);
+            const order = now?.mode === "sequence" ? now.pins : null;
             if (a) c.plan(slot.state, { add: [a], ...(order ? { order: order.map((x) => c.lib.get(x)).filter((x): x is Asset => !!x) } : {}) });
           });
         }}>Remove from this scene</button>

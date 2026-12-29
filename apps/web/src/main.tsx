@@ -108,7 +108,9 @@ function App() {
   useEffect(() => {
     if (screen === "live") return;
     const k = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.repeat || !ctrl.t.started || typingIn(e.target) || overlayOpen()) return;
+      if (e.key !== "Escape" || e.repeat || !ctrl.t.started || overlayOpen()) return;
+      // As on the live screen: the first Esc leaves the field, the next one silences.
+      if (typingIn(e.target)) { (e.target as HTMLElement).blur(); return; }
       ctrl.silence();
     };
     document.addEventListener("keydown", k);

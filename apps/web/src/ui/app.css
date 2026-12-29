@@ -396,6 +396,8 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 
 /* "Removed · Undo" (ui/undo.tsx): at the foot, above the place bar */
 .undo-host{position:fixed;left:50%;bottom:calc(78px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:66;width:max-content;max-width:min(94vw,560px)}
+/* On the live screen over the places: above them are the volume and the balance */
+body:has(.placebar) .undo-host{bottom:calc(8px + env(safe-area-inset-bottom))}
 .undo{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;border-radius:var(--r-card);background:var(--b-card);color:var(--b-fg);border:1px solid var(--b-line);box-shadow:var(--shadow);font-size:var(--fs-xl)}
 .undo span{min-width:0;overflow-wrap:anywhere}
 .undo .btn{flex:none}

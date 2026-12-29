@@ -8,7 +8,7 @@
 // onto an open "add" panel. Picked or dropped, they are checked against the library first, so the
 // same piece is not stored twice (store/ownFiles.ts).
 
-import { useEffect, useState } from "preact/hooks";
+import { useContext, useEffect, useState } from "preact/hooks";
 import { DEFAULT_MOODS, moveItem, type Asset, type AssetKind, type GameState, type Scene } from "@moodforge/domain";
 import type { Library } from "../../store/library";
 import { planId, type Setup } from "../../store/db";
@@ -19,6 +19,7 @@ import { usesTestTones } from "../../store/sceneSync";
 import { planMusic, PLAN_NOT_UPDATED, type PlaylistEdit } from "../../store/planMusic";
 import type { Leave, NavSlot } from "../types";
 import { DraftInput } from "../Draft";
+import { Session } from "../session";
 import { usePreview } from "../usePreview";
 import { bringInAsking, broughtNotes, useFileDrag } from "../FileDrop";
 import { GRIP, useReorder } from "../reorder";
@@ -42,6 +43,7 @@ interface Props {
 const KIND_WORD: Record<AssetKind, string> = { music: "music", stinger: "music", ambience_bed: "an ambience background", ambience_spot: "an ambience sound", fx: "a sound" };
 
 export function ScenesScreen({ lib, setup, nav, srv, leave, syncNow }: Props) {
+  const live = useContext(Session);
   const [, force] = useState(0);
   const [sceneId, setSceneId] = useState(setup.scenes[0]?.id ?? "");
   const [sel, setSel] = useState<Sel>(null);
@@ -109,7 +111,7 @@ export function ScenesScreen({ lib, setup, nav, srv, leave, syncNow }: Props) {
   const takeOut: Ctx["takeOut"] = async (what, take, put, after) => {
     const id = sc!.id;
     if (!(await mutate((all) => { const s = all.scenes.find((x) => x.id === id); if (s) take(s); }))) return;
-    removed(`Removed ${what}`, async () => { await inScene(id, put); after?.(); });
+    removed(`Removed ${what}`, async () => { await inScene(id, put); await after?.(); });
   };
   const ctx: Ctx = { lib, srv, sc: sc!, edit, takeOut, plan, files, dragging, listen, playing, sel, setSel };
   // The scenes in the left list are dragged into order by their grip. The new order shows at once
@@ -200,15 +202,18 @@ export function ScenesScreen({ lib, setup, nav, srv, leave, syncNow }: Props) {
             ? <NewScene scenes={setup.scenes} onCreate={(s) => void add(s)} />
             : sc && <SceneProps sc={sc} edit={edit}
                 onRemove={async () => {
-                  const gone = structuredClone(sc), at = idx, id = setup.adventure_id;
+                  const gone = structuredClone(sc), at = idx, id = setup.adventure_id, played = live?.s.sceneId === sc.id;
                   // The last scene of an adventure: the empty list is meant (see Setup.emptied_by_gm).
                   if (!(await mutate((all) => { all.scenes = all.scenes.filter((x) => x.id !== sc.id); if (!all.scenes.length && all.adventure_id) all.emptied_by_gm = true; }))) return;
                   // Put back, a planned place also returns to the plan, with the next sync (noteRemovedPlaces).
+                  const instead = live?.s.sceneId;
                   removed(`Removed “${gone.name || "Untitled scene"}”`, async () => {
                     let other = false;
                     // A set built by hand can have got its id from a sync since.
                     await setupStore.update((all) => { other = all.adventure_id !== id && (!!id || all.name !== setup.name); if (other) return false; putScene(all, gone, at); });
                     if (other) throw new Error("other scenes are open now.");
+                    // It was on the table: there again, unless the GM went on to another scene.
+                    if (played && live?.s.sceneId === instead) await live?.setScene(gone.id);
                     setSceneId(gone.id); setCreating(false);
                   });
                   setSceneId(setup.scenes[idx + 1]?.id ?? setup.scenes[idx - 1]?.id ?? "");

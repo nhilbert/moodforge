@@ -125,7 +125,8 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
   if (!sc) {
     return (
       <div class="vB" style={{ "--mood": mood }}>
-        {nav()}
+        {/* Music can still sound from the scenes that were open before. */}
+        {nav(<SilenceControl c={c} onlyWhenStarted />)}
         <div class="gate"><div class="box" data-tour="play">
           <h3>No scenes yet</h3>
           <p>Plan an adventure on the Adventure tab, build scenes by hand on the Scenes tab, or try the test-tone demo from Settings.</p>

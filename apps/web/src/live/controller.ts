@@ -143,7 +143,15 @@ export class LiveController {
 
   setScenes(scenes: Scene[]) {
     this.scenes = scenes;
-    if (!this.scene()) {
+    // The scene in play is gone: another takes over with all it has, as when the GM changes scenes.
+    const moved = !this.scene() && !!(this.s.sceneId || scenes.length);
+    if (moved) {
+      this.s.state = "normal";
+      this.t.moodGap = null;
+      this.t.returnAt = null;
+      this.t.hold = false;
+      this.s.extra = [];
+      this.selection.clear();
       this.s.sceneId = scenes[0]?.id ?? null;
       this.s.mood = scenes[0] ? this.selection.openMood(scenes[0]) : this.s.mood;
       this.s.soundscapeId = null;
@@ -157,6 +165,7 @@ export class LiveController {
     const plays = this.engine?.soundscape?.scape.id;
     const gone = !!plays && !scenes.some((s) => s.soundscapes.some((x) => x.id === plays));
     if (this.sounding && (gone || plays === this.soundscape()?.id)) void this.reloadAmbience();
+    if (moved && this.sounding) void this.music.playNext({ fadeOut: T.sceneMusicFadeOut, delay: T.sceneMusicFadeOut, fadeIn: T.sceneMusicFadeIn });
     this.changed();
   }
 
