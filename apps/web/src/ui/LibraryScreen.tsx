@@ -1,7 +1,7 @@
 // The whole library on one page: what this browser holds and what the server library holds, merged
 // by content (sha256). Filters by kind, mood, state, where and use; ▶ to listen; music labels (mood,
 // voices) changed in place; any track added to a scene from here (server-only files are downloaded
-// first). Edits to scenes go through the stored setup (mutateStored), like the Scenes page.
+// first). Edits to scenes go through the stored setup (store/setupStore.ts), like the Scenes page.
 // Upload: files chosen with the button or dropped anywhere on the page, each checked against the
 // library first so the same piece is not stored twice (store/ownFiles.ts).
 
@@ -12,11 +12,13 @@ import {
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import { planId, type Setup } from "../store/db";
-import { assetsOfKind, deletedAssets, download, fileUrl, labelServerCopy, shareWithServer, type Health } from "../store/server";
+import { assetsOfKind, deletedAssets, download, fileUrl, labelServerCopy, serverState, shareWithServer, type Health } from "../store/server";
 import { ask } from "./Confirm";
-import { Trash2, Undo2, CloudUpload, Upload } from "lucide-preact";
+import { MonitorX, Trash2, Undo2, CloudUpload, Upload } from "lucide-preact";
 import { ACCEPT } from "../store/library";
-import { mutateStored } from "./ScenesScreen";
+import { setupStore } from "../store/setupStore";
+import { codeOf } from "../store/errors";
+import { playBlob } from "./playBlob";
 import { bringInAsking, broughtNotes, DropZone, useFileDrag } from "./FileDrop";
 import { Problem } from "./Problem";
 import { EditableTitle } from "./EditableTitle";
@@ -95,13 +97,14 @@ function usage(scenes: Scene[]): Map<string, string[]> {
   return m;
 }
 
-export function LibraryScreen({ lib, setup, save, srv }: {
-  lib: Library; setup: Setup; save: (s: Setup) => Promise<void>; srv: Health | null;
+export function LibraryScreen({ lib, setup, srv }: {
+  lib: Library; setup: Setup; srv: Health | null;
 }) {
   const [, force] = useState(0);
   useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
   const [server, setServer] = useState<Asset[] | null>(null);
-  const [offline, setOffline] = useState(false);
+  /** Why the server library does not show. */
+  const [offline, setOffline] = useState<string | null>(null);
   const [q, setQ] = useState("");
   const [group, setGroup] = useState<Group>("music");
   const [mood, setMood] = useState("");
@@ -122,10 +125,10 @@ export function LibraryScreen({ lib, setup, save, srv }: {
 
   // The server library, once per visit (all kinds; the filters work on the merged list).
   useEffect(() => {
-    if (!srv) { setServer([]); setOffline(true); return; }
+    if (!srv) { setServer([]); setOffline(serverState() === "auth" ? "The server refuses this browser's token (Settings)" : serverState() === "signin" ? "Your sign-in to the server has expired: reload the page" : "The library server cannot be reached"); return; }
     let live = true;
     Promise.all((["music", "stinger", "ambience_bed", "ambience_spot", "fx"] as AssetKind[]).map(assetsOfKind))
-      .then((l) => { if (live) { setServer(l.flat()); setOffline(false); } }, () => { if (live) { setServer([]); setOffline(true); } });
+      .then((l) => { if (live) { setServer(l.flat()); setOffline(null); } }, (e: Error) => { if (live) { setServer([]); setOffline(codeOf(e) === "offline" ? "The library server cannot be reached" : `The server library could not be read (${e.message.replace(/\.$/, "")})`); } });
     return () => { live = false; };
   }, [!!srv]);
 
@@ -189,9 +192,10 @@ export function LibraryScreen({ lib, setup, save, srv }: {
     audio.current?.pause();
     if (playing === e.key) { setPlaying(null); return; }
     try {
-      const src = e.local ? URL.createObjectURL((await lib.blob(e.local.id))!) : await fileUrl(e.server!.id);
-      const el = new Audio(src);
-      el.onended = () => setPlaying(null);
+      const b = e.local && (await lib.blob(e.local.id));
+      if (e.local && !b) throw new Error(lib.why(e.local.id)?.text ?? `“${e.a.title}” is missing from this browser's storage.`);
+      const el = b ? playBlob(b) : new Audio(await fileUrl(e.server!.id));
+      el.addEventListener("ended", () => setPlaying(null));
       audio.current = el;
       setPlaying(e.key);
       await el.play();
@@ -234,10 +238,12 @@ export function LibraryScreen({ lib, setup, save, srv }: {
   const takeOut = async (local: Asset, inScenes: boolean) => {
     const id = local.id;
     for (const sc of setup.scenes) for (const sl of sc.slots) {
-      if (sl.pins.includes(id) || sl.opener === id) void planMusic(lib, planId(setup), sc.id, sl.state, { remove: [local] }).catch(() => undefined);
+      if (sl.pins.includes(id) || sl.opener === id) void planMusic(lib, planId(setup), sc.id, sl.state, { remove: [local] }).catch((x: Error) => setErr(new Error(`${PLAN_NOT_UPDATED} (${x.message})`)));
     }
-    if (inScenes) await mutateStored(setup, save, (s) => { for (const sc of s.scenes) unuse(sc, id); });
+    if (inScenes) await setupStore.update((s) => { for (const sc of s.scenes) unuse(sc, id); });
   };
+  /** Frees the room a file takes here; the server library keeps it. */
+  const removeHere = async (e: Entry) => { try { await lib.removeHere(e.local!.id); } catch (x) { setErr(x); } };
   const restore = async (e: Entry) => {
     try {
       const got = e.a.sha256 ? await labelServerCopy(e.a.sha256, { status: "active" }) : null;
@@ -384,7 +390,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
           {upNote && <p class="hint">{upNote}</p>}
         </section>
       )}
-      {offline && <p class="hint">The library server cannot be reached: only this browser's files show.</p>}
+      {offline && <p class="hint">{offline}: only this browser's files show.</p>}
       {!offline && server === null && <p class="hint">Loading the server library…</p>}
       <Problem err={err} onDismiss={() => setErr(null)} />
 
@@ -481,7 +487,10 @@ export function LibraryScreen({ lib, setup, save, srv }: {
                   {srv && server && e.local && !e.server && e.local.source !== "test_tone" && (
                     <button class="ib del up" aria-label={`Upload ${a.title} to the server library`} title="Upload to the server library" disabled={!!sharing} onClick={() => void share([e])}><CloudUpload size={17} aria-hidden /></button>
                   )}
-                  <button class="ib del" aria-label={`Delete ${a.title}`} title="Delete" onClick={() => void remove(e)}><Trash2 size={17} aria-hidden /></button>
+                  {srv && e.server && e.local?.sha256 && !e.local.remote && !scenes.length && (
+                    <button class="ib del here" aria-label={`Remove ${a.title} from this device only`} title="Remove from this device only: the server library keeps it" onClick={() => void removeHere(e)}><MonitorX size={17} aria-hidden /></button>
+                  )}
+                  <button class="ib del" aria-label={`Delete ${a.title}`} title="Delete everywhere" onClick={() => void remove(e)}><Trash2 size={17} aria-hidden /></button>
                   </>)}
                 </div>
               </div>
@@ -527,7 +536,7 @@ export function LibraryScreen({ lib, setup, save, srv }: {
               {isOpen === "add" && (
                 <AddToScene e={e} setup={setup} defaultState={st} onAdd={async (sceneId, target) => {
                   const local = await localCopy(e);
-                  await mutateStored(setup, save, (s) => addTo(s.scenes.find((x) => x.id === sceneId), local, target));
+                  await setupStore.update((s) => addTo(s.scenes.find((x) => x.id === sceneId), local, target));
                   if ("state" in target) void planMusic(lib, planId(setup), sceneId, target.state, { add: [local] }).catch((x) => setErr(new Error(`${PLAN_NOT_UPDATED} (${(x as Error).message})`)));
                   setOpen(null);
                 }} onError={setErr} />

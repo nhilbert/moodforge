@@ -3,8 +3,13 @@
 // never depends on the network.
 
 import type { AdventurePlan, AdventureSetting, Asset, AssetKind, AssetRequestInput, GameState, Scene, PlanStatus, RequestChoices, RequestPlan, RequestSpec } from "@moodforge/domain";
+import { newId } from "@moodforge/domain";
 import type { Library } from "./library";
 import * as db from "./db";
+import { ApiError, codeOf } from "./errors";
+import { checkUploadSize, fetchFile, sendFile } from "./transfer";
+
+export { ApiError, type ErrorCode } from "./errors";
 
 const TOKEN_KEY = "moodforge.server.token";
 const URL_KEY = "moodforge.server.url";
@@ -52,50 +57,159 @@ export function setServerUrl(u: string) {
 /** Absolute or same-origin URL for a server path (also for the /files links the server returns). */
 export const at = (path: string) => (/^https?:/.test(path) ? path : serverUrl() + path);
 
-export type ErrorCode =
-  | "offline" | "bad_request" | "auth" | "budget" | "not_found" | "conflict" | "invalid_file" | "too_large"
-  | "generator_off" | "live_off" | "storage" | "internal";
+// ---------- the server's state, as every call finds it ----------
 
-/** A failed server call: the server's message and a code that says which way out to offer. */
-export class ApiError extends Error {
-  constructor(message: string, readonly code: ErrorCode, readonly status = 0) {
-    super(message);
-  }
+export type ServerState =
+  | "checking" | "ok" | "offline"
+  /** It answers, but wants a token or refuses the one given. */
+  | "auth"
+  /** The sign-in in front of it has expired. */
+  | "signin";
+
+let state: ServerState = "checking";
+/** What the server said about itself last. */
+let about: Health | null = null;
+const watchers = new Set<() => void>();
+export const serverState = () => state;
+/** What the server can do; null when it cannot be used now, undefined before the first answer. */
+export const serverHealth = (): Health | null | undefined => (state === "checking" ? undefined : state === "ok" ? about : null);
+export const onServerState = (f: () => void) => { watchers.add(f); return () => { watchers.delete(f); }; };
+
+let recheck: ReturnType<typeof setTimeout> | undefined;
+let waits = 0;
+function found(next: ServerState) {
+  // Nothing calls a server that is away: it is asked again after 5 seconds, then more rarely, up to once a minute.
+  clearTimeout(recheck);
+  if (next === "offline" && typeof document !== "undefined") recheck = setTimeout(() => void checkServer(), Math.min(60_000, 5000 * 2 ** waits++));
+  if (next === "ok") waits = 0;
+  // It works again: what it can do is asked anew, it may have been restarted with other settings.
+  if (next === "ok" && !about) { void checkServer(); return; }
+  if (state === next) return;
+  state = next;
+  if (next !== "ok") about = null;
+  for (const f of [...watchers]) f();
 }
 
 const OFFLINE = "The library server cannot be reached. Is it running, and are the address and network right?";
+const SIGN_IN = "Your sign-in to the server has expired. Reload the page to sign in again.";
+
+/** Turns an answer that is not a good one into an ApiError. */
+async function good(res: Response): Promise<Response> {
+  const isJson = (res.headers.get("content-type") ?? "").includes("json");
+  // The server itself answers in JSON only and never redirects: a page is somebody else's, asking to sign in.
+  if (res.type === "opaqueredirect" || (res.ok && !isJson)) { found("signin"); throw new ApiError(SIGN_IN, "signin", res.status); }
+  if (res.ok) { found("ok"); return res; }
+  const body = isJson ? (await res.json().catch(() => null)) as { error?: string; code?: ApiError["code"] } | null : null;
+  if (!body?.error) {
+    // No JSON: a proxy answered (dev server while the library server is down, or a gateway on the VPS).
+    if (res.status === 413) throw new ApiError("The file is too large for the server.", "too_large", 413);
+    if (res.status === 401 || res.status === 403) { found("signin"); throw new ApiError(SIGN_IN, "signin", res.status); }
+    if (res.status >= 500) { found("offline"); throw new ApiError(OFFLINE, "offline", res.status); }
+    throw new ApiError(`The server answered ${res.status}.`, "internal", res.status);
+  }
+  if (res.status === 401) found("auth"); else found("ok");
+  throw new ApiError(body.error, body.code ?? "internal", res.status);
+}
+
+const auth = (): Record<string, string> => { const t = token(); return t ? { authorization: `Bearer ${t}` } : {}; };
 
 /** fetch with the token, turning network failures and error answers into ApiError. */
 async function send(path: string, init: RequestInit = {}, timeoutMs = 30_000): Promise<Response> {
-  const t = token();
   let res: Response;
   try {
     res = await fetch(at(path), {
       ...init,
       signal: init.signal ?? AbortSignal.timeout(timeoutMs),
-      headers: { ...(typeof init.body === "string" ? { "content-type": "application/json" } : {}), ...(t ? { authorization: `Bearer ${t}` } : {}) },
+      // On the app's own server a redirect can only lead to a sign-in, also on another domain, where
+      // following it would look like no connection. A server address given in the settings may redirect.
+      ...(serverUrl() ? {} : { redirect: "manual" as const }),
+      headers: { ...(typeof init.body === "string" ? { "content-type": "application/json" } : {}), ...auth() },
     });
   } catch (e) {
-    throw new ApiError((e as Error).name === "TimeoutError" ? "The library server did not answer in time." : OFFLINE, "offline");
+    // Slow is not away: the check decides.
+    if ((e as Error).name === "TimeoutError") { if (state === "ok") void checkServer(); throw new ApiError("The library server did not answer in time.", "offline"); }
+    found("offline");
+    throw new ApiError(OFFLINE, "offline");
   }
-  if (res.ok) return res;
-  const body = (await res.json().catch(() => null)) as { error?: string; code?: ErrorCode } | null;
-  // No JSON: a proxy answered (dev server while the library server is down, or a gateway on the VPS).
-  if (!body?.error) throw new ApiError(res.status >= 500 ? OFFLINE : `The server answered ${res.status}.`, res.status >= 500 ? "offline" : "internal", res.status);
-  throw new ApiError(body.error, body.code ?? "internal", res.status);
+  return good(res);
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await (await send(path, init)).json()) as T;
 }
 
+/** Asks the server how it is and whether it accepts this browser. Null when it cannot be used (`serverState` says why). */
+export async function checkServer(): Promise<Health | null> {
+  let h: Health & { authorised?: boolean };
+  try {
+    const res = await fetch(at("/api/health"), { signal: AbortSignal.timeout(7000), headers: auth(), ...(serverUrl() ? {} : { redirect: "manual" as const }) });
+    if (res.type === "opaqueredirect" || res.status === 401 || res.status === 403 || (res.ok && !(res.headers.get("content-type") ?? "").includes("json"))) { found("signin"); return null; }
+    if (!res.ok) { found("offline"); return null; }
+    h = (await res.json()) as Health;
+  } catch { found("offline"); return null; }
+  // Health answers anyone. Whether the token is right shows with a call that needs it.
+  if (h.auth && h.authorised !== true) {
+    if (h.authorised === false) { found("auth"); return null; }
+    try {
+      const res = await fetch(at("/api/live"), { signal: AbortSignal.timeout(7000), headers: auth() });
+      if (res.status === 401) { found("auth"); return null; }
+    } catch { /* health answered a moment ago: the next call will tell */ }
+  }
+  const news = JSON.stringify(h) !== JSON.stringify(about);
+  about = h;
+  if (state === "ok" && news) for (const f of [...watchers]) f(); else found("ok");
+  return h;
+}
+
+/** The server's word about itself, also when it refuses the token; null when nothing answers. */
 export async function health(): Promise<Health | null> {
   try {
-    const res = await fetch(at("/api/health"), { signal: AbortSignal.timeout(2000) });
+    const res = await fetch(at("/api/health"), { signal: AbortSignal.timeout(7000) });
     if (!res.ok || !(res.headers.get("content-type") ?? "").includes("json")) return null;
     return (await res.json()) as Health;
   } catch {
     return null;
+  }
+}
+
+// ---------- orders that cost something ----------
+
+const ORDERS_KEY = "moodforge.orders.unclear";
+/** How long the same order again counts as the same click tried again. */
+const ORDER_MS = 60 * 60_000;
+type Unclear = Record<string, { key: string; at: number }>;
+const unclearOrders = (): Unclear => {
+  try {
+    const all = JSON.parse(localStorage.getItem(ORDERS_KEY) ?? "{}") as Unclear;
+    return Object.fromEntries(Object.entries(all).filter(([, o]) => Date.now() - o.at < ORDER_MS));
+  } catch { return {}; }
+};
+const keepUnclear = (o: Unclear) => { try { localStorage.setItem(ORDERS_KEY, JSON.stringify(o)); } catch { /* private mode: remembered only by the server */ } };
+
+/**
+ * Posts something that generates, and so costs credits. Every click carries a key of its own
+ * (`request_key`), and the server makes one order per key. When no answer comes back the order may
+ * have arrived all the same: the key is remembered, also over a reload, and the same order asked for
+ * again within the hour carries it again, so it is not made twice.
+ */
+async function order<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  const what = `${path} ${JSON.stringify(body)}`;
+  const known = unclearOrders()[what];
+  const request_key = known?.key ?? newId();
+  const settle = (unclear: boolean) => {
+    const all = unclearOrders();
+    if (unclear) all[what] = { key: request_key, at: known?.at ?? Date.now() }; else delete all[what];
+    if (unclear || known) keepUnclear(all);
+  };
+  try {
+    const r = await call<T>(path, { method: "POST", body: JSON.stringify({ ...body, request_key }) });
+    settle(false);
+    return r;
+  } catch (e) {
+    const unclear = codeOf(e) === "offline" || (e instanceof ApiError ? e.status >= 500 : true);
+    settle(unclear);
+    if (codeOf(e) !== "offline") throw e;
+    throw new ApiError("No answer from the server: the order may have arrived all the same. Try again when the connection is back; the same order is not made or charged twice.", "unclear");
   }
 }
 
@@ -163,19 +277,20 @@ const sharing = new Map<string, Promise<Asset>>();
  * loudness and keeps one copy per content), brings back a copy marked deleted there, and records the
  * server's content hash on the local file so both count as one. Returns the server's copy.
  */
-export function shareWithServer(lib: Library, a: Asset): Promise<Asset> {
+export function shareWithServer(lib: Library, a: Asset, progress?: (part: number) => void): Promise<Asset> {
   const running = sharing.get(a.id);
   if (running) return running;
-  const p = shareOnce(lib, a).finally(() => sharing.delete(a.id));
+  const p = shareOnce(lib, a, progress).finally(() => sharing.delete(a.id));
   sharing.set(a.id, p);
   return p;
 }
 
-async function shareOnce(lib: Library, given: Asset): Promise<Asset> {
+async function shareOnce(lib: Library, given: Asset, progress?: (part: number) => void): Promise<Asset> {
   // As it is now: labels may have changed, or an upload that just ended already gave it its hash.
   const a = lib.get(given.id) ?? given;
   const blob = await lib.blob(a.id);
   if (!blob) throw new ApiError(`“${a.title}” is missing from this browser's storage.`, "not_found");
+  checkUploadSize(a.title, blob.size);
   const q = new URLSearchParams({ kind: a.kind, filename: `${a.title}.${a.format}`, title: a.title });
   if (a.description) q.set("description", a.description);
   if (a.tags?.length) q.set("tags", a.tags.join(","));
@@ -185,7 +300,13 @@ async function shareOnce(lib: Library, given: Asset): Promise<Asset> {
   if (a.intensity) q.set("intensity", a.intensity);
   // Uploaded as "ambience background (loops)": marked as a loop, or it is never offered as a background.
   if (a.loop || a.kind === "ambience_bed") q.set("loop", "true");
-  const res = await send(`/api/assets?${q}`, { method: "POST", body: blob }, 180_000);
+  let res: Response;
+  try { res = await sendFile(at(`/api/assets?${q}`), blob, auth(), progress); }
+  catch (e) {
+    void checkServer();
+    throw new ApiError(`Uploading “${a.title}” failed: ${(e as Error).name === "TimeoutError" ? "the connection stalled." : "the connection was cut off."}`, "offline");
+  }
+  await good(res);
   let server = ((await res.json()) as { asset: Asset }).asset;
   if (server.status !== "active" && server.sha256) server = (await labelServerCopy(server.sha256, { status: "active" })) ?? server;
   // As it is now, again: labels changed during the upload stay, and a file deleted meanwhile stays deleted.
@@ -198,12 +319,9 @@ async function shareOnce(lib: Library, given: Asset): Promise<Asset> {
 }
 
 /** The file of a library asset, found by its content hash (the library's fetcher for files a browser only lists). */
-export async function fetchLibraryFile(a: Asset): Promise<Blob> {
+export async function fetchLibraryFile(a: Asset, signal?: AbortSignal): Promise<Blob> {
   const { url } = await call<{ url: string }>(`/api/assets/sha256/${a.sha256}/url`);
-  // A stalled download gives up after two minutes (it is tried again later) instead of blocking for good.
-  const res = await fetch(at(url), { signal: AbortSignal.timeout(120_000) });
-  if (!res.ok) throw new ApiError(`Downloading “${a.title}” failed (${res.status}).`, "internal", res.status);
-  return res.blob();
+  return fetchFile(at(url), { title: a.title, sha256: a.sha256, bytes: a.bytes, signal });
 }
 
 /**
@@ -236,9 +354,7 @@ const DONE = new Set(["matched", "ready", "failed", "proposed"]);
 export async function requestAndFetch(
   lib: Library, input: AssetRequestInput, progress: (text: string) => void, choices?: RequestChoices,
 ): Promise<Fetched[]> {
-  const sub = await call<{ group_id: string; requests: ServerRequest[]; estimated_credits: number }>("/api/requests", {
-    method: "POST", body: JSON.stringify({ ...input, choices }),
-  });
+  const sub = await order<{ group_id: string; requests: ServerRequest[]; estimated_credits: number }>("/api/requests", { ...input, choices });
   let reqs = sub.requests;
   const t0 = Date.now();
   while (!reqs.every((r) => DONE.has(r.status))) {
@@ -291,14 +407,14 @@ async function downloadOnce(lib: Library, a: Asset): Promise<Asset> {
   const local = lib.all().find((x) => x.sha256 && x.sha256 === a.sha256);
   if (local) {
     // Listed from the synced scenes but not fetched yet: fetch it now, this caller wants the file.
-    if (local.remote && !(await lib.blob(local.id))) throw new ApiError(`Downloading “${a.title}” failed: the server cannot be reached.`, "offline");
+    if (local.remote && !(await lib.blob(local.id))) {
+      const why = lib.why(local.id);
+      throw new ApiError(why?.text ?? `Downloading “${a.title}” failed: the server cannot be reached.`, why?.code ?? "offline");
+    }
     return lib.get(local.id) ?? local;
   }
   const { url } = await call<{ url: string }>(`/api/assets/${a.id}/url`);
-  let res: Response;
-  try { res = await fetch(at(url)); } catch { throw new ApiError(`Downloading “${a.title}” failed: the server cannot be reached.`, "offline"); }
-  if (!res.ok) throw new ApiError(`Downloading “${a.title}” failed (${res.status}${res.status === 403 ? ": link expired, try again" : ""}).`, res.status === 503 ? "storage" : "internal", res.status);
-  return keepServerCopy(lib, a, await res.blob());
+  return keepServerCopy(lib, a, await fetchFile(at(url), { title: a.title, sha256: a.sha256, bytes: a.bytes }));
 }
 
 /** Stores a file as this browser's copy of a server library file: same name, labels and content hash. */
@@ -356,12 +472,12 @@ export const adventures = {
     call<One>(`/api/adventures/${id}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
   plan: (id: string) => call<One>(`/api/adventures/${id}/plan`, { method: "POST", body: "{}" }).then((r) => r.adventure),
   generate: (id: string, items?: string[]) =>
-    call<One>(`/api/adventures/${id}/generate`, { method: "POST", body: JSON.stringify({ items }) }).then((r) => r.adventure),
+    order<One>(`/api/adventures/${id}/generate`, { items }).then((r) => r.adventure),
   item: (id: string, item: string, patch: { status?: PlanStatus; prompt?: string; removed?: boolean; category?: string; mood?: string }) =>
     call<One>(`/api/adventures/${id}/items/${item}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
   /** Cancels what of this adventure still waits in the queue; running takes finish. */
   cancel: (id: string) => call<{ adventure: AdventureView; cancelled: number }>(`/api/adventures/${id}/cancel`, { method: "POST", body: "{}" }),
-  take: (id: string, item: string) => call<One>(`/api/adventures/${id}/items/${item}/takes`, { method: "POST", body: "{}" }).then((r) => r.adventure),
+  take: (id: string, item: string) => order<One>(`/api/adventures/${id}/items/${item}/takes`, {}).then((r) => r.adventure),
   place: (id: string, place: string, patch: { mood?: string }) =>
     call<One>(`/api/adventures/${id}/places/${place}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
   /** A change to a place's playlist for one state; tracks as content hashes (see store/planMusic.ts). */
@@ -371,23 +487,41 @@ export const adventures = {
 
 /** Server URL to listen to an asset that is not stored locally yet. */
 export const assetUrl = (id: string) => call<{ url: string }>(`/api/assets/${id}/url`).then((r) => at(r.url));
+
 const SYNC_KEY = "moodforge.server.playsSyncedUntil";
+const PENDING_KEY = "moodforge.server.playsPending";
+const DAY = 24 * 60 * 60_000;
 
 /**
- * Reports which library files played in which session, so the server can count exposure
- * across evenings (music wear-out). Only files that came from the server (with a hash) count.
+ * Reports which library files played in which session, so the server can count exposure across
+ * evenings (music wear-out). Goes with the scene sync. A play of a file the server does not have yet
+ * waits until the file is there; plays that are sent are dropped here after half a year.
  */
 export async function syncPlays(lib: Library): Promise<number> {
   let since = 0;
-  try { since = Number(localStorage.getItem(SYNC_KEY)) || 0; } catch { /* private mode */ }
-  const events = (await db.events.all()).filter((e) => e.at > since && e.event.type === "play");
+  let pending = new Set<string>();
+  try {
+    since = Number(localStorage.getItem(SYNC_KEY)) || 0;
+    pending = new Set(JSON.parse(localStorage.getItem(PENDING_KEY) ?? "[]") as string[]);
+  } catch { /* private mode */ }
+  const all = (await db.events.all()).filter((e) => e.event.type === "play");
+  const events = all.filter((e) => e.at > since || pending.has(e.id));
+  const wait: string[] = [];
   const plays = events.flatMap((e) => {
     const a = e.event.type === "play" ? lib.get(e.event.asset_id) : undefined;
-    return a?.sha256 ? [{ sha256: a.sha256, session_id: e.session_id, at: new Date(e.at).toISOString() }] : [];
+    if (a?.sha256) return [{ sha256: a.sha256, session_id: e.session_id, at: new Date(e.at).toISOString() }];
+    // Test tones never go to the server, and a deleted file has nothing left to report.
+    if (a && a.source !== "test_tone" && Date.now() - e.at < 120 * DAY) wait.push(e.id);
+    return [];
   });
-  if (plays.length) await call("/api/plays", { method: "POST", body: JSON.stringify({ plays }) });
-  const last = Math.max(since, ...events.map((e) => e.at));
-  try { localStorage.setItem(SYNC_KEY, String(last)); } catch { /* private mode */ }
+  // The server takes 5000 in one call, and no body over 1 MB.
+  for (let i = 0; i < plays.length; i += 4000) await call("/api/plays", { method: "POST", body: JSON.stringify({ plays: plays.slice(i, i + 4000) }) });
+  try {
+    localStorage.setItem(SYNC_KEY, String(events.reduce((m, e) => Math.max(m, e.at), since)));
+    localStorage.setItem(PENDING_KEY, JSON.stringify(wait));
+  } catch { /* private mode */ }
+  const old = all.filter((e) => e.at < Date.now() - 180 * DAY && !wait.includes(e.id));
+  if (old.length) await db.events.delete(old.map((e) => e.id));
   return plays.length;
 }
 

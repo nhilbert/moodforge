@@ -15,9 +15,9 @@ import {
   type AmbienceElement, type Asset, type AssetKind, type FxPad, type GameState, type Scene,
 } from "@moodforge/domain";
 import { ACCEPT, type Library } from "../store/library";
-import * as db from "../store/db";
-import type { Setup } from "../store/db";
-import { adventures, labelServerCopy, shareWithServer, syncPlays, type AdventureSummary, type Health } from "../store/server";
+import { planId, type Setup } from "../store/db";
+import { setupStore } from "../store/setupStore";
+import { adventures, labelServerCopy, shareWithServer, type AdventureSummary, type Health } from "../store/server";
 import { usesTestTones } from "../store/sceneSync";
 import type { Leave, NavSlot } from "./types";
 import { GenerateButton } from "./Generate";
@@ -27,13 +27,14 @@ import { ensureLocal, matchesQuery, serverLibrary, titleStem, variantSets, whole
 import { ICONS, padIcon } from "./icons";
 import { ask } from "./Confirm";
 import { DraftInput } from "./Draft";
+import { playBlob } from "./playBlob";
+import { Problem } from "./Problem";
 import { bringInAsking, broughtNotes, DropZone, useFileDrag } from "./FileDrop";
 import { GRIP, useReorder } from "./reorder";
 
 interface Props {
   lib: Library;
   setup: Setup;
-  save: (s: Setup) => Promise<void>;
   nav: NavSlot;
   srv: Health | null;
   /** Sends the scenes on the live screen to the server before others replace them; false when the GM keeps them. */
@@ -117,36 +118,18 @@ function copyScene(src: Scene): Scene {
 
 const words = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
 
-/** Pending setup edits; each waits for the one before, so two never read the same old setup. */
-let editQueue: Promise<unknown> = Promise.resolve();
-
-/**
- * Applies an edit to the setup as stored when the edit runs, not as it was when it started. A
- * generation that ends after the game master left the screen or changed other scenes adds its
- * music without undoing what happened in between.
- */
-export function mutateStored(fallback: Setup, save: (s: Setup) => Promise<void>, f: (s: Setup) => void): Promise<void> {
-  const run = editQueue.then(async () => {
-    const next: Setup = structuredClone((await db.setup.get()) ?? fallback);
-    f(next);
-    await save(next);
-  });
-  editQueue = run.catch(() => undefined);
-  return run;
-}
-
 /**
  * Renames what the live screen holds. A planned adventure has its one name on the server, for
  * every device: the name goes there now, or with the next sync when the server cannot be reached
  * (store/sceneSync.ts). An empty name is not taken.
  */
-export async function renameSetup(setup: Setup, save: (s: Setup) => Promise<void>, name: string): Promise<void> {
+export async function renameSetup(setup: Setup, name: string): Promise<void> {
   if (!name.trim()) return;
   const id = setup.adventure_id;
   let sent = false;
   if (id) try { name = (await adventures.update(id, { name })).name; sent = true; } catch { /* the next sync sends it */ }
-  await mutateStored(setup, save, (s) => {
-    if (s.adventure_id !== id) return; // other scenes were opened meanwhile
+  await setupStore.update((s) => {
+    if (s.adventure_id !== id) return false; // other scenes were opened meanwhile
     s.name = name.trim();
     if (id && !sent) s.name_unsent = true; else delete s.name_unsent;
   });
@@ -154,7 +137,7 @@ export async function renameSetup(setup: Setup, save: (s: Setup) => Promise<void
 
 // ---------- screen ----------
 
-export function ScenesScreen({ lib, setup, save, nav, srv, leave, syncNow }: Props) {
+export function ScenesScreen({ lib, setup, nav, srv, leave, syncNow }: Props) {
   const [, force] = useState(0);
   const [sceneId, setSceneId] = useState(setup.scenes[0]?.id ?? "");
   const [sel, setSel] = useState<Sel>(null);
@@ -166,19 +149,16 @@ export function ScenesScreen({ lib, setup, save, nav, srv, leave, syncNow }: Pro
   const [playing, setPlaying] = useState<string | null>(null);
   const audio = useRef<HTMLAudioElement | null>(null);
   useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
-  useEffect(() => {
-    // Report plays of earlier sessions so the server can count exposure across evenings.
-    if (srv) void syncPlays(lib).catch(() => undefined);
-  }, [!!srv]);
   useEffect(() => () => audio.current?.pause(), []);
 
   const sc = setup.scenes.find((s) => s.id === sceneId) ?? setup.scenes[0] ?? null;
   const idx = sc ? setup.scenes.indexOf(sc) : -1;
 
-  const mutate = (f: (s: Setup) => void) => mutateStored(setup, save, f);
-  const edit = (f: (s: Scene, all: Setup) => void) => mutate((all) => { const s = all.scenes.find((x) => x.id === sc?.id); if (s) f(s, all); });
+  /** Changes the scenes as they are stored now. True when it is saved; else the reason shows above. */
+  const mutate = (f: (s: Setup) => void) => setupStore.update(f).then(() => true, (e: Error) => { setProblem(e.message); return false; });
+  const edit = (f: (s: Scene, all: Setup) => void) => mutate((all) => { const s = all.scenes.find((x) => x.id === sc?.id); if (s) f(s, all); }).then(() => undefined);
   const add = async (s: Scene) => {
-    await mutate((all) => { all.scenes.push(s); });
+    if (!(await mutate((all) => { all.scenes.push(s); }))) return;
     setSceneId(s.id);
     setSel(null);
     setCreating(false);
@@ -216,15 +196,15 @@ export function ScenesScreen({ lib, setup, save, nav, srv, leave, syncNow }: Pro
     audio.current?.pause();
     if (playing === id) { setPlaying(null); return; }
     const b = await lib.blob(id);
-    if (!b) { setProblem("This file is missing from this browser's storage."); return; }
-    const el = new Audio(URL.createObjectURL(b));
-    el.onended = () => setPlaying(null);
+    if (!b) { setProblem(lib.why(id)?.text ?? "This file is missing from this browser's storage."); return; }
+    const el = playBlob(b);
+    el.addEventListener("ended", () => setPlaying(null));
     audio.current = el;
     setPlaying(id);
     void el.play().catch(() => { setPlaying(null); setProblem("This file cannot be played in this browser."); });
   };
   const plan = (state: GameState, change: PlaylistEdit) => {
-    const id = db.planId(setup);
+    const id = planId(setup);
     if (!id || !sc) return;
     void planMusic(lib, id, sc.id, state, change).catch((e) => setProblem(`${PLAN_NOT_UPDATED} (${(e as Error).message})`));
   };
@@ -254,12 +234,12 @@ export function ScenesScreen({ lib, setup, save, nav, srv, leave, syncNow }: Pro
     try {
       // An empty list here is not "everything deleted": the sync brings the set's scenes from the server.
       // A new set gets its id with its first scene (store/sceneSync.ts).
-      await save(to ? { id: "current", name, scenes: [], adventure_id: to.id, by_hand: true } : { id: "current", name, scenes: [], by_hand: true });
+      await setupStore.replace(to ? { id: "current", name, scenes: [], adventure_id: to.id, by_hand: true } : { id: "current", name, scenes: [], by_hand: true });
       setSceneId("");
       setSel(null);
       setSorted(null);
       if (to) await syncNow();
-      const now = await db.setup.get();
+      const now = await setupStore.get();
       setCreating(!now?.scenes.length);
     } catch (e) { setProblem((e as Error).message); }
     finally { setOpening(null); }
@@ -284,7 +264,7 @@ export function ScenesScreen({ lib, setup, save, nav, srv, leave, syncNow }: Pro
         <div class="col sleft">
           <div class="adv">
             <label class="hd5" for="advname">Adventure</label>
-            <DraftInput id="advname" type="text" value={setup.name} onCommit={(v) => void renameSetup(setup, save, v)} />
+            <DraftInput id="advname" type="text" value={setup.name} onCommit={(v) => void renameSetup(setup, v).catch((e: Error) => setProblem(e.message))} />
             {kept && <span class="muted">{kept}</span>}
             <select aria-label="Open other scenes" value="" disabled={!!opening}
               title="Scenes built by hand. A planned adventure opens from the Adventure tab."
@@ -319,7 +299,7 @@ export function ScenesScreen({ lib, setup, save, nav, srv, leave, syncNow }: Pro
                 onRemove={async () => {
                   if (!(await ask({ title: `Remove the scene “${sc.name}”?`, body: ["Its files stay stored."], ok: "Remove", danger: true }))) return;
                   // The last scene of an adventure: the empty list is meant (see Setup.emptied_by_gm).
-                  void mutate((all) => { all.scenes.splice(idx, 1); if (!all.scenes.length && all.adventure_id) all.emptied_by_gm = true; });
+                  void mutate((all) => { all.scenes = all.scenes.filter((x) => x.id !== sc.id); if (!all.scenes.length && all.adventure_id) all.emptied_by_gm = true; });
                   setSceneId(setup.scenes[idx + 1]?.id ?? setup.scenes[idx - 1]?.id ?? "");
                   setSel(null);
                 }} />}
@@ -650,6 +630,7 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
   // The whole library answers: this browser's files and the server library's (fetched when chosen).
   const [serverLib, setServerLib] = useState<Asset[]>([]);
   useEffect(() => {
@@ -679,13 +660,17 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
   /** Adds files (fetched from the server library first when this browser has no copy); several become one set. */
   const add = async (key: string, items: Found[]) => {
     setBusy(key);
+    setErr(null);
     try {
       const local: Asset[] = [];
       for (const f of items) local.push(await ensureLocal(c.lib, f));
       await onAdd(local);
-    } finally { setBusy(null); }
+    } catch (e) { setErr(e); } finally { setBusy(null); }
   };
-  const listen = async (f: Found) => c.listen((await ensureLocal(c.lib, f)).id);
+  const listen = async (f: Found) => {
+    setErr(null);
+    try { await c.listen((await ensureLocal(c.lib, f)).id); } catch (e) { setErr(e); }
+  };
   /** Own files, picked with the button or dropped anywhere on this panel. */
   const own = async (list: File[]) => {
     const a = await c.files(single ? list.slice(0, 1) : list, fileKind, { name: `“${title}”`, has: inScene, only: state ? MUSIC_KINDS : undefined });
@@ -706,6 +691,7 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
       <span class="hd5" style={{ color: "var(--lc)" }}>{eyebrow}</span>
       {!nested && <h4>{title}</h4>}
       {before}
+      <Problem err={err} onDismiss={() => setErr(null)} />
       <span class="hd5">Your library</span>
       <input type="search" placeholder={`Search ${kinds.includes("music") ? "your music" : "your sounds"}`} aria-label="Search your library" value={q} onInput={(e) => { setQ((e.target as HTMLInputElement).value); setAll(false); }} />
       {(sets.length > 0 || there > 0) && (

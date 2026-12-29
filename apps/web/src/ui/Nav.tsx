@@ -5,7 +5,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
 import { CircleQuestionMark, Library as LibraryIcon, Map as MapIcon, Play, ScrollText, Settings } from "lucide-preact";
-import type { Health } from "../store/server";
+import { serverState, type Health } from "../store/server";
 import type { SyncStatus } from "../store/sceneSync";
 
 export type Screen = "live" | "prep" | "setup" | "library" | "settings" | "help";
@@ -38,7 +38,7 @@ export function Nav({ screen, title, sub, srv, sync, onNav, children }: {
     return () => { document.removeEventListener("click", h); document.removeEventListener("keydown", k); };
   }, [menu]);
 
-  const state = srv === undefined ? ["s-warn", "Checking server…"] : srv === null ? ["s-bad", "Server offline"] : ["s-ok", "Server connected"];
+  const state = srv === undefined ? ["s-warn", "Checking server…"] : srv === null ? serverState() === "auth" ? ["s-bad", "Server refuses the token"] : serverState() === "signin" ? ["s-bad", "Sign-in expired: reload the page"] : ["s-bad", "Server offline"] : ["s-ok", "Server connected"];
   const go = (s: Screen) => { setMenu(false); onNav(s); };
   const tabs = (
     <div class="tabs" role="tablist">
