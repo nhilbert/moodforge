@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
-  buildPlan, buildScenes, changePlaylist, checkRawPlan, rawPlanSchema, soundCategoryList, locateQuote, findQuotePage, paragraphs, itemRequest, expandRequest,
+  buildPlan, buildScenes, mergeBuiltScenes, noteRemovedPlaces, planChanges, readRawPlan, restorePlan, changePlaylist, checkRawPlan, rawPlanSchema, soundCategoryList, locateQuote, findQuotePage, paragraphs, itemRequest, expandRequest,
   neededItems, titleFromText, DEFAULT_SETTING, type Asset, type RawPlan,
 } from "../src";
 
@@ -327,5 +327,185 @@ describe("a pasted adventure's name", () => {
     expect(t.length).toBeLessThanOrEqual(61);
     expect(t).toBe("The company arrives at the camp of the Lossoth on a wintry…");
     expect(titleFromText("  \n --- \n")).toBe("Pasted adventure");
+  });
+});
+
+describe("quotes from badly extracted text", () => {
+  it("are found with split umlauts, other dashes and over a page break", () => {
+    const book = ["Seite eins.\nDie Mu\u0308hle – alt und schief – steht am Fluss. Das Rad knarrt bei jeder\n1", "2\nUmdrehung und der Mül-", "ler schläft. Der ﬁnstere Keller."];
+    expect(findQuotePage(book, "Die Mühle - alt und schief — steht", 1)).toBe(1);
+    expect(findQuotePage(book, "knarrt bei jeder Umdrehung", 2)).toBe(1);
+    expect(findQuotePage(book, "der Müller schläft", 3)).toBe(2);
+    expect(findQuotePage(book, "Der finstere Keller", 1)).toBe(3);
+    expect(findQuotePage(book, "Der Drache brüllt", 1)).toBe(0);
+    const t = "Alte Mu\u0308hlen klappern";
+    const [a, b] = locateQuote(t, "Mühlen")!;
+    expect(t.slice(a, b)).toBe("Mu\u0308hlen");
+  });
+  it("prefer the page given when a passage stands on several", () => {
+    expect(findQuotePage(["Es regnet hier.", "Nichts.", "Es regnet hier.", "Es regnet hier."], "Es regnet hier", 4)).toBe(4);
+    expect(findQuotePage(["Es regnet hier.", "Nichts.", "Es regnet hier."], "Es regnet hier", 2)).toBe(1);
+  });
+  it("are looked up quickly in a long book", () => {
+    const book = Array.from({ length: 300 }, (_, i) => `Seite ${i} `.repeat(300));
+    const long: RawPlan = structuredClone(raw);
+    long.places[0].sounds = Array.from({ length: 100 }, (_, i) => ({ ...raw.places[0].sounds[0], key: `s${i}`, quote: `nicht im Text ${i} vorhanden` }));
+    const t0 = performance.now();
+    buildPlan(long, ctx({ pages: book }));
+    expect(performance.now() - t0).toBeLessThan(2000); // took seven seconds
+  });
+});
+
+describe("only what the text describes", () => {
+  const strict = { setting: { ...DEFAULT_SETTING, literal_only: true } };
+  it("keeps a line with an invented quote on demand and says so", () => {
+    const odd: RawPlan = structuredClone(raw);
+    odd.places[0].sounds.push({ ...odd.places[0].sounds[0], key: "dragon", label: "Dragon roar", prompt: "A dragon roars", quote: "Der Drache brüllt über dem Tal", guess: false, status: "generate" });
+    const p = buildPlan(odd, ctx(strict));
+    expect(p.places[0].items.find((i) => i.key === "dragon")).toMatchObject({ status: "on_demand", source: { verified: false } });
+    expect(p.warnings.join("; ")).toMatch(/on demand: “Dragon roar”/);
+    expect(p.places[0].items.find((i) => i.key === "coins")!.status).toBe("generate");
+    expect(buildPlan(odd, ctx()).places[0].items.find((i) => i.key === "dragon")!.status).toBe("generate");
+    // The GM's own decision counts more.
+    p.places[0].items.find((i) => i.key === "dragon")!.status = "generate";
+    p.places[0].items.find((i) => i.key === "dragon")!.edited = true;
+    expect(buildPlan(odd, ctx(strict), p).places[0].items.find((i) => i.key === "dragon")!.status).toBe("generate");
+  });
+});
+
+describe("planning again", () => {
+  it("keeps what the GM did to the fallback music", () => {
+    const first = buildPlan(raw, ctx());
+    Object.assign(first.defaults[0], { removed: true, removed_by_gm: true, edited: true });
+    Object.assign(first.defaults[1], { label: "Hurra", label_by_gm: true, mood: "Epic", edited: true, asset_ids: ["s1"] });
+    const second = buildPlan(raw, ctx(), first);
+    expect(second.defaults[0]).toMatchObject({ id: first.defaults[0].id, removed: true, removed_by_gm: true });
+    expect(neededItems(second).some((i) => i.id === first.defaults[0].id)).toBe(false);
+    expect(second.defaults[1]).toMatchObject({ id: first.defaults[1].id, label: "Hurra", mood: "Epic", asset_ids: ["s1"] });
+  });
+
+  it("does not give a line the files of another kind of sound", () => {
+    const first = buildPlan(raw, ctx());
+    const wheel = first.places[0].items.find((i) => i.key === "wheel")!;
+    wheel.asset_ids = ["bed"];
+    const again: RawPlan = structuredClone(raw);
+    Object.assign(again.places[0].ambience.find((a) => a.key === "wheel")!, { label: "Dog bark", prompt: "One dog barks in the yard", type: "occasional", interval_min_s: 8, interval_max_s: 20 });
+    const second = buildPlan(again, ctx(), first);
+    const bark = second.places[0].items.find((i) => i.label === "Dog bark")!;
+    expect(bark.asset_ids).toEqual([]);
+    expect(bark.id).not.toBe(wheel.id);
+    expect(second.places[0].items.find((i) => i.id === wheel.id)).toMatchObject({ removed: true, removed_by_gm: false, asset_ids: ["bed"] });
+    expect(second.warnings.join()).toMatch(/another kind of line/);
+    // Planned as before again, the old line is back with its file.
+    expect(buildPlan(raw, ctx(), second).places[0].items.filter((i) => i.key === "wheel" && !i.removed)).toMatchObject([{ id: wheel.id, asset_ids: ["bed"] }]);
+  });
+
+  it("asks for a listen when the same kind of line describes something else", () => {
+    const first = buildPlan(raw, ctx());
+    first.places[0].items.find((i) => i.key === "wheel")!.asset_ids = ["bed"];
+    const again: RawPlan = structuredClone(raw);
+    Object.assign(again.places[0].ambience.find((a) => a.key === "wheel")!, { label: "Rain", prompt: "Steady rain on leaves" });
+    expect(buildPlan(again, ctx(), first).places[0].items.find((i) => i.key === "wheel")).toMatchObject({ asset_ids: ["bed"], file_check: true });
+    expect(buildPlan(raw, ctx(), first).places[0].items.find((i) => i.key === "wheel")!.file_check).toBeUndefined();
+  });
+
+  it("pairs the backgrounds of a place by key before by name", () => {
+    const a: RawPlan = structuredClone(raw), b: RawPlan = structuredClone(raw);
+    a.places[0].soundscapes = [{ key: "hall", name: "Hall" }, { key: "gate", name: "Gate" }];
+    b.places[0].soundscapes = [{ key: "old-hall", name: "Gate" }, { key: "gate", name: "Outer gate" }];
+    const first = buildPlan(a, ctx()), second = buildPlan(b, ctx(), first);
+    expect(second.places[0].soundscapes[1].id).toBe(first.places[0].soundscapes[1].id);
+    expect(second.places[0].soundscapes[0].id).not.toBe(first.places[0].soundscapes[1].id);
+  });
+});
+
+describe("a place the GM took out", () => {
+  it("is known from the saved scenes and stays out: no scene, no sounds, also after planning again", () => {
+    const plan = buildPlan(raw, ctx());
+    const [mill, cellar] = plan.places;
+    const needed = neededItems(plan).length;
+    expect(noteRemovedPlaces(plan, [mill.id, cellar.id, "own"], [mill.id])).toBe(true);
+    expect(cellar).toMatchObject({ removed: true, removed_by_gm: true });
+    expect(neededItems(plan).length).toBeLessThan(needed);
+    expect(buildScenes(plan, () => undefined).map((s) => [s.id, s.routes])).toEqual([[mill.id, []]]);
+    const again = buildPlan(raw, ctx(), plan);
+    expect(again.places.find((p) => p.id === cellar.id)).toMatchObject({ removed: true, removed_by_gm: true });
+    // A plan that leaves it out and a later one that has it change nothing about that.
+    const without: RawPlan = { ...structuredClone(raw), places: [structuredClone(raw.places[0])] };
+    const later = buildPlan(raw, ctx(), buildPlan(without, ctx(), again));
+    expect(mergeBuiltScenes([], buildScenes(later, () => undefined)).map((s) => s.id)).toEqual([mill.id]);
+    // A place that never had a scene is not taken for removed; a scene that is there again is back.
+    expect(noteRemovedPlaces(later, [mill.id], [mill.id])).toBe(false);
+    expect(noteRemovedPlaces(later, [mill.id], [mill.id, cellar.id])).toBe(true);
+    expect(buildScenes(later, () => undefined)).toHaveLength(2);
+  });
+});
+
+describe("going back to the previous plan", () => {
+  it("brings back places and lines, with files and GM changes made since", () => {
+    const first = buildPlan(raw, ctx());
+    const [mill, cellar] = first.places;
+    const other: RawPlan = structuredClone(raw);
+    other.places[1] = { ...structuredClone(raw.places[1]), key: "attic", name: "Attic" };
+    other.places[0].sounds = other.places[0].sounds.filter((s) => s.key !== "coins");
+    other.places[0].sounds.push({ ...raw.places[0].sounds[0], key: "bell", label: "Bell", prompt: "A small bell" });
+    const second = buildPlan(other, ctx(), first);
+    expect(planChanges(first, second)).toEqual({ places_added: ["Attic"], places_dropped: [cellar.name], lines_added: 1, lines_dropped: 1 });
+    const now = second.places[0];
+    now.items.find((i) => i.key === "wheel")!.asset_ids = ["made-since"];
+    Object.assign(now.items.find((i) => i.key === "drip")!, { prompt: "GM drip", edited: true });
+    changePlaylist(second, now, "normal", { add: ["own"] }, () => "manual");
+
+    const back = restorePlan(first, second);
+    const live = back.places.filter((p) => !p.removed);
+    expect(live.map((p) => p.id)).toEqual([mill.id, cellar.id]);
+    const items = live[0].items;
+    expect(items.find((i) => i.key === "coins")!.removed).toBeFalsy();
+    expect(items.find((i) => i.key === "bell")).toMatchObject({ removed: true, removed_by_gm: false });
+    expect(items.find((i) => i.key === "wheel")!.asset_ids).toEqual(["made-since"]);
+    expect(items.find((i) => i.key === "drip")!.prompt).toBe("GM drip");
+    expect(items.find((i) => i.manual)!.asset_ids).toEqual(["own"]);
+    // And forward again.
+    const forward = restorePlan(second, back);
+    expect(forward.places.filter((p) => !p.removed).map((p) => p.name)).toEqual([mill.name, "Attic"]);
+    expect(forward.places[0].items.find((i) => i.key === "bell")!.removed).toBeFalsy();
+  });
+});
+
+describe("readRawPlan", () => {
+  it("reads the recorded plan unchanged in effect", () => {
+    const r = readRawPlan(raw);
+    expect(r).toMatchObject({ problems: [], warnings: [] });
+    const strip = (p: unknown) => JSON.parse(JSON.stringify(p, (k, v) => (k === "id" || k === "to" || k === "soundscape_id" || k === "place_id" || k === "at" ? undefined : v)));
+    expect(strip(buildPlan(r.plan!, ctx()))).toEqual(strip(buildPlan(raw, ctx())));
+  });
+  it("mends numbers and missing optional fields and leaves out only the lines it cannot read", () => {
+    const odd = JSON.parse(JSON.stringify(raw));
+    odd.places[0].planned_minutes = 7.5;
+    odd.places[0].page_from = "1";
+    delete odd.places[0].ambience[0].condition;
+    delete odd.places[0].ambience[0].default_on;
+    delete odd.places[0].routes;
+    delete odd.defaults;
+    odd.places[1].sounds[0].prompt = "";
+    odd.places[1].music[0].state = "chase";
+    odd.places.push("nonsense");
+    const r = readRawPlan(odd);
+    expect(r.problems).toEqual([]);
+    expect(checkRawPlan({ ...r.plan, places: r.plan!.places.map((p) => ({ ...p, music: [] })) })).toEqual([]);
+    expect(r.plan!.places[0]).toMatchObject({ planned_minutes: 8, page_from: 1, routes: [] });
+    expect(r.plan!.places[0].ambience[0]).toMatchObject({ condition: "", default_on: true });
+    expect(r.plan!.places[1].sounds).toHaveLength(raw.places[1].sounds.length - 1);
+    expect(r.warnings).toHaveLength(2);
+    expect(buildPlan(r.plan!, ctx({ notes: r.warnings })).warnings).toEqual(expect.arrayContaining(r.warnings));
+  });
+  it("refuses an answer without places, without lines, or mostly unreadable", () => {
+    expect(readRawPlan({ ...raw, places: [] }).problems[0]).toMatch(/places is empty/);
+    expect(checkRawPlan({ ...raw, places: [] })).toHaveLength(1);
+    expect(readRawPlan([]).plan).toBeNull();
+    expect(readRawPlan({ places: [{ name: "Mill" }] }).problems.length).toBeGreaterThan(0);
+    const bad = JSON.parse(JSON.stringify(raw));
+    for (const p of bad.places) for (const k of ["music", "ambience", "sounds"]) for (const i of p[k]) if (i.key !== "coins") delete i.prompt;
+    expect(readRawPlan(bad).plan).toBeNull();
   });
 });

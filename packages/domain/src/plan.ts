@@ -6,7 +6,7 @@
 // gives every place and item a stable id (kept on re-planning), and decides library reuse.
 // Pure functions shared by the server and the browser.
 
-import type { AssetRequestInput } from "./generation";
+import { textSimilarity, type AssetRequestInput } from "./generation";
 import { DEFAULT_MOODS, GAME_STATES, type AmbienceElement, type Asset, type AssetKind, type FxPad, type GameState, type MusicSlot, type Scene, type Soundscape, type Vocals } from "./types";
 import { INTENSITIES, MUSIC_MOODS, SOUND_CATEGORIES, isIntensity, isMusicMood, isSoundCategory, type Intensity } from "./categories";
 
@@ -88,6 +88,8 @@ export interface PlanItem {
   removed_by_gm?: boolean;
   /** The GM renamed it: a later plan keeps the GM's label. */
   label_by_gm?: boolean;
+  /** A later plan describes the line quite differently from what its files were made for: worth a listen. */
+  file_check?: boolean;
 }
 
 export interface PlanSoundscape {
@@ -118,7 +120,10 @@ export interface PlanPlace {
   items: PlanItem[];
   /** What the GM set by hand for the playlist of a state: tracks taken out, the order, shuffle or in order. */
   music?: Partial<Record<GameState, PlaceMusic>>;
+  /** Dropped by a later plan, or taken out by the GM; kept so ids are never reused. */
   removed?: boolean;
+  /** The GM took the place out (removed its scene): it gets no scene and no sounds, also after planning again, until the GM puts it back. */
+  removed_by_gm?: boolean;
   /** Set by the GM: a later plan keeps them. */
   name_by_gm?: boolean;
   mood_by_gm?: boolean;
@@ -256,6 +261,7 @@ const LENIENT = new Set(["mood", "intensity", "category", "kind"]);
 export function checkRawPlan(x: unknown): string[] {
   const out: string[] = [];
   walk(rawPlanSchema(), x, "plan", "", out);
+  if (Array.isArray((x as RawPlan | null)?.places) && !(x as RawPlan).places.length) out.push(NO_PLACES);
   return out.slice(0, 20);
 }
 
@@ -288,37 +294,140 @@ function walk(s: Schema, v: unknown, path: string, key: string, out: string[]) {
   if (t === "array" && s.items) (v as unknown[]).forEach((item, i) => walk(s.items!, item, `${path}[${i}]`, "", out));
 }
 
-// ---------- quotes ----------
+const NO_PLACES = "plan.places is empty: every adventure has at least one place";
 
-const QUOTE_CHARS = /["'„“”‚‘’«»‹›`´]/;
+/** What readRawPlan made of an answer: the plan, or the problems that make it unusable. */
+export interface ReadPlan {
+  plan: RawPlan | null;
+  /** Why the answer cannot be used, for the second attempt and the message to the GM; empty when it can. */
+  problems: string[];
+  /** What was left out of a usable answer. */
+  warnings: string[];
+}
 
 /**
- * Normalised form for quote matching plus a map back to positions in the original text.
- * Ignores case, quote marks, hyphenation at line ends ("begin-\nnen"), other hyphens and
- * runs of whitespace.
+ * Reads the planner's answer with patience: an answer is paid for, so what buildPlan can do without
+ * gets a default, numbers written as text or with a fraction are read, and a line that makes no
+ * sense is left out with a warning instead of costing the whole plan. An answer without places or
+ * lines, or with more unreadable lines than readable ones, is not a plan.
  */
-function normalise(text: string): { s: string; map: number[] } {
+export function readRawPlan(x: unknown): ReadPlan {
+  type Rec = Record<string, unknown>;
+  const rec = (v: unknown): Rec | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : null);
+  const recs = (v: unknown): (Rec | null)[] => (Array.isArray(v) ? v.map(rec) : []);
+  const str = (v: unknown): string => (typeof v === "string" ? v : typeof v === "number" ? String(v) : "");
+  const num = (v: unknown): number => { const n = typeof v === "string" && v.trim() ? Number(v) : v; return typeof n === "number" && Number.isFinite(n) ? n : 0; };
+  const int = (v: unknown): number => Math.round(num(v));
+  const bool = (v: unknown, d: boolean): boolean => (typeof v === "boolean" ? v : v === "true" ? true : v === "false" ? false : d);
+  const slug = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+
+  const top = rec(x);
+  if (!top) return { plan: null, problems: ["the answer is not a JSON object"], warnings: [] };
+  const warnings: string[] = [];
+  const problems: string[] = [];
+  let read = 0, lost = 0;
+
+  const places: RawPlace[] = [];
+  recs(top.places).forEach((p, pi) => {
+    const name = str(p?.name) || str(p?.key);
+    if (!p || !name) { warnings.push(`Place ${pi + 1} of the planner's answer could not be read and was left out`); return; }
+    const bad: string[] = [];
+    /** The lines of one list; `more` gives the fields of its kind, or says what is wrong with the line. */
+    const lines = <T>(k: string, more: (r: Rec) => T | string): (RawSource & { key: string; label: string; prompt: string; status: "generate" | "on_demand" } & T)[] =>
+      recs(p[k]).flatMap((r, i) => {
+        const label = str(r?.label) || str(r?.key);
+        const at = `plan.places[${pi}].${k}[${i}]`;
+        const own = !r || !label ? "has no label" : !str(r.prompt).trim() ? "has no prompt" : more(r);
+        if (typeof own === "string") { lost++; problems.push(`${at} ${own}`); bad.push(label || "no name"); return []; }
+        read++;
+        return [{
+          key: str(r!.key) || slug(label) || `${k}-${i + 1}`, label, prompt: str(r!.prompt), status: r!.status === "on_demand" ? "on_demand" as const : "generate" as const,
+          quote: str(r!.quote), page: int(r!.page), guess: bool(r!.guess, false), ...own,
+        }];
+      });
+    const category = (r: Rec) => str(r.category) || undefined;
+    const place: RawPlace = {
+      key: str(p.key) || slug(name) || `place-${pi + 1}`, name, summary: str(p.summary), page_from: int(p.page_from), page_to: int(p.page_to), mood: str(p.mood),
+      planned_minutes: int(p.planned_minutes), optional: bool(p.optional, false), fight_planned: bool(p.fight_planned, false), fight_reason: str(p.fight_reason),
+      routes: recs(p.routes).flatMap((r) => (r && str(r.to) ? [{ to: str(r.to), label: str(r.label) }] : [])),
+      soundscapes: recs(p.soundscapes).flatMap((s) => { const n = str(s?.name) || str(s?.key); return n ? [{ key: str(s!.key) || slug(n), name: n }] : []; }),
+      music: lines("music", (r) => (GAME_STATES.includes(r.state as GameState)
+        ? { state: r.state as GameState, takes: int(r.takes) || 2, mood: str(r.mood) || undefined, intensity: str(r.intensity) || undefined,
+            vocals: (["none", "wordless", "lyrics"].includes(str(r.vocals)) ? r.vocals : undefined) as Vocals }
+        : `has the state ${JSON.stringify(r.state) ?? "(none)"}, not one of ${GAME_STATES.join(", ")}`)),
+      ambience: lines("ambience", (r) => {
+        const min = int(r.interval_min_s), max = int(r.interval_max_s);
+        const type = r.type === "continuous" || r.type === "occasional" ? r.type : r.type === undefined || r.type === null ? (max > 0 ? "occasional" : "continuous") : null;
+        return type
+          ? { type, soundscape_key: str(r.soundscape_key), interval_min_s: min, interval_max_s: max, default_on: bool(r.default_on, true), condition: str(r.condition), category: category(r) }
+          : `has the type ${JSON.stringify(r.type)}, not continuous or occasional`;
+      }),
+      sounds: lines("sounds", (r) => ({ duration_s: num(r.duration_s), category: category(r) })),
+    };
+    if (bad.length) warnings.push(`${name}: ${bad.length === 1 ? "1 line" : `${bad.length} lines`} of the planner's answer could not be read and ${bad.length === 1 ? "was" : "were"} left out (${bad.join(", ")})`);
+    places.push(place);
+  });
+  if (!places.length) return { plan: null, problems: [NO_PLACES], warnings };
+  if (!read) return { plan: null, problems: [...problems, "no place has any music, ambience or sounds"].slice(0, 20), warnings };
+  if (lost > read) return { plan: null, problems: problems.slice(0, 20), warnings };
+
+  const d = rec(top.defaults);
+  const def = (k: "fight" | "success", label: string, prompt: string) => { const o = rec(d?.[k]); return { label: str(o?.label).trim() || label, prompt: str(o?.prompt).trim() || prompt }; };
+  return {
+    plan: {
+      language: str(top.language), structure: str(top.structure),
+      sections: recs(top.sections).flatMap((s) => (s && str(s.title)
+        ? [{ title: str(s.title), page_from: int(s.page_from), page_to: int(s.page_to), kind: (str(s.kind) || "other") as SectionKind, place_key: str(s.place_key) }] : [])),
+      places,
+      defaults: {
+        fight: def("fight", "Fallback fight", "Driving percussion and low strings, tense and propulsive"),
+        success: def("success", "Fallback success", "Short warm phrase that rises and resolves on a bright major chord"),
+      },
+    },
+    problems: [], warnings,
+  };
+}
+
+// ---------- quotes ----------
+
+const QUOTE_CHARS = /["'„“”‚‘’«»‹›`´\u200b\u2060\ufeff]/;
+/** Every kind of hyphen and dash. PDF text and the planner's copy of it often use different ones, so none counts. */
+const DASH = /[-\u00ad\u2010-\u2015\u2212]/;
+/** Those a line end can put into a word. */
+const HYPHEN = /[-\u00ad\u2010]/;
+
+/**
+ * Normalised form for quote matching plus a map back to positions in the original text (start and
+ * end of what each character came from). Ignores case, quote marks, hyphenation at line ends
+ * ("begin-\nnen"), other hyphens and dashes and runs of whitespace; an umlaut written as letter plus
+ * combining mark (common in PDFs) is the same as the single character, and so is a ligature.
+ */
+function normalise(text: string): { s: string; map: number[]; end: number[] } {
   let s = "";
-  const map: number[] = [];
+  const map: number[] = [], end: number[] = [];
   let space = false;
   for (let i = 0; i < text.length; i++) {
     let c = text[i];
-    if (c === "-" || c === "­" || c === "‐") {
+    if (DASH.test(c)) {
       // soft line-break hyphen: drop it and the following whitespace
       let j = i + 1;
       while (j < text.length && /\s/.test(text[j])) j++;
-      if (j > i + 1 && /\n/.test(text.slice(i + 1, j))) i = j - 1;
+      if (HYPHEN.test(c) && j > i + 1 && /\n/.test(text.slice(i + 1, j))) i = j - 1;
       continue;
     }
     if (QUOTE_CHARS.test(c)) continue;
     if (/\s/.test(c)) { space = true; continue; }
-    if (space && s.length) { s += " "; map.push(i); }
+    if (space && s.length) { s += " "; map.push(i); end.push(i); }
     space = false;
+    const from = i;
+    while (text.charCodeAt(i + 1) >= 0x300 && /\p{M}/u.test(text[i + 1])) i++;
+    if (i > from) c = text.slice(from, i + 1).normalize("NFC");
+    else if (c >= "\ufb00" && c <= "\ufb06") c = c.normalize("NFKC");
     c = c.toLowerCase();
     s += c;
-    map.push(i);
+    for (let k = 0; k < c.length; k++) { map.push(from); end.push(i + 1); }
   }
-  return { s, map };
+  return { s, map, end };
 }
 
 /** Position [start, end) of a quote in a text, or null. */
@@ -328,15 +437,43 @@ export function locateQuote(text: string, quote: string): [number, number] | nul
   const t = normalise(text);
   const at = t.s.indexOf(q);
   if (at < 0) return null;
-  return [t.map[at], t.map[at + q.length - 1] + 1];
+  return [t.map[at], t.end[at + q.length - 1]];
 }
 
-/** Finds the page holding the quote, trying the given page and its neighbours first. */
-export function findQuotePage(pages: string[], quote: string, hint: number): number {
-  const order = [hint, hint - 1, hint + 1, ...pages.map((_, i) => i + 1)].filter((p, i, a) => p >= 1 && p <= pages.length && a.indexOf(p) === i);
-  for (const p of order) if (locateQuote(pages[p - 1], quote)) return p;
-  return 0;
+/**
+ * The pages of one text, normalised once, to look up many quotes: normalising every page for every
+ * quote that is not there took seconds on a long book. A quote may run over a page break (page
+ * numbers standing alone at a page's edge are skipped) and belongs to the page it starts on.
+ */
+export function quoteFinder(pages: string[]): (quote: string, hint: number) => number {
+  const starts: number[] = [];
+  let joined = "";
+  for (const p of pages) {
+    starts.push(joined.length);
+    joined += `${p.replace(/^\s*\d{1,4}[ \t]*\r?\n/, "").replace(/\r?\n[ \t]*\d{1,4}\s*$/, "")}\n`;
+  }
+  const t = normalise(joined);
+  // The same starts in the normalised text.
+  const at: number[] = [];
+  let k = 0;
+  for (const s of starts) { while (k < t.map.length && t.map[k] < s) k++; at.push(k); }
+  const pageOf = (pos: number) => { let lo = 0, hi = at.length - 1; while (lo < hi) { const m = (lo + hi + 1) >> 1; if (at[m] <= pos) lo = m; else hi = m - 1; } return lo + 1; };
+  return (quote, hint) => {
+    const q = normalise(quote).s.trim();
+    if (q.length < 3) return 0;
+    const from = (page: number) => { if (page < 1 || page > pages.length) return 0; const pos = t.s.indexOf(q, at[page - 1]); return pos < 0 ? 0 : pageOf(pos); };
+    // The page given, then its neighbours, then the first anywhere.
+    const here = from(hint);
+    if (here && here === hint) return here;
+    const before = from(hint - 1);
+    if (before && before === hint - 1) return before;
+    if (here === hint + 1) return here;
+    return from(1);
+  };
 }
+
+/** Finds the page holding the quote, trying the given page and its neighbours first; 0 when no page does. */
+export const findQuotePage = (pages: string[], quote: string, hint: number): number => quoteFinder(pages)(quote, hint);
 
 // ---------- display text ----------
 
@@ -372,18 +509,55 @@ export interface PlanContext {
   model: string;
   usage?: PlannerUsage;
   now?: string;
+  /** What reading the answer left out (readRawPlan); shown with the plan's own warnings. */
+  notes?: string[];
 }
 
 const nk = (s: string) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-function ref(r: RawSource, pages: string[]): { source: SourceRef | null; guess: boolean } {
+function ref(r: RawSource, pageOf: (quote: string, hint: number) => number): { source: SourceRef | null; guess: boolean } {
   const quote = (r.quote ?? "").trim();
   if (!quote) return { source: r.page ? { page: r.page, quote: "", verified: false } : null, guess: true };
-  const page = findQuotePage(pages, quote, r.page);
+  const page = pageOf(quote, r.page);
   return { source: { page: page || r.page || 0, quote, verified: page > 0 }, guess: !!r.guess && page === 0 };
 }
 
 const clampInt = (v: number, lo: number, hi: number, d: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d);
+
+/** Two versions of a line that play the same way: a file made for one can fill the other. */
+const sameKind = (a: PlanItem, b: PlanItem) => itemKind(a) === itemKind(b) && (a.layer !== "music" || a.state === b.state);
+
+/** The GM took the line out. (Plans saved before the mark existed: a line removed and edited was.) */
+const outByGm = (i: PlanItem) => i.removed_by_gm ?? !!(i.removed && i.edited);
+
+/** The two versions of a line still describe about the same sound, by label or description. */
+const alike = (a: PlanItem, b: PlanItem) => nk(a.label) === nk(b.label) || textSimilarity(a.label, b.label) >= 0.3 || textSimilarity(a.prompt, b.prompt) >= 0.2;
+
+/**
+ * A new version of a line with what belongs to it whatever the planner says: its id, its files and
+ * what the GM changed by hand. The one place that decides this, for a place's lines and the
+ * fallback music, for planning again and for going back to the previous plan.
+ */
+export function carryOver(old: PlanItem, next: PlanItem): PlanItem {
+  const item: PlanItem = { ...next, id: old.id };
+  // A file made as a steady bed is no single bark: files, and a description the GM wrote, stay with their kind.
+  if (sameKind(old, next)) {
+    item.asset_ids = old.asset_ids;
+    item.request_group = old.request_group;
+    if (old.edited) {
+      Object.assign(item, { prompt: old.prompt, status: old.status, edited: true });
+      for (const k of ["category", "mood", "intensity"] as const) if (old[k]) (item as unknown as Record<string, unknown>)[k] = old[k];
+    }
+    else if (old.status === "library" && old.asset_ids.length) item.status = "library";
+    // A line with its files keeps being played: a later plan may not hide paid audio as "on demand".
+    else if (old.asset_ids.length && old.status !== "on_demand" && item.status === "on_demand") item.status = old.status;
+    if (old.asset_ids.length && (old.file_check || (!old.edited && !alike(old, next)))) item.file_check = true;
+  }
+  // What the GM did by hand stays: a line taken out stays out (and is not generated), a label stays.
+  if (outByGm(old)) Object.assign(item, { removed: true, removed_by_gm: true, edited: true });
+  if (old.label_by_gm) Object.assign(item, { label: old.label, label_by_gm: true });
+  return item;
+}
 
 /**
  * Turns the planner's answer into an AdventurePlan. With a previous plan, places and items
@@ -391,31 +565,27 @@ const clampInt = (v: number, lo: number, hi: number, d: number) => (Number.isFin
  * edits; the rest of the previous plan stays, marked removed.
  */
 export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan): AdventurePlan {
-  const warnings: string[] = [];
+  const warnings: string[] = [...(ctx.notes ?? [])];
   const pages = ctx.pages;
+  const pageOf = quoteFinder(pages);
   const prevPlaces = prev?.places ?? [];
   const usedPlace = new Set<string>();
   const placeIdByKey = new Map<string, string>();
 
-  const matchPrev = <T extends { key: string; id: string }>(list: T[], used: Set<string>, key: string, name: (t: T) => string, want: string): T | undefined => {
-    const hit = list.find((x) => !used.has(x.id) && x.key === key) ?? list.find((x) => !used.has(x.id) && nk(name(x)) === nk(want));
-    if (hit) used.add(hit.id);
-    return hit;
-  };
   /**
    * Pairs new entries with previous ones: every key match first, then names among what is left.
    * Deciding per entry in order would let an entry matched by name take the record (id, files,
-   * the GM's edits) that a later entry holds by key.
+   * the GM's edits) that a later entry holds by key. `fits` can refuse a pair.
    */
-  const pairPrev = <T extends { key: string; id: string }, N>(list: T[], used: Set<string>, next: N[], key: (n: N) => string, name: (t: T) => string, want: (n: N) => string): (T | undefined)[] => {
+  const pairPrev = <T extends { key: string; id: string }, N>(list: T[], used: Set<string>, next: N[], key: (n: N) => string, name: (t: T) => string, want: (n: N) => string, fits: (t: T, n: N) => boolean = () => true): (T | undefined)[] => {
     const out: (T | undefined)[] = next.map((n) => {
-      const hit = list.find((x) => !used.has(x.id) && x.key === key(n));
+      const hit = list.find((x) => !used.has(x.id) && x.key === key(n) && fits(x, n));
       if (hit) used.add(hit.id);
       return hit;
     });
     next.forEach((n, i) => {
       if (out[i]) return;
-      const hit = list.find((x) => !used.has(x.id) && nk(name(x)) === nk(want(n)));
+      const hit = list.find((x) => !used.has(x.id) && nk(name(x)) === nk(want(n)) && fits(x, n));
       if (hit) { used.add(hit.id); out[i] = hit; }
     });
     return out;
@@ -430,77 +600,67 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
   const places: PlanPlace[] = raw.places.map((p, pi) => {
     const old = placeOld[pi];
     const id = placeIds[pi];
-    const usedScape = new Set<string>();
-    const soundscapes: PlanSoundscape[] = (p.soundscapes.length ? p.soundscapes : [{ key: `${p.key}-main`, name: p.name }]).map((s) => {
-      const o = matchPrev(old?.soundscapes ?? [], usedScape, s.key, (x) => x.name, s.name);
-      return { id: o?.id ?? ctx.newId(), key: s.key, name: s.name };
-    });
+    const rawScapes = p.soundscapes.length ? p.soundscapes : [{ key: `${p.key}-main`, name: p.name }];
+    const oldScapes = pairPrev(old?.soundscapes ?? [], new Set(), rawScapes, (s) => s.key, (x) => x.name, (s) => s.name);
+    const soundscapes: PlanSoundscape[] = rawScapes.map((s, i) => ({ id: oldScapes[i]?.id ?? ctx.newId(), key: s.key, name: s.name }));
     const scapeId = (k: string) => soundscapes.find((s) => s.key === k)?.id ?? soundscapes[0].id;
 
     // Music added by hand is not the planner's: it never matches a planned line and stays as it is.
     const oldItems = (old?.items ?? []).filter((x) => !x.manual);
     const usedItem = new Set<string>();
-    type RawItem = RawSource & { key: string; label: string; prompt: string; status: "generate" | "on_demand" };
-    const pairedItem = new Map<RawItem, PlanItem | undefined>();
-    const pairLayer = (layer: PlanLayer, list: RawItem[]) =>
-      pairPrev(oldItems.filter((x) => x.layer === layer), usedItem, list, (r) => r.key, (x) => x.label, (r) => r.label).forEach((o, i) => pairedItem.set(list[i], o));
-    pairLayer("music", p.music);
-    pairLayer("ambience", p.ambience);
-    pairLayer("fx", p.sounds);
-    const make = (layer: PlanLayer, r: RawItem, extra: Partial<PlanItem>): PlanItem => {
-      const o = pairedItem.get(r);
-      const { source, guess } = ref(r, pages);
-      const item: PlanItem = {
-        id: o?.id ?? ctx.newId(), key: r.key, layer, label: r.label.trim(), prompt: r.prompt.trim(),
-        status: r.status, source, guess, asset_ids: [], ...extra,
-      };
-      if (o) {
-        item.asset_ids = o.asset_ids;
-        item.request_group = o.request_group;
-        if (o.edited) {
-          Object.assign(item, { prompt: o.prompt, status: o.status, edited: true });
-          for (const k of ["category", "mood", "intensity"] as const) if (o[k]) (item as unknown as Record<string, unknown>)[k] = o[k];
-        }
-        else if (o.status === "library" && o.asset_ids.length) item.status = "library";
-        // A line with its files keeps being played: a later plan may not hide paid audio as "on demand".
-        else if (o.asset_ids.length && o.status !== "on_demand" && item.status === "on_demand") item.status = o.status;
-        // What the GM did by hand stays: a line taken out stays out (and is not generated), a label stays.
-        // (Plans saved before these marks existed: a line removed and edited was removed by the GM.)
-        if (o.removed_by_gm ?? (o.removed && o.edited)) Object.assign(item, { removed: true, removed_by_gm: true });
-        if (o.label_by_gm) Object.assign(item, { label: o.label, label_by_gm: true });
-      }
-      return item;
+    const strict = ctx.setting.literal_only;
+    /** A line as the planner gives it, before anything of the previous plan. */
+    const fresh = (layer: PlanLayer, r: RawSource & { key: string; label: string; prompt: string; status: "generate" | "on_demand" }, extra: Partial<PlanItem>): PlanItem => {
+      const { source, guess } = ref(r, pageOf);
+      // Only what the text describes: a passage that is not in the text proves nothing, so the line is
+      // not made on its own. It stays in the plan, since a good quote can also fail on a badly read PDF.
+      const unproven = strict && layer !== "music" && !guess && !source?.verified;
+      return { id: "", key: r.key, layer, label: r.label.trim(), prompt: r.prompt.trim(), status: unproven ? "on_demand" : r.status, source, guess, asset_ids: [], ...extra };
     };
+    /**
+     * The lines of one layer, each with its previous version's record. A line that now plays another
+     * way (a bed that became a single sound) is a new line, unless the GM had taken the old one out:
+     * then it stays out. The old one is kept as removed, with its files.
+     */
+    const layerItems = (next: PlanItem[]): PlanItem[] =>
+      pairPrev(oldItems.filter((x) => x.layer === next[0]?.layer), usedItem, next, (n) => n.key, (x) => x.label, (n) => n.label, (o, n) => sameKind(o, n) || outByGm(o))
+        .map((o, i) => (o ? carryOver(o, next[i]) : { ...next[i], id: ctx.newId() }));
 
     let items: PlanItem[] = [
-      ...p.music.map((m) => make("music", m, {
+      ...layerItems(p.music.map((m) => fresh("music", m, {
         state: m.state, vocals: m.vocals ?? ctx.setting.vocals_default, takes: clampInt(m.takes, 1, 6, 2),
         mood: isMusicMood(m.mood) ? m.mood : stateMood(m.state, p.mood),
         intensity: isIntensity(m.intensity) ? m.intensity : undefined,
-      })),
-      ...p.ambience.map((a) => make("ambience", a, {
+      }))),
+      ...layerItems(p.ambience.map((a) => fresh("ambience", a, {
         soundscape_id: scapeId(a.soundscape_key),
         category: isSoundCategory(a.category) ? a.category : undefined,
         element: {
           type: a.type, default_on: a.default_on, condition: a.condition?.trim() || undefined,
           interval_s: a.type === "occasional" ? orderPair(clampInt(a.interval_min_s, 1, 600, 8), clampInt(a.interval_max_s, 1, 900, 20)) : undefined,
         },
-      })),
-      ...p.sounds.map((s) => make("fx", s, { category: isSoundCategory(s.category) ? s.category : undefined, duration_s: s.duration_s > 0 ? Math.min(30, Math.max(0.5, s.duration_s)) : undefined })),
+      }))),
+      ...layerItems(p.sounds.map((s) => fresh("fx", s, { category: isSoundCategory(s.category) ? s.category : undefined, duration_s: s.duration_s > 0 ? Math.min(30, Math.max(0.5, s.duration_s)) : undefined }))),
     ];
+    for (const o of oldItems) {
+      const now = !usedItem.has(o.id) && !o.removed && (o.asset_ids.length || o.edited) ? items.find((n) => n.layer === o.layer && n.key === o.key && !sameKind(o, n)) : undefined;
+      if (now) warnings.push(`${p.name}: “${o.label}” is now planned as another kind of line (“${now.label}”); its files and your changes stay with the old line, which is out of the plan`);
+    }
     if (ctx.setting.literal_only) {
       const before = items.length;
       const guessed = items.filter((i) => i.layer !== "music" && i.guess);
       items = items.filter((i) => i.layer === "music" || !i.guess);
       if (items.length < before) warnings.push(`${p.name}: ${before - items.length} guessed parts left out (only what the text describes)`);
+      const unproven = old?.removed_by_gm ? [] : items.filter((i) => i.layer !== "music" && !i.removed && !i.edited && i.status === "on_demand" && i.source?.quote && !i.source.verified);
+      if (unproven.length) warnings.push(`${p.name}: ${unproven.length === 1 ? "1 line quotes a passage" : `${unproven.length} lines quote passages`} not found in the text, kept only on demand: ${unproven.map((i) => `“${i.label}”`).join(", ")}`);
       // A guessed line of an earlier plan is kept as removed, with its id and files, not erased.
       const known = new Set(oldItems.map((x) => x.id));
       for (const g of guessed) if (known.has(g.id)) items.push({ ...g, removed: true, removed_by_gm: g.removed_by_gm ?? false });
     }
     // A line the planner no longer proposes is kept as removed, and says who removed it: without
     // the mark, "removed and edited" would later read as taken out by the GM (the rule for old
-    // plans in `make`), and a line the GM only edited would stay out when the planner proposes it again.
-    for (const o of oldItems) if (!usedItem.has(o.id)) items.push({ ...o, removed: true, removed_by_gm: o.removed_by_gm ?? !!(o.removed && o.edited) });
+    // plans, outByGm), and a line the GM only edited would stay out when the planner proposes it again.
+    for (const o of oldItems) if (!usedItem.has(o.id)) items.push({ ...o, removed: true, removed_by_gm: outByGm(o) });
     items.push(...(old?.items ?? []).filter((x) => x.manual));
 
     return {
@@ -515,24 +675,24 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
       routes: p.routes.map((r) => ({ to: placeIdByKey.get(r.to) ?? "", label: r.label.trim() })).filter((r) => r.to && r.to !== id),
       soundscapes, items,
       ...(old?.music ? { music: old.music } : {}),
+      ...(old?.removed_by_gm ? { removed: true, removed_by_gm: true } : {}),
     };
   });
   for (const o of prevPlaces) if (!usedPlace.has(o.id)) places.push({ ...o, removed: true });
 
-  const unverified = places.flatMap((p) => p.items).filter((i) => !i.removed && i.source?.quote && !i.source.verified).length;
+  const unverified = places.filter((p) => !p.removed).flatMap((p) => p.items).filter((i) => !i.removed && i.source?.quote && !i.source.verified).length;
   if (unverified) warnings.push(`${unverified} quoted passages were not found word for word in the text`);
 
-  const prevDefaults = prev?.defaults ?? [];
-  const usedDef = new Set<string>();
-  const def = (state: GameState, d: { label: string; prompt: string }): PlanItem => {
-    const o = matchPrev(prevDefaults, usedDef, `default-${state}`, (x) => x.label, d.label);
-    const base: PlanItem = {
-      id: o?.id ?? ctx.newId(), key: `default-${state}`, layer: "music", state, label: d.label.trim(), prompt: d.prompt.trim(),
-      vocals: ctx.setting.vocals_default, takes: state === "fight" ? 2 : 1, mood: stateMood(state, ""), status: "generate", source: null, guess: false, asset_ids: [],
+  const rawDefaults = [{ state: "fight" as const, ...raw.defaults.fight }, { state: "success" as const, ...raw.defaults.success }];
+  const oldDefaults = pairPrev(prev?.defaults ?? [], new Set(), rawDefaults, (d) => `default-${d.state}`, (x) => x.label, (d) => d.label, (o, d) => o.state === d.state);
+  const defaults = rawDefaults.map((d, i): PlanItem => {
+    const next: PlanItem = {
+      id: "", key: `default-${d.state}`, layer: "music", state: d.state, label: d.label.trim(), prompt: d.prompt.trim(),
+      vocals: ctx.setting.vocals_default, takes: d.state === "fight" ? 2 : 1, mood: stateMood(d.state, ""), status: "generate", source: null, guess: false, asset_ids: [],
     };
-    if (o) Object.assign(base, { asset_ids: o.asset_ids, request_group: o.request_group }, o.edited ? { prompt: o.prompt, status: o.status, edited: true } : o.status === "library" && o.asset_ids.length ? { status: "library" as const } : {});
-    return base;
-  };
+    const o = oldDefaults[i];
+    return o ? carryOver(o, next) : { ...next, id: ctx.newId() };
+  });
 
   const prevSections = prev?.sections ?? [];
   const usedSec = new Set<string>();
@@ -550,11 +710,92 @@ export function buildPlan(raw: RawPlan, ctx: PlanContext, prev?: AdventurePlan):
   });
 
   return {
-    language: raw.language, structure: raw.structure, sections, places,
-    defaults: [def("fight", raw.defaults.fight), def("success", raw.defaults.success)],
+    language: raw.language, structure: raw.structure, sections, places, defaults,
     planner: { provider: ctx.provider, model: ctx.model, at: ctx.now ?? new Date().toISOString(), usage: ctx.usage },
     warnings,
   };
+}
+
+/**
+ * The previous plan again, with what happened since the new one: files made or found meanwhile, the
+ * GM's changes and the music added by hand. What only the new plan had is kept as removed, so
+ * no id and no file is lost, and going forward again works the same way.
+ */
+export function restorePlan(previous: AdventurePlan, current: AdventurePlan): AdventurePlan {
+  const out = JSON.parse(JSON.stringify(previous)) as AdventurePlan;
+  const cur = JSON.parse(JSON.stringify(current)) as AdventurePlan;
+  const back = (i: PlanItem, c: PlanItem | undefined): PlanItem => {
+    if (!c) return i;
+    const { file_check: _new, ...now } = c; // the doubt was about the new description
+    const { removed_by_gm: was, ...then } = i;
+    if (was) delete then.removed;
+    return { ...carryOver(now, then), ...(i.file_check ? { file_check: true } : {}) };
+  };
+  const drop = (i: PlanItem): PlanItem => ({ ...i, removed: true, removed_by_gm: outByGm(i) });
+  for (const p of out.places) {
+    const c = cur.places.find((x) => x.id === p.id);
+    if (!c) continue;
+    if (c.name_by_gm) Object.assign(p, { name: c.name, name_by_gm: true });
+    if (c.mood_by_gm) Object.assign(p, { mood: c.mood, mood_by_gm: true });
+    if (c.music) p.music = c.music;
+    if (c.removed_by_gm) Object.assign(p, { removed: true, removed_by_gm: true });
+    else if (p.removed_by_gm) { delete p.removed; delete p.removed_by_gm; }
+    const ids = new Set(p.items.map((i) => i.id));
+    p.items = [
+      ...p.items.filter((i) => !i.manual).map((i) => back(i, c.items.find((x) => x.id === i.id))),
+      ...c.items.filter((i) => !i.manual && !ids.has(i.id)).map(drop),
+      ...c.items.filter((i) => i.manual),
+    ];
+  }
+  const had = new Set(out.places.map((p) => p.id));
+  out.places.push(...cur.places.filter((p) => !had.has(p.id)).map((p) => ({ ...p, removed: true })));
+  out.defaults = out.defaults.map((d) => back(d, cur.defaults.find((x) => x.id === d.id)));
+  return out;
+}
+
+export interface PlanChanges { places_added: string[]; places_dropped: string[]; lines_added: number; lines_dropped: number }
+
+/** What a new plan changed against the previous one, for the GM: places by name, lines counted within the places both have. */
+export function planChanges(previous: AdventurePlan, current: AdventurePlan): PlanChanges {
+  const live = (p: AdventurePlan) => p.places.filter((x) => !x.removed);
+  const was = live(previous), now = live(current);
+  const lines = (p: PlanPlace) => activeItems(p).filter((i) => !i.manual).map((i) => i.id);
+  let lines_added = 0, lines_dropped = 0;
+  for (const p of now) {
+    const o = was.find((x) => x.id === p.id);
+    if (!o) continue;
+    const a = new Set(lines(o)), b = new Set(lines(p));
+    lines_added += [...b].filter((id) => !a.has(id)).length;
+    lines_dropped += [...a].filter((id) => !b.has(id)).length;
+  }
+  return {
+    places_added: now.filter((p) => !was.some((x) => x.id === p.id)).map((p) => p.name),
+    // A place the GM took out is not the planner's change.
+    places_dropped: was.filter((p) => !now.some((x) => x.id === p.id) && !current.places.find((x) => x.id === p.id)?.removed_by_gm).map((p) => p.name),
+    lines_added, lines_dropped,
+  };
+}
+
+/**
+ * Notes in the plan which places the GM took out: their scene was in the scenes saved before and is
+ * not in those saved now. A scene that is there again (put back, or kept because another device had
+ * changed it) takes the mark away. Returns whether the plan changed.
+ */
+export function noteRemovedPlaces(plan: AdventurePlan, before: string[], now: string[]): boolean {
+  const had = new Set(before), has = new Set(now);
+  let changed = false;
+  for (const p of plan.places) {
+    if (had.has(p.id) && !has.has(p.id) && !p.removed_by_gm) { p.removed = p.removed_by_gm = true; changed = true; }
+    else if (has.has(p.id) && p.removed_by_gm) { bringBackPlace(p); changed = true; }
+  }
+  return changed;
+}
+
+/** Puts a place the GM took out back into the plan. */
+export function bringBackPlace(p: PlanPlace): void {
+  if (!p.removed_by_gm) return;
+  delete p.removed;
+  delete p.removed_by_gm;
 }
 
 /** Music mood when the planner gave none: fight and success have their own, normal follows the place. */
@@ -680,7 +921,8 @@ export function changePlaylist(plan: AdventurePlan, p: PlanPlace, state: GameSta
 export function buildScenes(plan: AdventurePlan, local: (serverId: string) => Asset | undefined): Scene[] {
   const assetsOf = (i: PlanItem) => (i.removed || i.status === "on_demand" ? [] : i.asset_ids.map(local).filter((a): a is Asset => !!a));
   const localIds = (i: PlanItem) => (i.removed || i.status === "on_demand" ? [] : i.asset_ids.filter((id) => local(id)));
-  return plan.places.filter((p) => !p.removed).map((p): Scene => {
+  const live = new Set(plan.places.filter((p) => !p.removed).map((p) => p.id));
+  return plan.places.filter((p) => live.has(p.id)).map((p): Scene => {
     const items = activeItems(p);
     const slots: MusicSlot[] = GAME_STATES.map((state) => {
       const all = playlistIds(plan, p, state, localIds).map(local).filter((a): a is Asset => !!a);
@@ -703,7 +945,7 @@ export function buildScenes(plan: AdventurePlan, local: (serverId: string) => As
       id: p.id, name: p.name, summary: p.summary, default_mood: p.mood, slots,
       soundscapes: soundscapes.length ? soundscapes : [{ id: `${p.id}-amb`, name: "Ambience", elements: [] }],
       pads,
-      routes: p.routes.map((r) => r.to),
+      routes: p.routes.map((r) => r.to).filter((id) => live.has(id)),
     };
   });
 }
