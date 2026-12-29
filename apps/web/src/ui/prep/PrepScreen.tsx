@@ -50,10 +50,11 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
   /** Takes cancelled with Stop during the current wait. */
   const stopped = useRef(0);
   const [section, setSection] = useState<PlanSection | null>(null);
-  const [, force] = useState(0);
+  /** Counts the changes to the library: also those that leave its size as it is (a listed file was fetched). */
+  const [libNow, setLibNow] = useState(0);
   const { play, stop } = usePreview();
 
-  useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
+  useEffect(() => lib.onChange(() => setLibNow((n) => n + 1)), [lib]);
   /** Another adventure or a new plan came on screen: from the top. */
   const fromTop = (a: AdventureView) => {
     setStep(a.plan ? 2 : 1);
@@ -73,7 +74,7 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
   });
 
   // ---- local files ----
-  const localBySha = useMemo(() => storedHere(lib), [lib.size, adv]);
+  const localBySha = useMemo(() => storedHere(lib), [libNow, adv]);
   const { extra, isLocal, lineState: pill, scopeItems, tally, isReady } = readiness(adv, localBySha);
 
   const plan = adv?.plan ?? null;
