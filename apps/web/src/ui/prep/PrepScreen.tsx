@@ -191,7 +191,7 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
         right={<>{right}{plan && (t.missing || t.toStore) && anyLocal
           ? <button class="btn" onClick={() => void openLive()} title="Open Play with the places that are complete in this browser">Play what is ready ▸</button> : null}</>}
       />
-      {busy && !err && <div class="banner" role="status">{busy}{waiting && <button class="lnk" onClick={() => void stopGenerating()} title="Cancel the takes that have not started; the ones being made now finish">Stop</button>}</div>}
+      {busy && !err && <div class="banner" role="status">{busy}{waiting && <button class="btn" onClick={() => void stopGenerating()} title="Cancel the takes that have not started; the ones being made now finish">Stop</button>}</div>}
       {lost >= 3 && !err && <div class="banner" role="status">Lost the connection to the server. Planning and generation go on there; this page catches up when it is back.</div>}
       <Problem err={err} onRetry={retry ?? undefined} onDismiss={() => setErr(null)} />
       {step === 2 && adv?.other_plan && replanned === adv.id && (
@@ -271,11 +271,16 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
 }
 
 /** Undo for a removed line. Music added by hand has no line of its own to bring back: its tracks are added again. */
-function putLineBack(adv: AdventureView, i: PlanItem): Promise<AdventureView> {
+async function putLineBack(adv: AdventureView, i: PlanItem): Promise<AdventureView> {
   const place = adv.plan?.places.find((p) => p.items.some((x) => x.id === i.id));
   if (!i.manual || !place || !i.state) return api.item(adv.id, i.id, { removed: false });
   const sha = new Map(Object.values(adv.extras).flatMap((x) => x.assets).map((a) => [a.id, a.sha256]));
   const shas = (ids: string[]) => ids.map((id) => sha.get(id)).filter((s): s is string => !!s);
-  const order = place.music?.[i.state]?.order ?? [];
+  // Into the order as it is now, at the place it had: the others may have been moved since.
+  const before = place.music?.[i.state]?.order ?? [];
+  const now = (await api.get(adv.id)).plan?.places.find((p) => p.id === place.id)?.music?.[i.state]?.order;
+  const order = (now ?? before).filter((id) => !i.asset_ids.includes(id));
+  const at = before.findIndex((id) => i.asset_ids.includes(id));
+  if (order.length || before.length) order.splice(at < 0 ? order.length : at, 0, ...i.asset_ids);
   return api.music(adv.id, place.id, { state: i.state, add: shas(i.asset_ids), ...(order.length ? { order: shas(order) } : {}) });
 }

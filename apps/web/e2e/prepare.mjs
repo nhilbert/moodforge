@@ -80,7 +80,7 @@ try {
   check("a change made there arrives on the first device while it plays", !!(await until(() => a.evaluate((l) => window.moodforge.ctrl.scenes[0].pads.some((p) => p.label === l), label))));
 
   // The Adventure tab counts the files as they are now, also when only their place changes: let go, and fetched again.
-  await b.getByRole("tab", { name: "Adventure" }).click();
+  await b.locator(".nav .tabs").getByRole("button", { name: "Adventure", exact: true }).click();
   const open = b.getByRole("button", { name: /^Open in Play/ }), store = b.getByRole("button", { name: /^Store \d+ in this browser/ });
   await open.waitFor();
   await b.evaluate(async () => { const { lib } = window.moodforge; for (const x of lib.all()) await lib.removeHere(x.id); });

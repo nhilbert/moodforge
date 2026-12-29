@@ -97,7 +97,7 @@ export function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onP
           ) : pl?.status === "running" ? (
             <div class="reading">
               <div class="row"><span>{pl.places ? `Writing the plan · ${pl.places} ${pl.places === 1 ? "place" : "places"} so far` : `Reading ${adv!.source.pages.length} pages and thinking`} · {elapsed} s</span>
-                <button class="lnk" onClick={onStop} title="What the planner read and wrote until now is charged">Stop</button></div>
+                <button class="btn" onClick={onStop} title="What the planner read and wrote until now is charged">Stop</button></div>
               <div class="pbar"><i class="indet" /></div>
             </div>
           ) : (
