@@ -33,6 +33,8 @@ export interface Health {
   generator: boolean;
   /** The server wants a token. */
   auth: boolean;
+  /** Whether this call carried the right token, or needs none. For older servers optional. */
+  authorised?: boolean;
   planner?: { provider: string; model: string } | null;
   /** For older servers optional, like the next. */
   backup_late?: boolean;

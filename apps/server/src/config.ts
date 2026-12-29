@@ -118,6 +118,15 @@ export function budgetWarnings(cfg: Pick<Config, "elevenlabs" | "planner" | "pla
   return out;
 }
 
+/** A token this short can be guessed or is a word; the server still starts, or an update would lock its GM out. */
+const TOKEN_MIN = 24;
+
+export function tokenWarnings(cfg: Pick<Config, "token">): string[] {
+  return cfg.token && cfg.token.length < TOKEN_MIN
+    ? [`MOODFORGE_TOKEN is short (${cfg.token.length} characters). Whoever guesses it can spend your credits: set a random one, for example from "openssl rand -base64 32", and enter it in Settings on each device.`]
+    : [];
+}
+
 /** Online play needs both LIVEKIT_URL and LIVEKIT_KEYS; with neither it is off, with one of them it is a mistake. */
 function livekitConfig(env: NodeJS.ProcessEnv): LiveKitConfig | undefined {
   const url = (env.LIVEKIT_URL || "").replace(/\/+$/, "");

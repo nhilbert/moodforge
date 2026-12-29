@@ -25,7 +25,7 @@ export async function serveFile(lib: LibraryService, url: URL, res: ServerRespon
   res.end(body);
 }
 
-export async function serveStatic(root: string, path: string, res: ServerResponse) {
+export async function serveStatic(root: string, path: string, res: ServerResponse, policy: string) {
   const base = resolve(root);
   let p = resolve(join(base, decode(path)));
   if (p !== base && !p.startsWith(base + sep)) throw new HttpError(404, "not found");
@@ -38,6 +38,8 @@ export async function serveStatic(root: string, path: string, res: ServerRespons
   if (!isFile) p = path.startsWith("/listen/") ? join(base, "listen", "index.html") : join(base, "index.html");
   const body = await readFile(p);
   const type = ({ ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".json": "application/json", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".woff": "font/woff", ".webmanifest": "application/manifest+json" } as Record<string, string>)[extname(p)] ?? "application/octet-stream";
+  // The app's page, and the service worker, which has a policy of its own.
+  if (/\.(html|js)$/.test(p)) res.setHeader("content-security-policy-report-only", policy);
   res.writeHead(200, { "content-type": type, "content-length": body.length });
   res.end(body);
 }

@@ -153,6 +153,8 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
       online_play: !!cfg.livekit,
     },
     webDist: cfg.webDist,
+    livekitUrl: cfg.livekit?.url,
+    log,
   });
   // Only a server that got its port may make paid calls: one that fails to start must not begin any.
   server.once("listening", () => {

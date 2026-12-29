@@ -31,6 +31,9 @@ export interface ApiDeps {
   generatorReady: boolean;
   storageName: string;
   webDist?: string;
+  /** Where the pages of online play connect to. */
+  livekitUrl?: string;
+  log: (m: string) => void;
 }
 
 export interface Call { d: ApiDeps; req: IncomingMessage; res: ServerResponse; url: URL }

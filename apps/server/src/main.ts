@@ -1,4 +1,4 @@
-import { budgetWarnings, loadEnvFile, readConfig } from "./config";
+import { budgetWarnings, loadEnvFile, readConfig, tokenWarnings } from "./config";
 import { createApp } from "./app";
 import { hasFfmpeg } from "./audio";
 
@@ -16,7 +16,7 @@ app.server.listen(cfg.port, cfg.host, async () => {
   console.log(`  planner: ${cfg.planner.kind === "anthropic" ? `${cfg.planner.model} (effort ${cfg.planner.effort})` : cfg.planner.kind === "recorded" ? `recorded answer ${cfg.planner.recording}` : "off (no ANTHROPIC_API_KEY)"}`);
   const cap = app.settings.budgetCreditsMonth;
   console.log(`  budget: ${cap ? `${cap} credits per month` : "no limit on credits"}, ${cfg.plannerBudgetUsdMonth ? `$${cfg.plannerBudgetUsdMonth} per month for the planner` : "no limit on the planner"}`);
-  for (const w of budgetWarnings(cfg, cap)) console.warn(`  WARNING: ${w}`);
+  for (const w of [...tokenWarnings(cfg), ...budgetWarnings(cfg, cap)]) console.warn(`  WARNING: ${w}`);
   if (!(await hasFfmpeg())) console.log("  ffmpeg not found: loudness is then measured in the browser on download");
   if (cfg.webDist) console.log(`  serving web app from ${cfg.webDist}`);
 });

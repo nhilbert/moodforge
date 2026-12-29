@@ -98,7 +98,10 @@ async function connect() {
   status("Connecting…", "wait");
   let pass: ListenPass;
   try {
-    const r = await fetch(`/api/listen/${encodeURIComponent(code)}?name=${encodeURIComponent(nameEl.value.trim())}`, { cache: "no-store" });
+    // The name goes in the body: addresses end up in the logs of the servers on the way.
+    const r = await fetch(`/api/listen/${encodeURIComponent(code)}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: nameEl.value.trim() }), cache: "no-store",
+    });
     if (!current()) return;
     if (r.status === 404) return later("Waiting for the GM to go online. This page keeps trying.");
     if (!r.ok) return later(`The server answered ${r.status}. Trying again shortly.`);

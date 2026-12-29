@@ -94,7 +94,7 @@ async function good(res: Response): Promise<Response> {
     if (res.status >= 500) { found("offline"); throw new ApiError(OFFLINE, "offline", res.status); }
     throw new ApiError(`The server answered ${res.status}.`, "internal", res.status);
   }
-  if (res.status === 401) found("auth"); else found("ok");
+  if (res.status === 401 || (res.status === 403 && body.code === "auth")) found("auth"); else found("ok");
   throw new ApiError(body.error, body.code ?? "internal", res.status);
 }
 
@@ -127,14 +127,17 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 /** Asks the server how it is and whether it accepts this browser. Null when it cannot be used (`serverState` says why). */
 export async function checkServer(): Promise<Health | null> {
-  let h: Health & { authorised?: boolean };
+  let h: Health;
   try {
     const res = await fetch(at("/api/health"), { signal: AbortSignal.timeout(7000), headers: auth(), ...(serverUrl() ? {} : { redirect: "manual" as const }) });
-    if (res.type === "opaqueredirect" || res.status === 401 || res.status === 403 || (res.ok && !(res.headers.get("content-type") ?? "").includes("json"))) { found("signin"); return null; }
+    const isJson = (res.headers.get("content-type") ?? "").includes("json");
+    // The server's own refusal: it has no token and this page is not on its computer. A proxy refuses with a page.
+    if (res.status === 403 && isJson) { found("auth"); return null; }
+    if (res.type === "opaqueredirect" || res.status === 401 || res.status === 403 || (res.ok && !isJson)) { found("signin"); return null; }
     if (!res.ok) { found("offline"); return null; }
     h = (await res.json()) as Health;
   } catch { found("offline"); return null; }
-  // Health answers anyone. Whether the token is right shows with a call that needs it.
+  // Health answers anyone and says whether the token is right; an older server shows it with a call that needs it.
   if (h.auth && h.authorised !== true) {
     if (h.authorised === false) { found("auth"); return null; }
     try {
