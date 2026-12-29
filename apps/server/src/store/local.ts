@@ -1,6 +1,7 @@
 // Local filesystem store for running on the laptop.
 
 import { mkdir, readFile, readdir, rm, stat, writeFile, rename } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { storageError, type ObjectStore } from "./types";
 
@@ -19,9 +20,15 @@ export class LocalStore implements ObjectStore {
     const p = this.path(key);
     try {
       await mkdir(dirname(p), { recursive: true });
-      const tmp = `${p}.${process.pid}.tmp`;
-      await writeFile(tmp, body);
-      await rename(tmp, p);
+      // A name of its own: the same file can arrive twice at once.
+      const tmp = `${p}.${randomBytes(6).toString("hex")}.tmp`;
+      try {
+        await writeFile(tmp, body);
+        await rename(tmp, p);
+      } catch (e) {
+        await rm(tmp, { force: true }).catch(() => undefined);
+        throw e;
+      }
     } catch (e) {
       throw storageError("local", e);
     }
