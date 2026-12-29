@@ -439,11 +439,11 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
         right={<>{right}{plan && (t.missing || t.toStore) && anyLocal
           ? <button class="btn" onClick={() => void openLive()} title="Open the live screen with the places that are stored locally">Play what is ready ▸</button> : null}</>}
       />
-      {busy && !err && <div class="bar" role="status">{busy}{waiting && <button class="lnk" onClick={() => void stopGenerating()} title="Cancel the takes that have not started; the ones being made now finish">Stop</button>}</div>}
-      {lost >= 3 && !err && <div class="bar" role="status">Lost the connection to the server. Planning and generation go on there; this page catches up when it is back.</div>}
+      {busy && !err && <div class="banner" role="status">{busy}{waiting && <button class="lnk" onClick={() => void stopGenerating()} title="Cancel the takes that have not started; the ones being made now finish">Stop</button>}</div>}
+      {lost >= 3 && !err && <div class="banner" role="status">Lost the connection to the server. Planning and generation go on there; this page catches up when it is back.</div>}
       <Problem err={err} onRetry={retry ?? undefined} onDismiss={() => setErr(null)} />
       {step === 2 && adv?.other_plan && replanned === adv.id && (
-        <div class="bar" role="status">Planned again: {changesText(adv.other_plan.changes)}.
+        <div class="banner" role="status">Planned again: {changesText(adv.other_plan.changes)}.
           <button class="lnk" onClick={() => void undoPlan()}>Undo: back to the previous plan</button>
           <button class="lnk" onClick={() => setReplanned(null)}>Keep</button>
         </div>
@@ -703,7 +703,7 @@ function Places({ plan, places, placeId, sectionId, progress, onPlace, onSection
       {places.map((p) => {
         const [h, n] = progress(p);
         return (
-          <button key={p.id} class={`pl ${p.id === placeId ? "on" : ""}`} style={{ "--mood": DEFAULT_MOODS[p.mood] }} onClick={() => onPlace(p.id)}>
+          <button key={p.id} class={`place ${p.id === placeId ? "on" : ""}`} style={{ "--mood": DEFAULT_MOODS[p.mood] }} onClick={() => onPlace(p.id)}>
             <b>{p.name}</b>
             <span>{p.planned_minutes ? `${p.planned_minutes} min` : p.optional ? "optional" : "no time given"} · {p.mood}{p.fight.planned ? " · fight" : ""}</span>
             <div class="pbar"><i style={{ width: `${n ? (100 * h) / n : 0}%` }} /></div>
@@ -711,7 +711,7 @@ function Places({ plan, places, placeId, sectionId, progress, onPlace, onSection
           </button>
         );
       })}
-      <button class={`pl dflt ${placeId === DEFAULTS ? "on" : ""}`} onClick={() => onPlace(DEFAULTS)}>
+      <button class={`place dflt ${placeId === DEFAULTS ? "on" : ""}`} onClick={() => onPlace(DEFAULTS)}>
         <b>Whole adventure</b><span>fallback fight and success music</span>
       </button>
       {out.length > 0 && (

@@ -23,21 +23,18 @@
 .step.state{border-color:transparent;background:transparent;padding-left:4px;padding-right:4px;opacity:.6}
 .step.state.on{opacity:1;border-color:transparent}.step.state.on i{background:#3aa66b;color:#fff;box-shadow:none}
 .steps .sp{flex:1}
-.steps .links{display:grid;gap:0;justify-items:end;line-height:1.3}.steps .links .lnk{font-size:.76rem}
 .sum{font-size:.8rem;color:var(--b-dim);display:flex;gap:12px;flex-wrap:wrap}
 .sum b{color:var(--b-fg);font-variant-numeric:tabular-nums}
-.bar{margin:0 16px 10px;padding:8px 12px;border-radius:10px;background:var(--b-card);border:1px solid var(--b-line);font-size:.86rem;display:flex;gap:10px;align-items:center}
-.bar.err{border-color:#c2412d;color:#c2412d}
 
 .cols{display:grid;grid-template-columns:230px minmax(0,1fr) 360px;gap:14px;padding:0 16px 16px;min-height:0}
 .pv .col{background:var(--b-card);border:1px solid var(--b-line);border-radius:16px;min-height:0;overflow:auto}
 .hd5{font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;color:var(--b-dim);font-weight:800;margin:0}
 .places{padding:10px;display:flex;flex-direction:column;gap:6px}
-.pl{border:1px solid var(--b-line);background:var(--b-bg);border-radius:12px;padding:8px 10px;text-align:left;display:grid;gap:3px}
-.pl b{font-size:.92rem}
-.pl span{font-size:.74rem;color:var(--b-dim)}
-.pl.on{border-color:var(--mood);box-shadow:inset 0 0 0 1px var(--mood);background:var(--b-card)}
-.pl.dflt{border-style:dashed;--mood:var(--b-fg)}
+.place{border:1px solid var(--b-line);background:var(--b-bg);border-radius:12px;padding:8px 10px;text-align:left;display:grid;gap:3px}
+.place b{font-size:.92rem}
+.place span{font-size:.74rem;color:var(--b-dim)}
+.place.on{border-color:var(--mood);box-shadow:inset 0 0 0 1px var(--mood);background:var(--b-card)}
+.place.dflt{border-style:dashed;--mood:var(--b-fg)}
 .pbar{height:4px;border-radius:2px;background:var(--b-line);overflow:hidden}.pbar i{display:block;height:100%;background:#3aa66b;transition:width .4s}
 .pbar i.indet{width:30%;animation:indet 1.4s ease-in-out infinite}
 @keyframes indet{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
@@ -98,10 +95,7 @@ select.mchip{appearance:none;cursor:pointer;padding-right:11px}
 .icard{background:var(--b-card);border:1px solid var(--b-line);border-radius:16px;padding:18px;display:grid;gap:10px;align-content:start;min-width:0}
 .icard h3{margin:0;font-size:1.3rem;font-weight:800;letter-spacing:-.01em}
 .icard .hrow2{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.icard .h3in{font-size:1.3rem;font-weight:800;letter-spacing:-.01em;border:1px solid transparent;background:transparent;padding:2px 4px;margin-left:-5px;border-radius:8px}
-.icard .h3in:hover,.icard .h3in:focus{border-color:var(--b-line);background:var(--b-bg)}
 .drop{border:2px dashed var(--b-line);border-radius:12px;padding:16px;display:grid;gap:4px;position:relative;cursor:pointer}
-.drop.static{cursor:default}
 .drop.over{border-color:var(--accent);background:color-mix(in oklab,var(--accent) 8%,transparent)}
 .drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
 .drop b{font-size:1rem}.drop span{font-size:.82rem;color:var(--b-dim)}
@@ -111,8 +105,6 @@ select.mchip{appearance:none;cursor:pointer;padding-right:11px}
 .icard textarea{width:100%;border:1px solid var(--b-line);border-radius:8px;background:var(--b-bg);color:var(--b-fg);font:inherit;font-size:.86rem;padding:8px;resize:vertical}
 .reading{grid-column:1/-1;font-size:.9rem;color:var(--b-dim);display:grid;gap:8px}
 .reading .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.pv .toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#111;color:#fff;padding:8px 14px;border-radius:8px;font-size:.85rem;pointer-events:none;opacity:0;transition:opacity .2s;z-index:6;max-width:90%;text-align:center}
-.pv .toast.on{opacity:.94}
 @media (max-width:1100px){.pv{height:auto}.cols{grid-template-columns:1fr 1fr}.cols .places{grid-column:1/-1;flex-direction:row;flex-wrap:wrap}.pv .col{max-height:620px}.intake{grid-template-columns:1fr}}
 @media (max-width:700px){
   .cols{grid-template-columns:1fr}

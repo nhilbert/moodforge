@@ -293,7 +293,7 @@ function Mixer({ c, levels }: { c: LiveController; levels: Weights }) {
       {s.mode === "tri" && (
         <div class="read">
           {names.map(([n, col], i) => (
-            <div key={n} style={{ "--lc": col }}>{n}<b>{levels[i]}</b><div class="bar"><i style={{ width: `${levels[i]}%` }} /></div></div>
+            <div key={n} style={{ "--lc": col }}>{n}<b>{levels[i]}</b><div class="lvl"><i style={{ width: `${levels[i]}%` }} /></div></div>
           ))}
         </div>
       )}
@@ -334,7 +334,7 @@ function Sounds({ c, adventureId, editing }: { c: LiveController; adventureId?: 
             return (
               <button key={pos} class={`pad empty ${drag ? "drop" : ""}`} disabled={!editing} {...dropProps}
                 onClick={() => editing && setReplacing(replacing === pos ? null : pos)}>
-                <span class="pi" /><span class="pl">{editing ? (replacing === pos ? "choose below" : "+ add here") : "empty"}</span>{k ? <kbd>{k}</kbd> : null}
+                <span class="pi" /><span class="padl">{editing ? (replacing === pos ? "choose below" : "+ add here") : "empty"}</span>{k ? <kbd>{k}</kbd> : null}
               </button>
             );
           }
@@ -344,7 +344,7 @@ function Sounds({ c, adventureId, editing }: { c: LiveController; adventureId?: 
             <div key={pos} class={`pad edit ${replacing === pos ? "rep" : ""} ${drag === pos ? "dragging" : ""}`} draggable
               onDragStart={(e) => { setDrag(pos); e.dataTransfer?.setData("text/plain", String(pos)); }} onDragEnd={() => setDrag(null)} {...dropProps}>
               <span class="pi" aria-hidden="true"><Ico size={20} strokeWidth={1.75} /></span>
-              <span class="pl" title={p.label}>{p.label}</span>
+              <span class="padl" title={p.label}>{p.label}</span>
               <span class="pctl">
                 <button class="ib sm" disabled={pos === 1} onClick={() => void c.movePad(pos, pos - 1)} aria-label={`Move ${p.label} up`} title="Move up">↑</button>
                 <button class="ib sm" disabled={pos === n} onClick={() => void c.movePad(pos, pos + 1)} aria-label={`Move ${p.label} down`} title="Move down">↓</button>
@@ -392,7 +392,7 @@ function PadButton({ label, icon, k, hit, onClick }: { label: string; icon?: str
   const Ico = padIcon(label, icon);
   return (
     <button class={`pad ${hit ? "hit" : ""}`} onClick={onClick} title={k ? `${label} (key ${k})` : label}>
-      <span class="pi"><Ico size={22} strokeWidth={1.75} aria-hidden /></span><span class="pl">{label}</span>{k ? <kbd>{k}</kbd> : null}
+      <span class="pi"><Ico size={22} strokeWidth={1.75} aria-hidden /></span><span class="padl">{label}</span>{k ? <kbd>{k}</kbd> : null}
     </button>
   );
 }

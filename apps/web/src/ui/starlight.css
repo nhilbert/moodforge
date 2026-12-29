@@ -52,8 +52,8 @@ body{background-color:var(--b-bg);background-image:var(--sky);background-attachm
 ::selection{background:color-mix(in oklab,var(--gold) 35%,transparent)}
 
 /* ---- cards: round, a fine gold line inside ---- */
-.card,.pv .col,.icard,.setup section,.gate .box,dialog.ask,.hero{border-radius:22px;box-shadow:inset 0 0 0 4px transparent,inset 0 0 0 5px var(--hair),var(--shadow)}
-.card,.pv .col,.icard,.setup section{background:color-mix(in oklab,var(--b-card) 82%,transparent);backdrop-filter:blur(6px)}
+.card,.pv .col,.icard,.gate .box,dialog.ask,.hero{border-radius:22px;box-shadow:inset 0 0 0 4px transparent,inset 0 0 0 5px var(--hair),var(--shadow)}
+.card,.pv .col,.icard{background:color-mix(in oklab,var(--b-card) 82%,transparent);backdrop-filter:blur(6px)}
 .hero{border-radius:28px;background:color-mix(in oklab,var(--mood) 9%,color-mix(in oklab,var(--b-card) 85%,transparent))}
 
 /* ---- type: serif italic headings with a vine flourish ---- */
@@ -65,8 +65,7 @@ body{background-color:var(--b-bg);background-image:var(--sky);background-attachm
 .vB .sub{text-transform:none;letter-spacing:0;font-weight:600;color:var(--b-fg)}
 .side-h{display:flex;padding:16px 18px 0}
 .page .card h2{font-size:1.3rem;margin-bottom:10px}
-.hd5,.setup h3,.sect>h3,.sbody h5,.amb-menu h6,.pb-sheet h6,.eye{font-family:var(--serif);font-style:italic;font-weight:600;font-size:1.05rem;letter-spacing:.01em;text-transform:none}
-.eye{color:var(--gold)}
+.hd5,.sect>h3,.sbody h5,.amb-menu h6,.pb-sheet h6{font-family:var(--serif);font-style:italic;font-weight:600;font-size:1.05rem;letter-spacing:.01em;text-transform:none}
 .hero h2,.page h1,.phead h2,.icard h3,.gate h3,.dt h4,.sempty .phead h2,.pv-empty h2,.ask-box h2{font-family:var(--serif);font-style:italic;font-weight:600;letter-spacing:0}
 .hero h2{font-size:clamp(2rem,3vw,2.8rem);line-height:1}
 .page h1,.phead h2{font-size:2.3rem}
@@ -78,10 +77,10 @@ body{background-color:var(--b-bg);background-image:var(--sky);background-attachm
 .tri text{font-family:var(--serif);font-style:italic;font-size:17px;font-weight:600;letter-spacing:0}
 
 /* ---- buttons: pills; the chosen one deep green (light) or lit silver (dark) ---- */
-.btn.pri,.setup .b.pri,.ask-b.pri,.big,.pill.play,.mchip.act,.mode button.on,.pagetabs button.on,.step.on i{background:var(--on-bg);color:var(--on-fg);border-color:var(--on-bg);box-shadow:var(--glow)}
+.btn.pri,.ask-b.pri,.big,.pill.play,.mchip.act,.mode button.on,.pagetabs button.on,.step.on i{background:var(--on-bg);color:var(--on-fg);border-color:var(--on-bg);box-shadow:var(--glow)}
 .big{border-radius:999px;font-family:var(--serif);font-style:italic;font-weight:600;font-size:1.35rem;padding:10px 30px;border:1px solid var(--accent)}
-.btn,.setup .b,.pv .b,.ask-b,.pb-step,.pb-all,.openamb,.ret button,.moodmenu button,.moods button{border-radius:999px}
-.btn:hover:not(:disabled),.pad:hover:not(:disabled),.pl:hover,.prop:hover:not(:disabled){border-color:var(--accent)}
+.btn,.pv .b,.ask-b,.pb-step,.pb-all,.ret button,.moodmenu button,.moods button{border-radius:999px}
+.btn:hover:not(:disabled),.pad:hover:not(:disabled),.pb-place:not(.on,.way):hover,.place:hover,.prop:hover:not(:disabled){border-color:var(--accent)}
 .ask-b.danger,.btn.ok{border-radius:999px}
 
 /* music states */
@@ -117,7 +116,7 @@ input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:2
 .chan .meter{width:3px;left:6px;background:var(--track)}
 .chan .meter i{background:linear-gradient(to top,var(--lc) 0 70%,var(--gold) 86%,var(--warn));box-shadow:0 0 6px var(--lc)}
 .chan .v{font-family:var(--serif);font-weight:600;font-size:1.1rem}
-.prog,.read .bar,.pbar,.mbar{background:var(--track)}
+.prog,.read .lvl,.pbar,.mbar{background:var(--track)}
 .prog i{box-shadow:0 0 6px var(--lc)}
 
 /* ambience switches */
@@ -126,20 +125,19 @@ input[type=range]:focus-visible{outline:2px solid var(--accent);outline-offset:2
 .sw.on{background:color-mix(in oklab,var(--c-atmo) 70%,transparent);box-shadow:0 0 10px color-mix(in oklab,var(--c-atmo) 40%,transparent)}
 .amb-cur{border-radius:999px;font-family:var(--serif);font-weight:600;font-size:1.1rem;background:transparent}
 .el .nm{font-weight:600}
-.achip{border-radius:999px}
 
 /* triangle */
 .tri .area{fill:color-mix(in oklab,var(--b-sunk) 60%,transparent);stroke:color-mix(in oklab,var(--gold) 45%,var(--b-line))}
 .tri .puck{stroke:var(--b-card);filter:drop-shadow(0 0 6px var(--mood))}
 
 /* ---- place bar ---- */
-.pb-strip .pl,.pl,.tile,.tcard,.hit,.srcline,.drop{border-radius:16px}
-.pb-strip .pl b,.pl b{font-family:var(--serif);font-weight:600;font-size:1.1rem}
-.pb-strip .pl span,.pl span{text-transform:none;letter-spacing:0;font-style:italic}
-.pb-strip .pl.on{box-shadow:inset 0 0 0 1px var(--mood),0 0 14px color-mix(in oklab,var(--mood) 35%,transparent)}
+.pb-place,.place,.tile,.tcard,.hit,.srcline,.drop{border-radius:16px}
+.pb-place b,.place b{font-family:var(--serif);font-weight:600;font-size:1.1rem}
+.pb-place span,.place span{text-transform:none;letter-spacing:0;font-style:italic}
+.pb-place.on{box-shadow:inset 0 0 0 1px var(--mood),0 0 14px color-mix(in oklab,var(--mood) 35%,transparent)}
 
 /* ---- inputs ---- */
-.srch input,.form input,.form select,.form textarea,.sv input[type=text],.sv input[type=search],.sv select,.pv select,.pv input[type=text],.setup input[type=text],.setup select,.gen textarea,.ed textarea,.icard textarea,.library input[type=search],.library select,.retitle{border-radius:12px;background:color-mix(in oklab,var(--b-bg) 60%,transparent)}
+.srch input,.form input,.form select,.form textarea,.sv input[type=text],.sv input[type=search],.sv select,.pv select,.pv input[type=text],.gen textarea,.ed textarea,.icard textarea,.library input[type=search],.library select,.retitle{border-radius:12px;background:color-mix(in oklab,var(--b-bg) 60%,transparent)}
 .library input[type=search]{border-radius:999px;padding:0 16px}
 .srch input{border-radius:999px;padding:9px 16px}
 
@@ -175,14 +173,12 @@ dialog.ask{background:var(--b-card)}
 kbd{border-radius:6px}
 
 /* ---- fixes for older shared rules ---- */
-/* prep.css's place-card (.pl) and banner (.bar) classes also match the pad label and the triangle readout */
-.pad .pl{border:0;background:transparent;padding:0;display:block;border-radius:0;font-family:var(--f);font-weight:600;font-size:.92rem}
+.pad .padl{font-weight:600;font-size:.92rem}
 .pad kbd{font-family:var(--f);font-style:normal;font-size:.72rem;opacity:.85}
-.read .bar{display:block;margin:4px 0 0;padding:0;border:0;height:3px;border-radius:2px}
-.read .bar i{box-shadow:0 0 6px var(--lc)}
+.read .lvl i{box-shadow:0 0 6px var(--lc)}
 .read div{font-family:var(--serif);font-style:italic;font-size:.95rem;letter-spacing:0}
 /* sliders inside forms are not text fields */
-.form input[type=range],.setup input[type=range],.sv input[type=range]{border:0;background:transparent;padding:0}
+.form input[type=range],.sv input[type=range]{border:0;background:transparent;padding:0}
 /* cards are solid so the sticky finder at their foot matches them */
 .card{background:var(--b-card);backdrop-filter:none}
 
@@ -224,9 +220,9 @@ kbd{border-radius:6px}
   .pages .sbody{padding:8px 10px;gap:10px}
   .placebar{padding:4px 8px 6px;gap:6px}
   .pb-step,.pb-all{height:40px;min-width:36px}
-  .pb-strip .pl{padding:3px 10px}
-  .pb-strip .pl b{font-size:1rem}
-  .pb-strip .pl span{font-size:.66rem}
+  .pb-place{padding:3px 10px}
+  .pb-place b{font-size:1rem}
+  .pb-place span{font-size:.66rem}
 }
 /* Silence while it fades: "Stop now" where the Silence button was (a double tap stops), Resume beside it */
 .silence-st{display:inline-flex;align-items:center;gap:10px}

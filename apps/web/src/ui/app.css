@@ -75,14 +75,10 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .btn.ok{background:#3b7f6a;border-color:#3b7f6a;color:#fff}
 .btn:disabled{opacity:.5}
 /* the older .b buttons (Scenes editor, generate panel, prep rows) take the same shape */
-.setup .b,.pv .b{border:1px solid var(--b-line);background:var(--b-card);color:var(--b-fg);border-radius:999px;padding:5px 13px;font-size:.84rem;font-weight:600}
-.setup .b:hover:not(:disabled),.pv .b:hover:not(:disabled){border-color:var(--b-dim)}
-.setup .b.pri{background:var(--b-fg);color:var(--b-bg);border-color:var(--b-fg);font-weight:800}
-.setup .b.del{color:#c2412d}
-.setup .gen .b.play{padding:2px 9px}
+.pv .b{border:1px solid var(--b-line);background:var(--b-card);color:var(--b-fg);border-radius:999px;padding:5px 13px;font-size:.84rem;font-weight:600}
+.pv .b:hover:not(:disabled){border-color:var(--b-dim)}
 /* section labels: the live screen's uppercase eyebrow */
-.hd5,.setup h3,.page .card h2{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--b-dim);font-weight:800}
-.setup section{border-radius:16px}
+.hd5,.page .card h2{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--b-dim);font-weight:800}
 .pv .lnk,.page .lnk{font-size:.84rem}
 
 /* prep step 1 */
@@ -107,15 +103,15 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .sv .places{padding:8px 10px}
 /* A scene in the left list: its card, and a grip on the right to drag it into order */
 .scrow{position:relative;display:grid;min-width:0}
-.scrow .pl{width:100%;min-width:0}
-.scrow .pl:not(:last-child){padding-right:44px}
+.scrow .place{width:100%;min-width:0}
+.scrow .place:not(:last-child){padding-right:44px}
 .scrow .grip{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:34px;height:36px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--b-dim);font-size:1.15rem;line-height:1;cursor:grab;user-select:none}
 .scrow .grip:active{cursor:grabbing}
 .scrow .grip:hover,.scrow .grip:focus-visible{color:var(--b-fg);background:var(--b-sunk)}
 .scrow.drag{z-index:1}
-.scrow.drag .pl{border-color:var(--b-dim);box-shadow:0 8px 22px rgb(0 0 0 / .25)}
-.pl.add{border-style:dashed;color:var(--b-dim);font-weight:700;text-align:center;justify-items:center}
-.pl.add.on{color:var(--b-fg);border-color:var(--b-fg);box-shadow:none}
+.scrow.drag .place{border-color:var(--b-dim);box-shadow:0 8px 22px rgb(0 0 0 / .25)}
+.place.add{border-style:dashed;color:var(--b-dim);font-weight:700;text-align:center;justify-items:center}
+.place.add.on{color:var(--b-fg);border-color:var(--b-fg);box-shadow:none}
 .sprops{border-top:1px solid var(--b-line);padding:12px;display:grid;gap:8px;align-content:start}
 .sprops .hd5{margin-top:4px}
 .mode.seg2,.mode.seg3{display:grid;border-radius:10px;padding:3px}
@@ -163,15 +159,12 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .hit{display:flex;gap:8px;align-items:center;border:1px solid var(--b-line);border-radius:10px;padding:5px 8px;background:var(--b-bg)}
 .hit .nm{flex:1;min-width:0;display:grid}
 .hit .nm b{font-size:.86rem;line-height:1.25;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
-.hit.in{opacity:.7}
 .muted.small{font-size:.76rem}
 .hit .nm small{font-size:.72rem;color:var(--b-dim)}
 .hit .play{border:0;background:var(--b-card);width:28px;height:28px;border-radius:50%;flex:none;font-size:.7rem}
 .hit .st{min-width:0}
 .hit .btn{padding:3px 11px}
 .hit .btn,.hit .st{flex:none}
-.genbox{border-top:1px solid var(--b-line);padding-top:10px;display:grid;gap:6px;justify-items:start}
-.genbox .gen{justify-self:stretch}
 .newsrc{border-top:1px solid var(--b-line);padding-top:10px;margin-top:4px;display:grid;grid-template-columns:minmax(0,1fr);gap:8px;justify-items:start;min-width:0}
 .newsrc .gen{justify-self:stretch;min-width:0}
 .gen .glab{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:.82rem;font-weight:600}

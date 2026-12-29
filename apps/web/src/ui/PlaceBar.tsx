@@ -14,7 +14,7 @@ export function PlaceBar({ c }: { c: LiveController }) {
 
   // Keep the current place in view when it changes.
   useEffect(() => {
-    strip.current?.querySelector<HTMLElement>(".pl.on")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+    strip.current?.querySelector<HTMLElement>(".pb-place.on")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
   }, [idx]);
 
   const label = (i: number) => (i === idx ? "Now" : routes.has(c.scenes[i].id) ? "Way from here" : !routes.size && i === idx + 1 ? "Next · Space" : `${i + 1}`);
@@ -24,7 +24,7 @@ export function PlaceBar({ c }: { c: LiveController }) {
       <button class="pb-step" aria-label="Previous place" disabled={idx <= 0} onClick={() => go(idx - 1)}>◀</button>
       <div class="pb-strip" ref={strip} role="tablist" aria-label="Places">
         {c.scenes.map((x, i) => (
-          <button key={x.id} role="tab" aria-selected={i === idx} class={`pl ${i === idx ? "on" : ""} ${routes.has(x.id) ? "way" : ""}`} onClick={() => go(i)}>
+          <button key={x.id} role="tab" aria-selected={i === idx} class={`pb-place ${i === idx ? "on" : ""} ${routes.has(x.id) ? "way" : ""}`} onClick={() => go(i)}>
             <span>{label(i)}</span><b>{x.name}{routes.has(x.id) ? " →" : ""}</b>
           </button>
         ))}

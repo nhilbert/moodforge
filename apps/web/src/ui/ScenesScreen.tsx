@@ -285,7 +285,7 @@ export function ScenesScreen({ lib, setup, nav, srv, leave, syncNow }: Props) {
           <div class="places" data-rows>
             {r.shown.map((s, k) => (
               <div key={s.id} data-row class={`scrow ${r.dragging === k ? "drag" : ""}`}>
-                <button class={`pl ${s.id === sc?.id && !creating ? "on" : ""}`} style={{ "--mood": DEFAULT_MOODS[s.default_mood] }}
+                <button class={`place ${s.id === sc?.id && !creating ? "on" : ""}`} style={{ "--mood": DEFAULT_MOODS[s.default_mood] }}
                   onClick={() => { setSceneId(s.id); setSel(null); setCreating(false); }}>
                   <b>{s.name || "Untitled scene"}</b>
                   <span>{[s.summary, s.default_mood].filter(Boolean).join(" · ")}</span>
@@ -293,7 +293,7 @@ export function ScenesScreen({ lib, setup, nav, srv, leave, syncNow }: Props) {
                 {list.length > 1 && <button class="grip" {...r.handle(k, s.name || "Untitled scene")}>{GRIP}</button>}
               </div>
             ))}
-            <button class={`pl add ${creating ? "on" : ""}`} onClick={() => { setCreating(true); setSel(null); }}>+ New scene</button>
+            <button class={`place add ${creating ? "on" : ""}`} onClick={() => { setCreating(true); setSel(null); }}>+ New scene</button>
           </div>
           {creating
             ? <NewScene scenes={setup.scenes} onCreate={(s) => void add(s)} />
