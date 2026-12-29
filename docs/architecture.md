@@ -81,7 +81,10 @@ flowchart LR
   items stay from both and single values take this device's; with no common base nothing is deleted. Files a browser
   lacks are listed at once (`Asset.remote`) and fetched in the background or the moment they are needed. It runs after
   every change, when the app comes to the front, and once a minute. "Open live screen" no longer rebuilds scenes that
-  exist: it syncs, then adds only what is new in the plan (`mergeBuiltScenes`, `Scene.plan_seen`). Scenes that belong to
+  exist: it syncs, then adds only what is new in the plan (`mergeBuiltScenes`, `Scene.plan_seen`). A scene
+  removed by the GM takes its place out of the plan: the server sees it when the scenes are saved and marks the place
+  (`PlanPlace.removed_by_gm`), so neither opening the live screen on any device nor planning again brings it back, until
+  the GM puts it back in the prep view. Scenes that belong to
   no adventure, and the test-tone demo, stay in their browser.
   The adventure's name (2026-12-02) is kept in step too, but not merged: the server holds the one name
   (`PATCH /api/adventures/:id`), and `GET /api/scenes/:adventure` hands it out with the scenes, so a sync shows it. A
@@ -129,14 +132,16 @@ The domain code depends on four interfaces. Each provider is one adapter.
 
 Rules for the LLM port:
 
-- Output is JSON validated against a schema (ScenePlan, AssetRequest). Invalid output is retried once, then shown as an
-  error. No free-text parsing.
+- Output is JSON validated against a schema (ScenePlan, AssetRequest). Invalid output is retried once, with
+  its problems named, then shown as an error. No free-text parsing. A plan with single unreadable lines is used without
+  them, with a warning (`readRawPlan`): the answer is paid for. Every answer is kept in the data folder.
 - The LLM never calls ElevenLabs and never decides cost. It proposes AssetRequests; deterministic code matches the
   library, estimates cost, applies budget and waits for approval.
 - A ScenePlan carries the document's sections (including the ones not turned into scenes), scenes with routes,
   sub-place soundscapes, music briefs, ambience parts and sounds. Every item has a `plan` value (library, generate,
   on-demand), an English prompt, and a source reference with page and quoted passage, or `guess: true`. Code checks
-  that quotes occur in the source text and drops `guess` items when the setting is `literal_only`.
+  that quotes occur in the source text and, when the setting is `literal_only`, drops `guess` items and keeps items
+  whose quote is not in the text on demand, with a warning.
 - Prompts include Preferences (bans, style) and liked/disliked prompt examples from Feedback for the setting.
 - Provider and model are a Preferences setting. Keys live only on the VPS.
 
@@ -324,7 +329,8 @@ test: a short crescendo opener, then steady fight takes.
 Status 2026-12-01 (later): step 5 built as the prep view plus `apps/server/src/planner` (Anthropic adapter with
 structured JSON output, a recorded adapter for tests and free trials). Only `planAdventure` exists so far; the
 other LlmPlanner operations come with step 6. The plan keeps the full text of every section (SourceSection) for the
-guidance extension. Re-planning keeps ids by the planner's keys, then by name.
+guidance extension. Re-planning keeps ids by the planner's keys, then by name; files stay with a line only while it is
+the same kind of sound (`carryOver`), and the plan before is kept for one step back.
 
 Steps 1 and 2 need no API keys and no cost, and can be tested at the table with Norman's own music.
 

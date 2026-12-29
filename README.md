@@ -42,7 +42,8 @@ First start opens the **prep view**:
 
 1. **Adventure**: drop the PDF (or Markdown, or paste text), describe how it should sound, choose vocals, library
    reuse and "only what the text describes". **Read and plan** sends the text once to the planner (Claude Opus 5.5 by
-   default, effort medium; the cost of the run is shown afterwards).
+   default, effort medium; what it will probably cost is shown before, the true cost afterwards). **Stop** ends a run.
+   **Plan again** keeps your edits and says what changed, and the plan before can be brought back.
 2. **Plan**: places on the left, the plan of the selected place in the middle (music per state, ambience backgrounds
    with parts and conditions, sounds), your text on the right with every quoted passage marked. Click a line to edit
    its English description, listen, generate it alone or remove it. Click its status to move it between *Generate*
@@ -94,7 +95,8 @@ defaults for new adventures, and has the test-tone demo (three scenes rendered i
 
 Try the whole flow without spending credits: `npm run dry-run -w @moodforge/server` instead of `npm run server` uses a
 fake generator (sine tones, own data folder `apps/server/data-dry-run`). With `PLANNER=recorded
-PLANNER_RECORDING=<file>` it also replays a saved planner answer instead of calling Claude.
+PLANNER_RECORDING=<file>` it also replays a saved planner answer instead of calling Claude (the server keeps the last
+20 answers in `planner-answers` in its data folder).
 
 Keys on the live screen: `1`–`8` sounds, `N` `F` `S` normal / fight / success, `K` skip, `A` ambience tab,
 `Space` next scene, `Esc` silence (twice: hard stop).
@@ -150,8 +152,12 @@ the button does not show.
 - **Paid calls are not retried blindly.** Only a rate limit (429) or a request that never reached ElevenLabs is
   retried on its own. After a timeout, a server error or a broken download the sound may have been made and
   charged, so the job fails with a note to check the usage at elevenlabs.io before asking again.
-- **Planner cost.** Every answer of the planner's model is logged with its cost (also discarded ones);
-  `PLANNER_BUDGET_USD_MONTH` refuses new planner calls once the month's cost reaches it. Settings shows the month.
+- **Planner cost.** Every answer of the planner's model is logged with its cost, also discarded ones and what was
+  written before a run was stopped or broke off (then estimated). `PLANNER_BUDGET_USD_MONTH` refuses a call that does
+  not fit into what is left of the month, counting what the calls still running can cost at most. Settings shows the
+  month. A request that may have been charged is not repeated on its own; only one the API turned away (overload, rate
+  limit) is, and an answer that is no plan is asked for once more. The last 20 answers are kept as they came in
+  `planner-answers` in the data folder, so a paid answer is never lost.
 - **More takes** of a plan line are made from the line as it is now (description, mood or category, today's length),
   one at a time per line.
 - **Loudness.** Measured on ingest with the same BS.1770 code as the browser. Files are stored unchanged; playback
@@ -181,6 +187,9 @@ Prep view (adventures):
 | `POST /api/adventures?filename=…` | Upload PDF or text (raw body); extracts pages, drops running headers |
 | `GET /api/adventures`, `GET/PATCH /api/adventures/:id` | List; plan with per-item credits, progress and assets; name and setting |
 | `POST /api/adventures/:id/plan` | Start the planner (background; poll the adventure) |
+| `POST /api/adventures/:id/plan/cancel` | Stop a running planning; the plan there was stays |
+| `POST /api/adventures/:id/plan/undo` | Back to the plan before the last planning, or forward again |
+| `PATCH /api/adventures/:id/places/:place` | Mood, name, playlist; `{"removed":false}` puts back a place whose scene was removed |
 | `PATCH /api/adventures/:id/items/:item` | Status, description, remove |
 | `POST /api/adventures/:id/generate` | Generate the given items (`{"items":[…]}`) or everything needed; checks the budget first |
 | `POST /api/adventures/:id/items/:item/takes` | One more take (from the line as it is now; refused while one is being made) |

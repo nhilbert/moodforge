@@ -2,7 +2,7 @@
 // and download of finished assets into the browser's local library (OPFS), so live play
 // never depends on the network.
 
-import type { AdventurePlan, AdventureSetting, Asset, AssetKind, AssetRequestInput, GameState, Scene, PlanStatus, RequestChoices, RequestPlan, RequestSpec } from "@moodforge/domain";
+import type { AdventurePlan, AdventureSetting, Asset, AssetKind, AssetRequestInput, GameState, Scene, PlanChanges, PlanStatus, RequestChoices, RequestPlan, RequestSpec } from "@moodforge/domain";
 import type { Library } from "./library";
 import * as db from "./db";
 
@@ -122,7 +122,7 @@ export async function labelServerCopy(sha256: string, patch: Partial<Pick<Asset,
  * browser's copies take over the server's tags; files only this browser has are tagged by title.
  * Tracks with a mood keep it.
  */
-export async function tagMusicMoods(lib: Library): Promise<{ server: number; local: number; left: number }> {
+export async function tagMusicMoods(lib: Library): Promise<{ server: number; local: number; left: number; problem?: string }> {
   const isMusic = (a: Asset) => a.kind === "music" || a.kind === "stinger";
   const serverAssets = async () => {
     const [m, s] = await Promise.all(["music", "stinger"].map((k) => call<{ assets: Asset[] }>(`/api/assets?kind=${k}`)));
@@ -131,7 +131,7 @@ export async function tagMusicMoods(lib: Library): Promise<{ server: number; loc
   const before = await serverAssets();
   const untagged = () => lib.all().filter((a) => isMusic(a) && !a.moods?.length);
   const extra = untagged().filter((a) => !a.sha256 || !before.has(a.sha256)).map((a) => ({ key: a.id, text: a.description || a.title }));
-  const r = await call<{ tagged: number; untagged: number; extra: Record<string, string> }>("/api/library/tag-moods", {
+  const r = await call<{ tagged: number; untagged: number; extra: Record<string, string>; problem?: string }>("/api/library/tag-moods", {
     method: "POST", body: JSON.stringify({ extra }),
   });
   const after = await serverAssets();
@@ -140,7 +140,7 @@ export async function tagMusicMoods(lib: Library): Promise<{ server: number; loc
     const moods = (a.sha256 && after.get(a.sha256)?.moods) || (r.extra[a.id] ? [r.extra[a.id]] : undefined);
     if (moods?.length) { await lib.update({ ...a, moods }); local++; }
   }
-  return { server: r.tagged, local, left: untagged().length };
+  return { server: r.tagged, local, left: untagged().length, problem: r.problem };
 }
 
 /** The server library's assets of one kind (with their tags), for choosing what to download. */
@@ -331,10 +331,14 @@ export interface AdventureView {
   setting: AdventureSetting;
   /** "hand": scenes built by hand in the Scenes tab, kept on the server; no text, no plan. */
   source: { filename: string; kind: "pdf" | "text" | "hand"; pages: string[]; chars: number };
-  planning: { status: "idle" | "running" | "failed"; started_at?: string; error?: string; chars?: number; places?: number };
+  planning: { status: "idle" | "running" | "failed"; started_at?: string; error?: string; chars?: number; places?: number; stopped?: boolean };
   plan: AdventurePlan | null;
   extras: Record<string, ItemExtra>;
   planner_ready: boolean;
+  /** What planning now would cost in US dollars (max: at the model's output limit); absent when the price is not known. */
+  plan_cost?: { low: number; high: number; max: number };
+  /** The plan before the last planning, or (`newer`) the one that was undone. */
+  other_plan?: { at: string; model: string; newer: boolean; changes: PlanChanges };
   updated_at: string;
 }
 
@@ -355,14 +359,18 @@ export const adventures = {
   update: (id: string, patch: { name?: string; setting?: Partial<AdventureSetting> }) =>
     call<One>(`/api/adventures/${id}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
   plan: (id: string) => call<One>(`/api/adventures/${id}/plan`, { method: "POST", body: "{}" }).then((r) => r.adventure),
+  /** Stops a running planning; the plan there was stays. */
+  stopPlan: (id: string) => call<One>(`/api/adventures/${id}/plan/cancel`, { method: "POST", body: "{}" }).then((r) => r.adventure),
+  /** Back to the plan before the last planning, or forward again. */
+  undoPlan: (id: string) => call<One>(`/api/adventures/${id}/plan/undo`, { method: "POST", body: "{}" }).then((r) => r.adventure),
   generate: (id: string, items?: string[]) =>
     call<One>(`/api/adventures/${id}/generate`, { method: "POST", body: JSON.stringify({ items }) }).then((r) => r.adventure),
-  item: (id: string, item: string, patch: { status?: PlanStatus; prompt?: string; removed?: boolean; category?: string; mood?: string }) =>
+  item: (id: string, item: string, patch: { status?: PlanStatus; prompt?: string; removed?: boolean; category?: string; mood?: string; checked?: boolean }) =>
     call<One>(`/api/adventures/${id}/items/${item}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
   /** Cancels what of this adventure still waits in the queue; running takes finish. */
   cancel: (id: string) => call<{ adventure: AdventureView; cancelled: number }>(`/api/adventures/${id}/cancel`, { method: "POST", body: "{}" }),
   take: (id: string, item: string) => call<One>(`/api/adventures/${id}/items/${item}/takes`, { method: "POST", body: "{}" }).then((r) => r.adventure),
-  place: (id: string, place: string, patch: { mood?: string }) =>
+  place: (id: string, place: string, patch: { mood?: string; removed?: false }) =>
     call<One>(`/api/adventures/${id}/places/${place}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
   /** A change to a place's playlist for one state; tracks as content hashes (see store/planMusic.ts). */
   music: (id: string, place: string, music: { state: GameState; add?: string[]; adopt?: string[]; remove?: string[]; order?: string[]; mode?: "shuffle" | "sequence" }) =>

@@ -77,7 +77,7 @@ export const HELP_PAGES: HelpPage[] = [
         <ul>
           <li>Drop a PDF, Markdown or text file on <U>Drop the adventure here, or click to choose</U>, or paste the text and press <U>Use pasted text</U> (at least 200 characters). This only stores the text on your server; nothing is sent to the planner yet.</li>
           <li><b>The setting</b> beside it applies to this adventure: <U>Campaign or world</U>, <U>How it should sound</U> (style, instruments, what to avoid), <U>Vocals</U>, <U>Reuse matching sounds from the library first</U>, and <U>Only what the text describes (no guesses)</U>. Fields save when you leave them. Defaults for new adventures are in <Go to="settings">Settings</Go>.</li>
-          <li>Press <U>Read and plan</U>. One request goes to the planner (Claude); it takes a minute or two and shows its progress. The cost appears afterwards in the <U>Planner</U> line. There is no confirmation, so check the setting first.</li>
+          <li>Press <U>Read and plan</U>. One request goes to the planner (Claude); it takes a few minutes, more for a long book, and shows its progress. What it will probably cost stands beside the button, the true cost afterwards in the <U>Planner</U> line. There is no confirmation, so check the setting first. <U>Stop</U> ends it; what was read and written until then is charged. A second request follows only when the first answer cannot be read.</li>
           <li><U>Open an adventure</U> switches between adventures you planned; <U>Use another text</U> starts a new one (the old one stays in the list). The pencil next to the name renames it.</li>
         </ul>
 
@@ -86,11 +86,13 @@ export const HELP_PAGES: HelpPage[] = [
         <ul>
           <li>Each place has a <U>Mood</U>, a time, and whether a fight is planned. <U>Ways</U> lists where the story can go next.</li>
           <li>Each line (a music piece, an ambience part, a sound) shows a status on the right. <b>Click the status</b> to switch between <U>To generate</U> (made before play, costs credits) and <U>On demand</U> (kept as a description only, costs nothing). <U>From library</U> means an existing file is reused.</li>
-          <li><b>Click a line</b> to open it: change its English <U>Description for generation</U> (saved when you leave the field), its mood or kind, listen, make <U>Other take</U>, <U>Generate this now</U>, or <U>Remove</U> it (no undo).</li>
+          <li><b>Click a line</b> to open it: change its English <U>Description for generation</U> (saved when you leave the field), its mood or kind, listen, make <U>Other take</U>, <U>Generate this now</U>, or <U>Remove</U> it (no undo). A line marked <U>described differently now: listen</U> kept its files although the last plan describes it in other words: listen, then press <U>The files fit</U> or make another take.</li>
           <li>Click a marked passage in the text to jump to its line.</li>
           <li><U>Whole adventure</U> at the end of the place list holds fallback fight and success music, used wherever a place has none of its own.</li>
           <li><U>Not turned into places</U> lists parts of the text the planner did not make places of.</li>
-          <li><U>Plan again</U> keeps your edits, statuses and everything already generated.</li>
+          <li><U>Plan again</U> keeps your edits, statuses and everything already generated. The plan then says what changed; <U>Undo: back to the previous plan</U> there or on step 1 brings the plan before back, with everything made since.</li>
+          <li>Removing a scene in the <Go to="scenes">Scenes</Go> tab takes its place out of the plan, on every device and also when you plan again. It is listed under <U>Taken out</U> below the places; <U>Put back</U> returns it.</li>
+          <li>With <U>Only what the text describes</U>, a line whose passage is not in the text word for word stays <U>On demand</U> until you decide; the <U>Check</U> line on step 1 names them.</li>
         </ul>
 
         <h3>3 · Prepare and play</h3>
@@ -219,7 +221,7 @@ export const HELP_PAGES: HelpPage[] = [
         <table>
           <thead><tr><th>Action</th><th>Cost</th></tr></thead>
           <tbody>
-            <tr><td><U>Read and plan</U>, <U>Plan again</U></td><td>One Claude request; shown afterwards in the <U>Planner</U> line. No confirmation.</td></tr>
+            <tr><td><U>Read and plan</U>, <U>Plan again</U></td><td>One Claude request (a second one when the answer cannot be read); the probable cost stands beside the button, the true one afterwards in the <U>Planner</U> line. No confirmation.</td></tr>
             <tr><td>✦ <U>Write with AI</U>, <U>Tag music without a mood</U></td><td>Small Claude requests.</td></tr>
             <tr><td><U>Generate N missing</U>, <U>Prepare only this place</U></td><td>ElevenLabs credits; asks first with an estimate.</td></tr>
             <tr><td><U>Generate this now</U>, <U>Other take</U>, <U>Get it (N new)</U></td><td>Credits for that one line.</td></tr>

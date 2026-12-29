@@ -323,7 +323,7 @@ function MoodTags({ lib }: { lib: Library }) {
     setBusy(true); setErr(null); setDone("");
     try {
       const r = await tagMusicMoods(lib);
-      setDone(`Tagged ${r.server} in the server library and ${r.local} in this browser.${r.left ? ` ${r.left} could not be judged; set them by hand under Labels in the Library.` : ""}`);
+      setDone(`Tagged ${r.server} in the server library and ${r.local} in this browser.${r.problem ? ` ${r.problem}` : r.left ? ` ${r.left} could not be judged; set them by hand under Labels in the Library.` : ""}`);
     } catch (e) { setErr(e); } finally { setBusy(false); }
   };
   return (
