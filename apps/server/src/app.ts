@@ -2,7 +2,7 @@
 // generator and a temporary data directory.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statfsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Server } from "node:http";
@@ -20,6 +20,7 @@ import { AnthropicPlanner } from "./planner/anthropic";
 import { RecordedPlanner } from "./planner/recorded";
 import type { LlmPlanner } from "./planner/types";
 import { UrlSigner } from "./signer";
+import { Spool } from "./spool";
 import { LocalStore } from "./store/local";
 import { S3Store } from "./store/s3";
 import type { ObjectStore } from "./store/types";
@@ -32,6 +33,7 @@ export interface App {
   adventures: AdventureService;
   backup: Backup;
   live: LiveService;
+  settings: ServerSettings;
   close(): Promise<void>;
 }
 
@@ -69,6 +71,9 @@ export function createStore(cfg: Config): ObjectStore {
     : new S3Store(cfg.storage.bucket, cfg.storage.region, cfg.storage.endpoint, cfg.storage.prefix);
 }
 
+/** Requests that are still open when the server stops get this long to end. */
+const CLOSE_REQUESTS_MS = 2000;
+
 export const dbPath = (cfg: Config) => join(cfg.dataDir, "moodforge.sqlite");
 
 /**
@@ -76,15 +81,22 @@ export const dbPath = (cfg: Config) => join(cfg.dataDir, "moodforge.sqlite");
  * its own. The lock is an exclusive SQLite lock on a file of its own; the operating system releases
  * it when the process ends, also after a crash, so it never goes stale.
  */
-function lockDataDir(dataDir: string): DatabaseSync {
+export function lockDataDir(dataDir: string): DatabaseSync {
   const lock = new DatabaseSync(join(dataDir, "server.lock"));
   try {
-    lock.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;");
-  } catch {
+    // Nothing is ever written, so no journal: without one, the lock also works on a full disk.
+    lock.exec("PRAGMA journal_mode = OFF; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;");
+  } catch (e) {
     lock.close();
+    if ((e as { errcode?: number }).errcode !== 5) throw new Error(`The data folder ${dataDir} cannot be used: ${(e as Error).message}`);
     throw new Error(`Another moodforge server is already using ${dataDir}. Stop it first (two servers on one data folder would generate the same takes twice).`);
   }
   return lock;
+}
+
+/** Free bytes where `dir` is; a file system that does not say is taken to have room. */
+function freeBytes(dir: string): number {
+  try { const s = statfsSync(dir); return s.bavail * s.bsize; } catch { return Number.POSITIVE_INFINITY; }
 }
 
 export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App> {
@@ -92,21 +104,27 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
   mkdirSync(cfg.dataDir, { recursive: true });
   const lock = lockDataDir(cfg.dataDir);
   const store = createStore(cfg);
-  if (await restoreIfMissing(dbPath(cfg), store)) log("library index restored from storage backup");
+  const restored = await restoreIfMissing(dbPath(cfg), store, log);
+  if (restored) log(`library index restored from ${restored.key}: ${restored.assets} files, ${restored.adventures} adventures. Backups are this server's from now on; stop the server they came from, if it still runs.`);
   const db = new Db(dbPath(cfg));
   const lib = new LibraryService(db, store, new UrlSigner(signingSecret(cfg.dataDir)));
-  const backup = new Backup(db, store, cfg.dataDir, log, opts.backupDelayMs);
-  lib.onChange = () => backup.schedule();
-  const migrated = lib.migrateCategories();
-  if (migrated) log(`gave ${migrated} library sound(s) a category`);
+  const backup = new Backup(db, store, cfg.dataDir, { log, delayMs: opts.backupDelayMs });
+  try {
+    const migrated = db.tx(() => lib.migrateCategories());
+    if (migrated) log(`gave ${migrated} library sound(s) a category`);
+  } catch (e) {
+    // A full disk: what is there can still be listed and played; the next start does it.
+    log(`library sounds were not given categories: ${(e as Error).message}`);
+  }
   const settings = new ServerSettings(db, cfg.budgetCreditsMonth);
   const generator = opts.generator ?? new ElevenLabs(cfg.elevenlabs);
-  const gen = new GenerationService(db, lib, generator, {
+  const gen = new GenerationService(db, lib, generator, new Spool(join(cfg.dataDir, "spool")), {
     rates: cfg.rates,
     budgetCreditsMonth: () => settings.budgetCreditsMonth,
     musicLengths: () => settings.musicLengths,
     musicConcurrency: cfg.elevenlabs.musicConcurrency,
     sfxConcurrency: cfg.elevenlabs.sfxConcurrency,
+    freeBytes: () => freeBytes(cfg.dataDir),
     log,
     ...opts.generation,
   });
@@ -114,7 +132,7 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
   const adventures = new AdventureService(db, gen, planner, log, () => settings.defaults, cfg.plannerBudgetUsdMonth);
   const live = new LiveService(db, cfg.livekit, log, opts.fetcher);
   const server = createApi({
-    db, lib, gen, adventures, live,
+    db, lib, gen, adventures, live, backup,
     settings,
     token: cfg.token,
     generatorReady: !!opts.generator || !!cfg.elevenlabs.apiKey,
@@ -128,15 +146,27 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
     },
     webDist: cfg.webDist,
   });
-  gen.start();
+  // Only a server that got its port may make paid calls: one that fails to start must not begin any.
+  server.once("listening", () => {
+    gen.start();
+    backup.start();
+  });
+  let closing: Promise<void> | undefined;
   return {
-    server, db, lib, gen, adventures, backup, live,
-    async close() {
-      await gen.stop();
-      await new Promise<void>((res) => server.close(() => res()));
-      await backup.flush();
-      db.close();
-      lock.close();
+    server, db, lib, gen, adventures, backup, live, settings,
+    // In this order, each step with a limit: no new requests, work that costs money stopped, open
+    // requests cut off, then the last backup. Usually a second or two, up to about 12 with a slow storage.
+    close() {
+      return (closing ??= (async () => {
+        const closed = new Promise<void>((res) => server.close(() => res()));
+        server.closeIdleConnections();
+        const cut = setTimeout(() => server.closeAllConnections(), CLOSE_REQUESTS_MS);
+        await Promise.all([closed, gen.stop(), adventures.stop()]);
+        clearTimeout(cut);
+        await backup.close();
+        db.close();
+        lock.close();
+      })());
     },
   };
 }

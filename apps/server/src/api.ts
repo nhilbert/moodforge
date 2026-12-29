@@ -9,7 +9,8 @@ import {
   isIntensity, isMusicMood, isSoundCategory, MUSIC_MOODS, INTENSITIES, SOUND_CATEGORIES,
   type Asset, type AssetKind, type AssetRequestInput, type GameState, type RequestChoices, type RequestPolicy, type Vocals,
 } from "@moodforge/domain";
-import type { Db } from "./db";
+import type { Backup } from "./backup";
+import { KeyReused, type Db, type ScenesDoc } from "./db";
 import { BudgetError, type GenerationService } from "./generation";
 import type { LibraryService } from "./library";
 import { Conflict, InvalidUpload, NotFound, PlannerBudgetError, type AdventureService, type PlaylistPatch } from "./adventures";
@@ -24,6 +25,7 @@ export interface ApiDeps {
   adventures: AdventureService;
   settings: ServerSettings;
   live: LiveService;
+  backup: Backup;
   token: string;
   /** What the settings page shows about the server: never key values, only whether they are set. */
   info: Record<string, unknown>;
@@ -53,6 +55,7 @@ export function describeError(e: unknown): { status: number; body: { error: stri
   if (e instanceof PlannerBudgetError) return { status: 402, body: { error: e.message, code: "budget" } };
   if (e instanceof NotFound) return { status: 404, body: { error: e.message, code: "not_found" } };
   if (e instanceof InvalidUpload) return { status: 422, body: { error: e.message, code: "invalid_file" } };
+  if (e instanceof KeyReused) return { status: 409, body: { error: e.message, code: "conflict" } };
   if (e instanceof Conflict) return { status: 409, body: { error: e.message, code: "conflict" } };
   if (e instanceof NotLive) return { status: 404, body: { error: e.message, code: "not_found" } };
   if (e instanceof LiveOff) return { status: 503, body: { error: e.message, code: "live_off" } };
@@ -99,7 +102,11 @@ async function handle(d: ApiDeps, req: IncomingMessage, res: ServerResponse) {
   }
   if (path.startsWith("/files/")) return serveFile(d, url, res);
   if (path === "/api/health") {
-    return json(res, 200, { ok: true, storage: d.storageName, generator: d.generatorReady, auth: !!d.token, planner: d.adventures.plannerInfo });
+    // Open to anyone: whether something needs looking at, not what (GET /api/settings says that).
+    return json(res, 200, {
+      ok: true, storage: d.storageName, generator: d.generatorReady, auth: !!d.token, planner: d.adventures.plannerInfo,
+      backup_late: d.backup.status().late, generation_paused: d.gen.paused,
+    });
   }
   // Players (online play): no token, no sign-in. Only a live code gets a pass, and that pass can only listen.
   let lp: RegExpMatchArray | null;
@@ -189,28 +196,39 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   // The answer also carries the adventure's name as it is now (renamed with PATCH /api/adventures/:id),
   // so a device that syncs its scenes shows the name the others gave.
   if ((p = path.match(/^\/api\/scenes\/([\w-]+)$/))) {
-    const key = `scenes:${p[1]}`;
     const id = p[1];
     const view = (x: ScenesDoc | undefined) => ({ version: x?.version ?? 0, updated_at: x?.updated_at ?? null, name: d.db.adventure(id)?.name, scenes: x?.scenes ?? null, assets: x ? referencedAssets(d, x.scenes) : [] });
-    if (m === "GET") return json(res, 200, view(d.db.setting<ScenesDoc>(key)));
+    if (m === "GET") return json(res, 200, view(d.db.scenes(id)));
     if (m === "PUT") {
       const b = (await readJson(req)) as { base?: unknown; scenes?: unknown } | null;
       if (typeof b?.base !== "number" || !Array.isArray(b.scenes) || b.scenes.length > 500) throw new HttpError(400, "base (version number) and scenes (list) required");
       // Read, compare and write with no await in between: two saves that both build on one
       // version must not both succeed (the body of either may still be arriving while the other is handled).
-      const doc = d.db.setting<ScenesDoc>(key);
+      const doc = d.db.scenes(id);
       if ((doc?.version ?? 0) !== b.base) return json(res, 409, { error: "The scenes changed on another device.", code: "conflict", ...view(doc) });
-      const next: ScenesDoc = { version: b.base + 1, updated_at: new Date().toISOString(), scenes: b.scenes };
-      d.db.putSetting(key, next);
-      d.lib.onChange(); // the index copy in the backup carries the scenes too
+      const next = d.db.putScenes(id, b.scenes);
       return json(res, 200, { version: next.version, updated_at: next.updated_at });
+    }
+  }
+  // The last versions of a document, for the day a wrong one was saved. Restoring saves the old
+  // content as a new version, which the devices take over like any other change.
+  if (m === "GET" && (p = path.match(/^\/api\/scenes\/([\w-]+)\/versions$/))) {
+    return json(res, 200, { current: d.db.scenes(p[1])?.version ?? 0, versions: d.db.sceneVersions(p[1]) });
+  }
+  if ((p = path.match(/^\/api\/scenes\/([\w-]+)\/versions\/(\d+)(\/restore)?$/))) {
+    const old = need(d.db.sceneVersion(p[1], Number(p[2])));
+    if (m === "GET" && !p[3]) return json(res, 200, old);
+    if (m === "POST" && p[3]) {
+      const next = d.db.putScenes(p[1], old.scenes);
+      return json(res, 200, { version: next.version, updated_at: next.updated_at, restored: old.version });
     }
   }
 
   // ---- settings page ----
   if (path === "/api/settings") {
-    if (m === "GET") return json(res, 200, { ...d.settings.view(), server: d.info });
-    if (m === "PATCH") return json(res, 200, { ...d.settings.update(((await readJson(req)) ?? {}) as Record<string, unknown>), server: d.info });
+    const server = () => ({ ...d.info, backup: d.backup.status(), queue: d.gen.status() });
+    if (m === "GET") return json(res, 200, { ...d.settings.view(), server: server() });
+    if (m === "PATCH") { const v = d.settings.update(((await readJson(req)) ?? {}) as Record<string, unknown>); return json(res, 200, { ...v, server: server() }); }
   }
 
   // ---- adventures (prep view) ----
@@ -239,6 +257,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
       return json(res, 200, { adventure: d.adventures.update(p[1], { name: b?.name, setting: b?.setting }) });
     }
   }
+  if (m === "GET" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/progress$/))) return json(res, 200, d.adventures.progress(p[1]));
   if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/plan$/))) {
     return json(res, 202, { adventure: d.adventures.startPlanning(p[1]) });
   }
@@ -246,12 +265,12 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     return json(res, 200, d.adventures.cancel(p[1]));
   }
   if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/generate$/))) {
-    const b = (await readJson(req)) as { items?: unknown } | null;
+    const b = (await readJson(req)) as { items?: unknown; request_key?: unknown } | null;
     const items = Array.isArray(b?.items) ? b!.items.filter((x): x is string => typeof x === "string") : undefined;
     const view = d.adventures.view(p[1]);
-    const needs = (items?.length ? items : Object.keys(view.extras)).some((i) => (view.extras[i]?.credits ?? 0) > 0);
+    const needs = (items?.length ? items : Object.keys(view.extras)).some((i) => (view.extras[i]?.credits ?? 0) + (view.extras[i]?.opener_credits ?? 0) > 0);
     if (!d.generatorReady && needs) throw new HttpError(503, GENERATOR_OFF, "generator_off");
-    return json(res, 202, { adventure: d.adventures.generate(p[1], items, d.settings.budgetCreditsMonth) });
+    return json(res, 202, { adventure: d.adventures.generate(p[1], items, d.settings.budgetCreditsMonth, requestKey(b)) });
   }
   if ((p = path.match(/^\/api\/adventures\/([\w-]+)\/items\/([\w-]+)$/)) && m === "PATCH") {
     const b = (await readJson(req)) as Record<string, unknown>;
@@ -268,7 +287,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   }
   if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/items\/([\w-]+)\/takes$/))) {
     if (!d.generatorReady) throw new HttpError(503, GENERATOR_OFF, "generator_off");
-    return json(res, 202, { adventure: d.adventures.anotherTake(p[1], p[2]) });
+    return json(res, 202, { adventure: d.adventures.anotherTake(p[1], p[2], requestKey(await readJson(req))) });
   }
   if ((p = path.match(/^\/api\/adventures\/([\w-]+)\/places\/([\w-]+)$/)) && m === "PATCH") {
     const b = (await readJson(req)) as Record<string, unknown>;
@@ -334,7 +353,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
       const pre = d.gen.preview(input, choices);
       if (pre.specs.some((s) => s.plan.generate > 0)) throw new HttpError(503, GENERATOR_OFF, "generator_off");
     }
-    return json(res, 202, d.gen.submit(input, choices));
+    return json(res, 202, d.gen.submitOnce(requestKey(b), input, choices));
   }
   if (m === "POST" && path === "/api/plays") {
     // The browser reports which files played in which session (by content hash).
@@ -360,7 +379,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   if (m === "GET" && (p = path.match(/^\/api\/requests\/([\w-]+)$/))) return json(res, 200, { request: need(d.gen.view(p[1])) });
   if (m === "POST" && (p = path.match(/^\/api\/requests\/([\w-]+)\/takes$/))) {
     if (!d.generatorReady) throw new HttpError(503, GENERATOR_OFF, "generator_off");
-    return json(res, 202, { request: need(d.gen.addTake(p[1])) });
+    return json(res, 202, { request: need(d.gen.addTake(p[1], requestKey(await readJson(req)))) });
   }
   if (m === "POST" && (p = path.match(/^\/api\/groups\/([\w-]+)\/cancel$/))) {
     if (!d.gen.group(p[1]).length) throw new HttpError(404, "not found");
@@ -373,7 +392,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   }
   if (m === "GET" && path === "/api/jobs") {
     const s = url.searchParams.get("status");
-    return json(res, 200, { jobs: d.db.jobs(s === "queued" || s === "running" || s === "done" || s === "failed" ? s : undefined) });
+    return json(res, 200, { jobs: d.db.jobs(s === "queued" || s === "running" || s === "storing" || s === "done" || s === "failed" ? s : undefined) });
   }
   if (m === "GET" && path === "/api/usage") {
     const month = url.searchParams.get("month") ?? new Date().toISOString().slice(0, 7);
@@ -386,8 +405,6 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   }
   throw new HttpError(404, "not found");
 }
-
-interface ScenesDoc { version: number; updated_at: string; scenes: unknown[] }
 
 /** The library's files a scenes document refers to (every 64-digit hash in it), so a browser can list and fetch what it lacks. */
 function referencedAssets(d: ApiDeps, scenes: unknown): Asset[] {
@@ -431,6 +448,17 @@ function assetPatch(body: unknown): Parameters<LibraryService["update"]>[1] {
   if (b.intensity !== undefined) patch.intensity = isIntensity(b.intensity) ? b.intensity : undefined;
   if (Array.isArray(b.aliases)) patch.aliases = b.aliases.filter((t): t is string => typeof t === "string").slice(0, 12);
   return patch;
+}
+
+/**
+ * `request_key` of a call that costs money: the browser makes one per click, so a repeated call (an
+ * answer that got lost, a second try) is recognised and buys nothing twice. Optional: older apps send none.
+ */
+function requestKey(b: unknown): string | undefined {
+  const k = (b as { request_key?: unknown } | null)?.request_key;
+  if (k === undefined || k === null) return undefined;
+  if (typeof k !== "string" || !/^[\w-]{8,64}$/.test(k)) throw new HttpError(400, "request_key must be 8 to 64 letters, digits, - or _");
+  return k;
 }
 
 function parseInput(b: unknown): AssetRequestInput {

@@ -16,6 +16,7 @@ if (!cfg.elevenlabs.apiKey) {
   process.exit(1);
 }
 const app = await createApp(cfg);
+app.gen.start(); // normally the server does this once it listens
 try {
   const inputs = [{ kind: "fx" as const, description: "single knock on a wooden door", duration_s: 1, takes: 1 }];
   if (process.argv.includes("--music"))
