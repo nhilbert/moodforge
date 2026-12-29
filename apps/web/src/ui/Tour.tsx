@@ -1,17 +1,19 @@
 // The guided tour (help/tour.tsx has the steps): a card beside a highlighted part of the screen, one step at
 // a time, moving between tabs where a step belongs to another one. It only shows; the app underneath cannot
 // be clicked while it runs. It opens by itself on the first start and again from Help ("Take the tour").
-// Esc ends it, ← → or Enter step through it.
+// Esc ends it, ← → step through it, Enter presses the focused button. Silence stays within reach.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
+import { useBack } from "./back";
 import type { Screen } from "./Nav";
+import { OverDialog } from "./Sheet";
 
 export interface TourStep {
   /** The tab the step is about; the tour switches there first. */
   screen?: Screen;
-  /** What to highlight (CSS selector); the first match that is visible counts. Without one the card stands in the middle. */
-  target?: string;
+  /** What to highlight (CSS selector). Of several the first that shows counts, in the order given. Without one the card stands in the middle. */
+  target?: string | string[];
   title: string;
   body: ComponentChildren;
 }
@@ -26,8 +28,14 @@ export const startTour = () => window.dispatchEvent(new Event("moodforge:tour"))
 type Box = { top: number; left: number; width: number; height: number };
 const PAD = 6;
 
-function find(selector: string | undefined): Element | null {
-  if (!selector) return null;
+/** `all`: a target further down the list will do; before, only the first is looked for (its part of the tab may still load). */
+function find(target: TourStep["target"], all: boolean): Element | null {
+  const list = target === undefined ? [] : [target].flat();
+  for (const s of all ? list : list.slice(0, 1)) { const el = visible(s); if (el) return el; }
+  return null;
+}
+
+function visible(selector: string): Element | null {
   for (const el of document.querySelectorAll(selector)) {
     const r = el.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) return el;
@@ -44,6 +52,8 @@ export function Tour({ steps, onNav, onClose }: { steps: TourStep[]; onNav: (s: 
   const last = i === steps.length - 1;
 
   const close = () => { markSeen(); onClose(); };
+  // The tour changes the tabs on its own; Back ends it.
+  useBack(true, close);
   const next = () => (last ? close() : setI(i + 1));
   const back = () => setI(Math.max(0, i - 1));
 
@@ -54,7 +64,7 @@ export function Tour({ steps, onNav, onClose }: { steps: TourStep[]; onNav: (s: 
     let tries = 0;
     let timer: ReturnType<typeof setTimeout>;
     const look = () => {
-      const el = find(step.target);
+      const el = find(step.target, tries >= 6);
       if (el) {
         el.scrollIntoView({ block: "nearest", inline: "nearest" });
         const r = el.getBoundingClientRect();
@@ -69,7 +79,7 @@ export function Tour({ steps, onNav, onClose }: { steps: TourStep[]; onNav: (s: 
   // Follow the target when the window changes size.
   useEffect(() => {
     const again = () => {
-      const el = find(step.target);
+      const el = find(step.target, true);
       if (!el) return;
       const r = el.getBoundingClientRect();
       setBox({ top: r.top - PAD, left: r.left - PAD, width: r.width + 2 * PAD, height: r.height + 2 * PAD });
@@ -94,7 +104,8 @@ export function Tour({ steps, onNav, onClose }: { steps: TourStep[]; onNav: (s: 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === "Escape") { e.preventDefault(); close(); }
-      else if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); next(); }
+      // Enter presses the button that has the focus (Back, Skip); without one it goes on.
+      else if (e.key === "ArrowRight" || (e.key === "Enter" && !(e.target as HTMLElement).closest?.("button"))) { e.preventDefault(); next(); }
       else if (e.key === "ArrowLeft") { e.preventDefault(); back(); }
       e.stopPropagation();
     };
@@ -107,6 +118,7 @@ export function Tour({ steps, onNav, onClose }: { steps: TourStep[]; onNav: (s: 
 
   return (
     <div class="tour" data-overlay>
+      <OverDialog />
       {/* Catches clicks: the tour shows the app, it does not let it be used. */}
       <div class={`tour-block ${box ? "" : "dim"}`} />
       {box && <div class="tour-spot" style={{ top: `${box.top}px`, left: `${box.left}px`, width: `${box.width}px`, height: `${box.height}px` }} />}

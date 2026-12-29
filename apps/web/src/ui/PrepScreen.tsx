@@ -13,8 +13,10 @@ import { setupStore } from "../store/setupStore";
 import { playBlob } from "./playBlob";
 import type { Leave, NavSlot } from "./types";
 import { Problem } from "./Problem";
-import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health } from "../store/server";
+import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health, type Usage } from "../store/server";
 import { ask } from "./Confirm";
+import { costLines, plannerLeft } from "./budget";
+import { removed } from "./undo";
 import { DraftInput, DraftTextarea } from "./Draft";
 import { EditableTitle } from "./EditableTitle";
 import { planMusic } from "../store/planMusic";
@@ -247,7 +249,7 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
     const t = tally(items);
     if (t.missing > 0) {
       const what = p ? `“${p.name}”` : "the whole adventure";
-      if (!(await ask({ title: `Generate ${t.missing} missing items for ${what}?`, body: [`About ${fmt(t.credits)} ElevenLabs credits (estimate).`], ok: `Generate ${t.missing} items` }))) return;
+      if (!(await ask({ title: `Generate ${t.missing} missing items for ${what}?`, body: await costLines(t.credits), ok: `Generate ${t.missing} items` }))) return;
       const ok = await act("Starting generation…", () => api.generate(adv.id, items.filter((i) => !extra(i)?.assets.length).map((i) => i.id)));
       if (!ok) return;
     }
@@ -273,7 +275,7 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
       const todo = assets.filter((x) => !x.sha256 || !localBySha.has(x.sha256));
       let n = 0;
       for (const x of todo) {
-        setBusy(`Storing locally ${++n}/${todo.length} · ${x.title}`);
+        setBusy(`Storing in this browser ${++n}/${todo.length} · ${x.title}`);
         await download(lib, x);
       }
       // Takes the GM stopped are not failures. (The server says which lines those are; their
@@ -282,7 +284,7 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
       if (stopped.current && !failed.length) toast(`Stopped: ${stopped.current} waiting take${stopped.current === 1 ? "" : "s"} cancelled, nothing charged for them. What was finished is stored.`);
       else if (failed.length)
         setErr(new Error(`${failed.length === 1 ? "1 item" : `${failed.length} items`} could not be generated (${failed.map((i) => i.label).join(", ")}): ${a.extras[failed[0].id]?.progress?.error ?? "no reason given"}. Everything else is stored.`), () => void prepare(p));
-      else toast(p ? `${p.name} is stored locally` : "All needed sounds are stored locally");
+      else toast(p ? `${p.name} is ready in this browser` : "All needed sounds are in this browser");
     } catch (e) { setErr(e, () => void prepare(p)); } finally { setBusy(null); setWaiting(false); }
   };
   /** Cancels what still waits in the queue; takes already being made finish (their credits are spent). */
@@ -395,7 +397,7 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
         {nav()}
         <div class="pv-empty" data-tour="prep">
           <h2>The library server cannot be reached</h2>
-          <p>Reading an adventure and generating sounds run on the server. Start it with <code>npm run server</code>, or check its address and token in Settings.</p>
+          <p>Reading an adventure and generating sounds run on the server. Check that it is running, and its address and token in Settings.</p>
           <div class="inl"><button class="btn pri" onClick={() => void load()}>Try again</button><button class="btn" onClick={onManual}>Build scenes by hand</button></div>
         </div>
       </div>
@@ -417,14 +419,14 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
           <span><b>{counts.lib}</b> from library</span>
           <span><b>{counts.gen}</b> to generate{t.credits ? <> · ~{fmt(t.credits)} credits</> : null}</span>
           <span><b>{counts.dem}</b> on demand</span>
-          <span><b>{t.local}/{t.total}</b> local</span>
+          <span><b>{t.local}/{t.total}</b> in this browser</span>
         </span>
       )}
       {step === 2 && plan && (
         t.missing || t.toStore || t.running
           ? <button class="btn pri big" disabled={!!busy || (!srv.generator && t.missing > 0)} title={!srv.generator && t.missing ? "Sound generation is off on the server (no ELEVENLABS_API_KEY)" : undefined}
-              onClick={() => void prepare(null)}>{t.missing ? `Generate ${t.missing} missing` : t.running ? "Wait and store" : `Store ${t.toStore} locally`}</button>
-          : <button class="btn pri big ok" onClick={() => void openLive()}>Open live screen ▸</button>
+              onClick={() => void prepare(null)}>{t.missing ? `Generate ${t.missing} missing` : t.running ? "Wait and store" : `Store ${t.toStore} in this browser`}</button>
+          : <button class="btn pri big ok" onClick={() => void openLive()}>Open in Play ▸</button>
       )}
     </>
   );
@@ -437,13 +439,13 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
         title={adv?.name ?? "New adventure"} onRename={adv ? (name) => void rename(name) : undefined} sub={[adv?.setting.name, adv ? `${adv.source.pages.length} ${adv.source.pages.length === 1 ? "page" : "pages"}` : ""].filter(Boolean).join(" · ")}
         canPlan={!!plan} onStep={(s) => { setStep(s); setSection(null); }}
         right={<>{right}{plan && (t.missing || t.toStore) && anyLocal
-          ? <button class="btn" onClick={() => void openLive()} title="Open the live screen with the places that are stored locally">Play what is ready ▸</button> : null}</>}
+          ? <button class="btn" onClick={() => void openLive()} title="Open Play with the places that are complete in this browser">Play what is ready ▸</button> : null}</>}
       />
-      {busy && !err && <div class="bar" role="status">{busy}{waiting && <button class="lnk" onClick={() => void stopGenerating()} title="Cancel the takes that have not started; the ones being made now finish">Stop</button>}</div>}
-      {lost >= 3 && !err && <div class="bar" role="status">Lost the connection to the server. Planning and generation go on there; this page catches up when it is back.</div>}
+      {busy && !err && <div class="banner" role="status">{busy}{waiting && <button class="lnk" onClick={() => void stopGenerating()} title="Cancel the takes that have not started; the ones being made now finish">Stop</button>}</div>}
+      {lost >= 3 && !err && <div class="banner" role="status">Lost the connection to the server. Planning and generation go on there; this page catches up when it is back.</div>}
       <Problem err={err} onRetry={retry ?? undefined} onDismiss={() => setErr(null)} />
       {step === 2 && adv?.other_plan && replanned === adv.id && (
-        <div class="bar" role="status">Planned again: {changesText(adv.other_plan.changes)}.
+        <div class="banner" role="status">Planned again: {changesText(adv.other_plan.changes)}.
           <button class="lnk" onClick={() => void undoPlan()}>Undo: back to the previous plan</button>
           <button class="lnk" onClick={() => setReplanned(null)}>Keep</button>
         </div>
@@ -473,7 +475,7 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
             progress={(p) => { const s = scopeItems(p); return [s.filter(isLocal).length, s.length]; }}
             onPlace={(id) => { setPlaceId(id); setSel(null); setSection(null); }}
             onSection={(s) => { setSection(s); setSel(null); }}
-            onBack={(p) => void act(null, () => api.place(adv.id, p.id, { removed: false })).then((ok) => { if (ok) toast(`“${p.name}” is back in the plan. Its scene comes with “Open live screen”.`); })}
+            onBack={(p) => void act(null, () => api.place(adv.id, p.id, { removed: false })).then((ok) => { if (ok) toast(`“${p.name}” is back in the plan. Its scene comes with “Open in Play”.`); })}
           />
           <PlanColumn
             plan={plan} adv={adv} place={place} places={places} sel={sel} busy={!!busy}
@@ -487,21 +489,25 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
               if (p === "gen") void act(null, () => api.item(adv.id, i.id, { status: "on_demand" })).then(() => toast("Kept as a suggestion. Generated only when you ask for it."));
               else if (p === "dem") void act(null, () => api.item(adv.id, i.id, { status: "generate" })).then(() => toast("Will be generated before play"));
               else if (p === "lib") toast("Already in your library. Reused, no generation.");
-              else if (p === "rdy") toast(isLocal(i) ? "Generated and stored locally" : "Generated; stored locally with the next “Store locally”");
+              else if (p === "rdy") toast(isLocal(i) ? "Generated, and in this browser" : "Generated; it comes into this browser with the next “Store in this browser”");
               else if (p === "fail") toast(extra(i)?.progress?.error ?? "Generation failed");
             }}
             onPrompt={(i, v) => void act(null, () => api.item(adv.id, i.id, { prompt: v }))}
             onFilter={(i, v) => void act(null, () => api.item(adv.id, i.id, i.layer === "music" ? { mood: v } : { category: v }))}
-            onRemove={(i) => void act(null, () => api.item(adv.id, i.id, { removed: true })).then(() => { setSel(null); toast("Removed from the plan"); })}
+            onRemove={async (i) => {
+              if (!(await act(null, () => api.item(adv.id, i.id, { removed: true })))) return;
+              setSel(null);
+              removed(`Removed “${i.label}” from the plan`, async () => update(await putLineBack(adv, i)));
+            }}
             onChecked={(i) => void act(null, () => api.item(adv.id, i.id, { checked: true }))}
             onGenerate={async (i) => {
               const c = extra(i)?.credits || extra(i)?.opener_credits || 0;
-              if (c && !(await ask({ title: `Generate “${i.label}” now?`, body: [`About ${fmt(c)} ElevenLabs credits (estimate).`], ok: "Generate" }))) return;
+              if (c && !(await ask({ title: `Generate “${i.label}” now?`, body: await costLines(c), ok: "Generate" }))) return;
               void act(null, () => api.generate(adv.id, [i.id]));
             }}
             onTake={async (i) => {
               const c = extra(i)?.take_credits ?? 0;
-              if (!(await ask({ title: `Another take of “${i.label}”?`, body: [`Made from the description as it is now${c ? `: about ${fmt(c)} ElevenLabs credits (estimate)` : ""}.`], ok: "Generate" }))) return;
+              if (!(await ask({ title: `Another take of “${i.label}”?`, body: c ? await costLines(c, "Made from the description as it is now. ") : ["Made from the description as it is now."], ok: "Generate" }))) return;
               if (await act(null, () => api.take(adv.id, i.id))) toast("Generating another take");
             }}
             onListen={(i) => void listen(i).catch((e) => setErr(e))}
@@ -512,6 +518,16 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
       {toastMsg && <div class="toast on" role="status">{toastMsg}</div>}
     </div>
   );
+}
+
+/** Undo for a removed line. Music added by hand has no line of its own to bring back: its tracks are added again. */
+function putLineBack(adv: AdventureView, i: PlanItem): Promise<AdventureView> {
+  const place = adv.plan?.places.find((p) => p.items.some((x) => x.id === i.id));
+  if (!i.manual || !place || !i.state) return api.item(adv.id, i.id, { removed: false });
+  const sha = new Map(Object.values(adv.extras).flatMap((x) => x.assets).map((a) => [a.id, a.sha256]));
+  const shas = (ids: string[]) => ids.map((id) => sha.get(id)).filter((s): s is string => !!s);
+  const order = place.music?.[i.state]?.order ?? [];
+  return api.music(adv.id, place.id, { state: i.state, add: shas(i.asset_ids), ...(order.length ? { order: shas(order) } : {}) });
 }
 
 // ---------- steps bar ----------
@@ -550,6 +566,8 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
     void serverSettings.get().then((c) => setDraft((d) => ({ ...c.defaults, ...changedFields(d) }))).catch(() => undefined);
   }, []);
   const [drag, setDrag] = useState(false);
+  const [usage, setUsage] = useState<Usage | null>(null);
+  useEffect(() => { void serverSettings.usage().then(setUsage, () => undefined); }, [adv?.id, adv?.planning.status]);
   const plan = adv?.plan;
   const places = plan?.places.filter((p) => !p.removed) ?? [];
   const minutes = places.reduce((s, p) => s + p.planned_minutes, 0);
@@ -566,7 +584,7 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
     <div class="intake" data-tour="prep">
       <div class="icard">
         <div class="hrow2">
-          <span class="hd5">1 · The adventure</span>
+          <span class="hd5">The adventure</span>
           {list.length > 0 && (
             <select aria-label="Open an adventure" value={adv?.id ?? ""} onChange={(e) => { const v = (e.target as HTMLSelectElement).value; v ? onPick(v) : onNew(); }}>
               {!adv && <option value="">New adventure</option>}
@@ -630,7 +648,7 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
                 ? <><button class="btn pri" onClick={onShowPlan}>Show plan ▸</button><button class="btn" onClick={onPlan}>Plan again</button></>
                 : <button class="btn pri" disabled={!adv} onClick={onPlan}>Read and plan</button>}
               <span class="muted">
-                {adv ? `One request to ${srv.planner.model}, about ${fmt(Math.round(adv.source.chars / 3.2 / 1000))}k tokens of text.${costText(adv.plan_cost)}` : "Give the adventure first."}
+                {adv ? `One request to ${srv.planner.model}, about ${fmt(Math.round(adv.source.chars / 3.2 / 1000))}k tokens of text.${costText(adv.plan_cost)}${plannerLeft(usage)}` : "Give the adventure first."}
                 {plan && " Planning again keeps your edits."}
               </span>
             </div>
@@ -640,7 +658,7 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
       </div>
 
       <div class="icard">
-        <span class="hd5">2 · The setting</span>
+        <span class="hd5">The setting</span>
         <dl class="kv">
           <dt><label for="world">Campaign or world</label></dt>
           <dd><DraftInput id="world" type="text" placeholder="e.g. Eriador" value={s.name} onCommit={(v) => setS({ name: v })} /></dd>
@@ -703,15 +721,15 @@ function Places({ plan, places, placeId, sectionId, progress, onPlace, onSection
       {places.map((p) => {
         const [h, n] = progress(p);
         return (
-          <button key={p.id} class={`pl ${p.id === placeId ? "on" : ""}`} style={{ "--mood": DEFAULT_MOODS[p.mood] }} onClick={() => onPlace(p.id)}>
+          <button key={p.id} class={`place ${p.id === placeId ? "on" : ""}`} style={{ "--mood": DEFAULT_MOODS[p.mood] }} onClick={() => onPlace(p.id)}>
             <b>{p.name}</b>
             <span>{p.planned_minutes ? `${p.planned_minutes} min` : p.optional ? "optional" : "no time given"} · {p.mood}{p.fight.planned ? " · fight" : ""}</span>
             <div class="pbar"><i style={{ width: `${n ? (100 * h) / n : 0}%` }} /></div>
-            <span>{h}/{n} local</span>
+            <span>{h}/{n} in this browser</span>
           </button>
         );
       })}
-      <button class={`pl dflt ${placeId === DEFAULTS ? "on" : ""}`} onClick={() => onPlace(DEFAULTS)}>
+      <button class={`place dflt ${placeId === DEFAULTS ? "on" : ""}`} onClick={() => onPlace(DEFAULTS)}>
         <b>Whole adventure</b><span>fallback fight and success music</span>
       </button>
       {out.length > 0 && (
@@ -788,9 +806,9 @@ function PlanColumn(props: PlanColProps) {
         {scope && scope.total > 0 && (
           <div class="meta">
             {scope.local === scope.total
-              ? <span class="mchip okchip">This place is stored locally</span>
+              ? <span class="mchip okchip">This place is ready in this browser</span>
               : <button class="mchip act" disabled={props.busy} onClick={props.onPrepare}>
-                  {scope.missing ? `Prepare only this place · ${scope.missing} to generate · ~${fmt(scope.credits)} credits` : scope.running ? "Prepare only this place · generating…" : `Store this place locally · ${scope.toStore}`}
+                  {scope.missing ? `Prepare only this place · ${scope.missing} to generate · ~${fmt(scope.credits)} credits` : scope.running ? "Prepare only this place · generating…" : `Store this place in this browser · ${scope.toStore}`}
                 </button>}
           </div>
         )}
@@ -868,7 +886,7 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, o
     const n = x?.assets.length ?? 0;
     return (
       <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LC[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) onSel(i.id); }}>
-        <span class="n">{i.label} <em>{n} track{n === 1 ? "" : "s"}</em></span>
+        <button class="n" aria-expanded={on} onClick={() => onSel(i.id)}>{i.label} <em>{n} track{n === 1 ? "" : "s"}</em></button>
         <span class={`st ${p}`}>{p === "rdy" && !isLocal(i) ? "In the library" : PILL[p]}</span>
         <span class="p">{x?.assets.map((a) => a.title).join(" · ")}</span>
         {on && (
@@ -886,7 +904,7 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, o
   }
   return (
     <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LC[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("textarea,button,select")) onSel(i.id); }}>
-      <span class="n">{i.label} {tags.map((t) => <em key={t}>{t}</em>)}</span>
+      <button class="n" aria-expanded={on} onClick={() => onSel(i.id)}>{i.label} {tags.map((t) => <em key={t}>{t}</em>)}</button>
       <button class={`st ${p}`} title={title} onClick={() => onCycle(i)}>{p === "rdy" && !isLocal(i) ? "Generated" : PILL[p]}</button>
       <span class="p">{i.prompt}</span>
       {on && (
@@ -972,7 +990,8 @@ function SourceColumn({ adv, place, section, sel, onMark }: { adv: AdventureView
         let pos = 0;
         for (const m of b.marks) {
           if (m.a > pos) parts.push(b.para.slice(pos, m.a));
-          parts.push(<mark key={m.item.id} style={{ "--mk": LC[m.item.layer] }} class={sel === m.item.id ? "act" : ""} title={m.item.label} onClick={() => onMark(m.item.id)}>{b.para.slice(m.a, m.b)}</mark>);
+          parts.push(<mark key={m.item.id} style={{ "--mk": LC[m.item.layer] }} class={sel === m.item.id ? "act" : ""} title={m.item.label} role="button" tabIndex={0} aria-pressed={sel === m.item.id} onClick={() => onMark(m.item.id)}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onMark(m.item.id); } }}>{b.para.slice(m.a, m.b)}</mark>);
           pos = m.b;
         }
         parts.push(b.para.slice(pos));

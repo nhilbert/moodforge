@@ -12,6 +12,7 @@ import "./listen.css";
 const NAME_KEY = "moodforge.listen.name";
 const VOL_KEY = "moodforge.listen.volume";
 const RETRY_MS = 10_000;
+const OLD_LINK_MS = 2 * 60_000;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const code = location.pathname.split("/").filter(Boolean)[1] ?? "";
@@ -29,6 +30,8 @@ let retry: ReturnType<typeof setTimeout> | undefined;
 let meterStop: (() => void) | undefined;
 /** Counts connection attempts: Stop, or a newer attempt, ends one that is still on its way. */
 let attempt = 0;
+/** Since when the server knows no stream for this link: too early, or the GM has made a new link. */
+let waitingSince = 0;
 
 nameEl.value = read(NAME_KEY) ?? "";
 volEl.value = read(VOL_KEY) ?? "80";
@@ -53,6 +56,8 @@ $("join").addEventListener("submit", (e) => {
   wanted = true;
   $("join").hidden = true;
   $("player").hidden = false;
+  waitingSince = 0;
+  $("stop").focus(); // the button that had the focus is gone
   void connect();
 });
 
@@ -68,6 +73,7 @@ $("stop").addEventListener("click", () => {
   void rm?.disconnect();
   $("player").hidden = true;
   $("join").hidden = false;
+  $("go").focus();
 });
 
 volEl.addEventListener("input", () => { write(VOL_KEY, volEl.value); showVolume(); });
@@ -103,7 +109,12 @@ async function connect() {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: nameEl.value.trim() }), cache: "no-store",
     });
     if (!current()) return;
-    if (r.status === 404) return later("Waiting for the GM to go online. This page keeps trying.");
+    if (r.status === 404) {
+      waitingSince ||= Date.now();
+      return later(Date.now() - waitingSince < OLD_LINK_MS ? "Waiting for the GM to go online. This page keeps trying."
+        : "Still waiting for the GM to go online. If the GM is online already, this link may be an old one: ask for the current link.");
+    }
+    waitingSince = 0;
     if (!r.ok) return later(`The server answered ${r.status}. Trying again shortly.`);
     pass = await r.json();
     if (!current()) return;

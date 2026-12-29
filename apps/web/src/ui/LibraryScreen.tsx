@@ -354,7 +354,7 @@ export function LibraryScreen({ lib, setup, srv }: {
           {counts.all} files · {counts.browser} in this browser{server ? ` · ${counts.serverOnly} only in the server library` : ""}
           {server && browserOnly.length > 0 && <> · {browserOnly.length} only in this browser <button class="lnk" disabled={!!sharing} onClick={() => void share(browserOnly)}>{sharing ?? "upload them to the server library"}</button></>}
         </span>
-        <button class={`btn pri upbtn ${upOpen ? "on" : ""}`} aria-expanded={upOpen} onClick={() => setUpOpen(!upOpen)}><Upload size={16} aria-hidden /> Upload</button>
+        <button class={`btn pri upbtn ${upOpen ? "on" : ""}`} aria-expanded={upOpen} onClick={() => setUpOpen(!upOpen)}><Upload size={16} aria-hidden /> Own files</button>
       </div>
       {upOpen && (
         <section class="lib-up">
@@ -488,7 +488,7 @@ export function LibraryScreen({ lib, setup, srv }: {
                     <button class="ib del up" aria-label={`Upload ${a.title} to the server library`} title="Upload to the server library" disabled={!!sharing} onClick={() => void share([e])}><CloudUpload size={17} aria-hidden /></button>
                   )}
                   {srv && e.server && e.local?.sha256 && !e.local.remote && !scenes.length && (
-                    <button class="ib del here" aria-label={`Remove ${a.title} from this device only`} title="Remove from this device only: the server library keeps it" onClick={() => void removeHere(e)}><MonitorX size={17} aria-hidden /></button>
+                    <button class="ib del here" aria-label={`Remove ${a.title} from this browser only`} title="Remove from this browser only: the server library keeps it" onClick={() => void removeHere(e)}><MonitorX size={17} aria-hidden /></button>
                   )}
                   <button class="ib del" aria-label={`Delete ${a.title}`} title="Delete everywhere" onClick={() => void remove(e)}><Trash2 size={17} aria-hidden /></button>
                   </>)}
@@ -544,7 +544,7 @@ export function LibraryScreen({ lib, setup, srv }: {
             </div>
           );
         })}
-        {!list.length && <p class="muted">{entries.length ? "Nothing matches these filters." : "The library is empty. Upload your own files here, build the test-tone demo in Settings, or plan an adventure on the Adventure tab."}</p>}
+        {!list.length && <p class="muted">{entries.length ? "Nothing matches these filters." : "The library is empty. Add your own files here, build the test-tone demo in Settings, or plan an adventure on the Adventure tab."}</p>}
       </div>
           {list.length > limit && <button class="btn" onClick={() => setLimit(limit + PAGE)}>Show {Math.min(PAGE, list.length - limit)} more</button>}
         </section>

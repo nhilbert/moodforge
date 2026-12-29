@@ -7,7 +7,8 @@ One game master, a self-hosted server, a laptop and a phone. Players hear it at 
 their own.
 
 - [docs/architecture.md](docs/architecture.md): parts, data flow, failures, security
-- [docs/domain-model.md](docs/domain-model.md): terms, types and rules
+- [docs/domain-model.md](docs/domain-model.md): types and rules
+- [docs/glossary.md](docs/glossary.md): the words the app uses
 - [docs/s3-setup.md](docs/s3-setup.md): storage in S3, backup and restore
 
 This repository contains code and documentation only, never generated or imported audio.
@@ -83,7 +84,7 @@ The help in the app (**?**) explains each screen. In short:
    from. Edit, remove or listen to a line, or set it to be made only on demand. Then generate what is missing, for one place
    or for all, with the estimate shown first.
 2. **Scenes**: change the scenes made from a plan, or build your own from the library, own files and generated sounds.
-3. **Live**: scene, state (normal, fight, success), mood, ambience parts, sounds and levels. Files are copied into the browser
+3. **Play**: scene, state (normal, fight, success), mood, ambience parts, sounds and levels. Files are copied into the browser
    first, so play works without a network.
 
 **Planning again** keeps your edits, the files and what you removed, and the plan before can be brought back.
@@ -92,7 +93,7 @@ The help in the app (**?**) explains each screen. In short:
 with other content is asked about. Files over 200 MB stay on the device they were added on.
 
 **Several devices** keep the scenes of an adventure, and of scenes built by hand, in step through the server. Changes from both
-sides are merged; changes made offline are sent later. The live screen holds one adventure at a time, and what it has not sent
+sides are merged; changes made offline are sent later. **Play** holds one adventure at a time, and what it has not sent
 yet goes to the server before another takes its place.
 
 **Settings** also has the monthly cap, take lengths, free space in this browser, a test-tone demo, and the adventures on the
@@ -104,8 +105,7 @@ for a hard stop. After a hard stop nothing sounds until you resume.
 
 ## Online play
 
-Players hear the session in their browser while everyone talks on Discord or another voice chat. Go online from the live
-screen, copy the link and post it; players open it and press **Listen**.
+Players hear the session in their browser while everyone talks on Discord or another voice chat. Go online from **Play**, copy the link and post it; players open it and press **Listen**.
 
 - Players hear the mix after Silence and before Main: Main is only your own volume, Silence mutes them too, and the stream has a
   level of its own.

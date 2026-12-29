@@ -58,9 +58,9 @@ try {
   await ok.waitFor();
   await new Promise((r) => setTimeout(r, 500)); // the dialog ignores a press in its first moment
   await ok.click();
-  await a.getByRole("button", { name: /^Open live screen/ }).waitFor({ timeout: 40_000 });
+  await a.getByRole("button", { name: /^Open in Play/ }).waitFor({ timeout: 40_000 });
   check("the planned sounds are made and on this device", true);
-  await a.getByRole("button", { name: /^Open live screen/ }).click();
+  await a.getByRole("button", { name: /^Open in Play/ }).click();
   await a.getByTestId("start").click();
   const playing = await until(() => a.evaluate(() => window.moodforge.ctrl.engineRef.rms("music") > -60 || window.moodforge.ctrl.engineRef.rms("ambience") > -60));
   const first = await scenesOf(a);
@@ -68,8 +68,8 @@ try {
 
   const b = await device();
   await b.getByRole("tab", { name: "Adventure" }).click();
-  await b.getByRole("button", { name: /^Store \d+ locally/ }).click();
-  await b.getByRole("button", { name: /^Open live screen/ }).click({ timeout: 30_000 });
+  await b.getByRole("button", { name: /^Store \d+ in this browser/ }).click();
+  await b.getByRole("button", { name: /^Open in Play/ }).click({ timeout: 30_000 });
   const second = await until(async () => { const s = await scenesOf(b); return s.length === first.length ? s : null; });
   check("a second device gets the same scenes and files", JSON.stringify(second) === JSON.stringify(first), second);
   // A sound put on a pad there, in the scene both show.

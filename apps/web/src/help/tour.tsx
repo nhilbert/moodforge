@@ -16,7 +16,7 @@ export const TOUR: TourStep[] = [
   {
     target: ".nav-tabs .tabs, .menu-btn",
     title: "Five tabs",
-    body: <p>Play, Adventure, Scenes, Library and Settings. Point at an icon to see its name. The tour visits each one.</p>,
+    body: <p>Play, Adventure, Scenes, Library and Settings. On a tablet or phone they are in the <b>☰</b> menu. The tour visits each one.</p>,
   },
   {
     screen: "prep",
@@ -48,18 +48,18 @@ export const TOUR: TourStep[] = [
   },
   {
     screen: "settings",
-    target: '[data-tour="demo"], [data-tour="server"]',
+    target: ['[data-tour="demo"]', '[data-tour="server"]'],
     title: "Settings: try it right away",
     body: (
       <>
-        <p><b>Build test-tone demo</b> makes three scenes of synthetic tones: the quickest way to try the live screen, without files or costs.</p>
+        <p><b>Build test-tone demo</b> makes three scenes of synthetic tones: the quickest way to try Play, without files or costs.</p>
         <p>Here too: the server connection, the budget for generation, and crossfades.</p>
       </>
     ),
   },
   {
     screen: "live",
-    target: '[data-tour="play"]',
+    target: ['.gate [data-tour="play"]', '[data-tour="play"]'],
     title: "Play: the session",
     body: (
       <>

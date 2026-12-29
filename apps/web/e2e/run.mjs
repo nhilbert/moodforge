@@ -10,6 +10,6 @@ const run = (name) => new Promise((done) => {
   p.on("close", (code) => { console.log(`\n== ${name}\n${out.trimEnd()}`); done(code === 0); });
 });
 // The two long ones each on their own, the short ones after each other: suites that measure sound need the processor.
-const lanes = [["smoke"], ["live"], ["offline", "prepare", "served"]];
+const lanes = [["smoke"], ["live"], ["offline", "prepare", "served", "ui"]];
 const ok = await Promise.all(lanes.map(async (names) => { let all = true; for (const n of names) all = (await run(n)) && all; return all; }));
 process.exit(ok.every(Boolean) ? 0 : 1);

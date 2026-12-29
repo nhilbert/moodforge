@@ -7,6 +7,7 @@ import {
 import { PAD_KEYS, STOPPED_HINT, type LiveController } from "../live/controller";
 import { padIcon } from "./icons";
 import { AmbienceCard } from "./AmbienceCard";
+import { useBack } from "./back";
 import { Meter } from "./Meter";
 import { Finder } from "./Finder";
 import { PlaceBar } from "./PlaceBar";
@@ -14,6 +15,7 @@ import { NewTakeButton } from "./NewTake";
 import { MoodGap } from "./MoodGap";
 import { Playlist } from "./Playlist";
 import { SoundsHere } from "./SoundsHere";
+import { inScene, putPad, removed } from "./undo";
 import { SilenceControl } from "./Silence";
 import { overlayOpen, typingIn } from "./keys";
 import type { NavSlot } from "./types";
@@ -45,14 +47,30 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
     else if (i === 0) document.getElementById("amb-add")?.closest(".amb")?.scrollIntoView({ block: "nearest" });
     setPage(i);
   };
+  const width = useRef(0);
   const onPagesScroll = () => {
     const el = pagesRef.current;
-    if (el && el.clientWidth) setPage(Math.round(el.scrollLeft / el.clientWidth));
+    // A scroll that only comes from a new width is no swipe (see below).
+    if (el && el.clientWidth && el.clientWidth === width.current) setPage(Math.round(el.scrollLeft / el.clientWidth));
   };
   useEffect(() => {
     const el = pagesRef.current;
     if (el && el.scrollWidth > el.clientWidth + 4) el.scrollLeft = el.clientWidth; // start on balance
   }, [c.current?.id]);
+  // Turned or resized: the page that showed stays in view.
+  const pageRef = useRef(page);
+  pageRef.current = page;
+  useEffect(() => {
+    const el = pagesRef.current;
+    if (!el) return;
+    width.current = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth !== width.current && el.scrollWidth > el.clientWidth + 4) el.scrollLeft = pageRef.current * el.clientWidth;
+      width.current = el.clientWidth;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [!!c.current]);
   useEffect(() => c.subscribe(() => force((n) => n + 1)), [c]);
 
   // Keyboard: 1-8 pads, N/F/S state, K skip, A add an ambience part, Space next scene, Esc silence.
@@ -139,8 +157,8 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
               <div class="ctr">
                 <button class="ib" onClick={() => void c.skip()} title="Skip (K): fades out, ambience bridges the gap" aria-label="Skip">{I.skip}</button>
                 <NewTakeButton c={c} adventureId={adventureId} />
-                <button class={`ib ${rated > 0 ? "rated" : ""}`} onClick={() => void c.rate(1)} aria-label="More like this" title="More like this">{I.up}</button>
-                <button class={`ib ${rated < 0 ? "rated neg" : ""}`} onClick={() => void c.rate(-1)} aria-label={rated < 0 ? "Bring this track back" : "Less like this"} title={rated < 0 ? "Set aside in this scene: press to bring it back" : "Not in this scene again (also skips)"}>{I.down}</button>
+                <button class={`ib ${rated > 0 ? "rated" : ""}`} onClick={() => void c.rate(1)} aria-label="More like this" aria-pressed={rated > 0} title="More like this">{I.up}</button>
+                <button class={`ib ${rated < 0 ? "rated neg" : ""}`} onClick={() => void c.rate(-1)} aria-label="Less like this" aria-pressed={rated < 0} title={rated < 0 ? "Set aside in this scene: press to bring it back" : "Not in this scene again (also skips)"}>{I.down}</button>
               </div>
               <div class="m">
                 {np && <span class={`badge ${np.vocals && np.vocals !== "none" ? "voice" : ""}`}>{VOCALS[np.vocals ?? "none"]}</span>}
@@ -151,9 +169,9 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
               <SeekBar position={t.position} duration={t.duration} title={np?.title} onSeek={(f) => c.seek(f)} />
             </div>
           </section>
-          <div class="seg">
+          <div class="seg" role="group" aria-label="State of play">
             {STATES.map((st) => (
-              <button key={st} class={`${st} ${s.state === st ? "on" : ""}`} onClick={() => void c.setState(st)}>{st[0].toUpperCase() + st.slice(1)}</button>
+              <button key={st} aria-pressed={s.state === st} class={`${st} ${s.state === st ? "on" : ""}`} onClick={() => void c.setState(st)}>{st[0].toUpperCase() + st.slice(1)}</button>
             ))}
           </div>
           <div class="ret">
@@ -247,13 +265,13 @@ function Mixer({ c, levels }: { c: LiveController; levels: Weights }) {
   return (
     <div class="card fill">
       <div class="sub"><span>Balance</span>
-        <span class="mode">
-          <button class={s.mode === "tri" ? "on" : ""} onClick={() => c.setMode("tri")}>Triangle</button>
-          <button class={s.mode === "xf" ? "on" : ""} onClick={() => c.setMode("xf")}>Slider</button>
+        <span class="mode" role="group" aria-label="Show the balance as">
+          <button aria-pressed={s.mode === "tri"} class={s.mode === "tri" ? "on" : ""} onClick={() => c.setMode("tri")}>Triangle</button>
+          <button aria-pressed={s.mode === "xf"} class={s.mode === "xf" ? "on" : ""} onClick={() => c.setMode("xf")}>Slider</button>
         </span>
       </div>
       {s.mode === "tri" ? (
-        <svg class="tri" id="tri" ref={ref} viewBox="0 0 320 300" role="slider" aria-label="Balance of music, ambience and sounds" tabindex={0}
+        <svg class="tri" id="tri" ref={ref} viewBox="0 0 320 300" role="slider" aria-label="Balance of music, ambience and sounds" tabindex={0} aria-valuemin={0} aria-valuemax={100} aria-valuenow={levels[0]}
           aria-valuetext={`Music ${levels[0]}, ambience ${levels[1]}, sounds ${levels[2]}`}
           onPointerDown={(ev) => {
             const pre = (ev.target as SVGElement).dataset?.pre;
@@ -293,7 +311,7 @@ function Mixer({ c, levels }: { c: LiveController; levels: Weights }) {
       {s.mode === "tri" && (
         <div class="read">
           {names.map(([n, col], i) => (
-            <div key={n} style={{ "--lc": col }}>{n}<b>{levels[i]}</b><div class="bar"><i style={{ width: `${levels[i]}%` }} /></div></div>
+            <div key={n} style={{ "--lc": col }}>{n}<b>{levels[i]}</b><div class="lvl"><i style={{ width: `${levels[i]}%` }} /></div></div>
           ))}
         </div>
       )}
@@ -334,7 +352,7 @@ function Sounds({ c, adventureId, editing }: { c: LiveController; adventureId?: 
             return (
               <button key={pos} class={`pad empty ${drag ? "drop" : ""}`} disabled={!editing} {...dropProps}
                 onClick={() => editing && setReplacing(replacing === pos ? null : pos)}>
-                <span class="pi" /><span class="pl">{editing ? (replacing === pos ? "choose below" : "+ add here") : "empty"}</span>{k ? <kbd>{k}</kbd> : null}
+                <span class="pi" /><span class="padl">{editing ? (replacing === pos ? "choose below" : "+ add here") : "empty"}</span>{k ? <kbd>{k}</kbd> : null}
               </button>
             );
           }
@@ -344,12 +362,12 @@ function Sounds({ c, adventureId, editing }: { c: LiveController; adventureId?: 
             <div key={pos} class={`pad edit ${replacing === pos ? "rep" : ""} ${drag === pos ? "dragging" : ""}`} draggable
               onDragStart={(e) => { setDrag(pos); e.dataTransfer?.setData("text/plain", String(pos)); }} onDragEnd={() => setDrag(null)} {...dropProps}>
               <span class="pi" aria-hidden="true"><Ico size={20} strokeWidth={1.75} /></span>
-              <span class="pl" title={p.label}>{p.label}</span>
+              <span class="padl" title={p.label}>{p.label}</span>
               <span class="pctl">
                 <button class="ib sm" disabled={pos === 1} onClick={() => void c.movePad(pos, pos - 1)} aria-label={`Move ${p.label} up`} title="Move up">↑</button>
                 <button class="ib sm" disabled={pos === n} onClick={() => void c.movePad(pos, pos + 1)} aria-label={`Move ${p.label} down`} title="Move down">↓</button>
-                <button class={`ib sm ${replacing === pos ? "on" : ""}`} onClick={() => setReplacing(replacing === pos ? null : pos)} aria-label={`Replace ${p.label}`} title="Replace">⇄</button>
-                <button class="ib sm del" onClick={() => { setReplacing(null); void c.removePad(pos); }} aria-label={`Remove ${p.label}`} title="Remove">✕</button>
+                <button class={`ib sm ${replacing === pos ? "on" : ""}`} onClick={() => setReplacing(replacing === pos ? null : pos)} aria-label={`Replace ${p.label}`} aria-pressed={replacing === pos} title="Replace">⇄</button>
+                <button class="ib sm del" onClick={() => { setReplacing(null); const pad = { ...p, key: pos }, scene = c.s.sceneId; void c.removePad(pos); if (scene) removed(`Removed “${p.label}”`, () => inScene(scene, (s) => putPad(s, pad))); }} aria-label={`Remove ${p.label}`} title="Remove">✕</button>
               </span>
               {k ? <kbd>{k}</kbd> : null}
             </div>
@@ -392,7 +410,7 @@ function PadButton({ label, icon, k, hit, onClick }: { label: string; icon?: str
   const Ico = padIcon(label, icon);
   return (
     <button class={`pad ${hit ? "hit" : ""}`} onClick={onClick} title={k ? `${label} (key ${k})` : label}>
-      <span class="pi"><Ico size={22} strokeWidth={1.75} aria-hidden /></span><span class="pl">{label}</span>{k ? <kbd>{k}</kbd> : null}
+      <span class="pi"><Ico size={22} strokeWidth={1.75} aria-hidden /></span><span class="padl">{label}</span>{k ? <kbd>{k}</kbd> : null}
     </button>
   );
 }
@@ -427,6 +445,7 @@ function MoodSeg({ c, open, setOpen }: { c: LiveController; open: boolean; setOp
     return () => { document.removeEventListener("keydown", key); document.removeEventListener("pointerdown", down, true); };
   }, [open]);
   useEffect(() => setOpen(false), [c.s.sceneId]);
+  useBack(open, () => setOpen(false));
 
   // Widths come from a hidden copy of the row with every mood in it, measured again when the row's
   // width changes (window, rotation) and once the fonts are in.

@@ -146,7 +146,7 @@ export function SettingsScreen({ lib, setup, persisted, stopSync, sync, ctrl, le
           <dd>
             <input id="srv-url" type="url" placeholder={`same as this page (${location.origin})`} value={url}
               onInput={(e) => setUrl((e.target as HTMLInputElement).value)} />
-            <span class="hint">Leave empty when the server also serves this app (moodforge.nhilbert.de, or npm run dev with npm run server).</span>
+            <span class="hint">Leave empty when the server also serves this app.</span>
           </dd>
           <dt><label for="srv-tok">Token</label></dt>
           <dd>
@@ -225,8 +225,8 @@ export function SettingsScreen({ lib, setup, persisted, stopSync, sync, ctrl, le
             {usage.planner && (
               <>
                 <dt>Planner (Claude)</dt>
-                <dd>about <b>${usage.planner.spent_usd.toFixed(2)}</b> in {usage.month}
-                  {usage.planner.cap_usd ? ` of $${usage.planner.cap_usd} (the server's limit)` : <span class="hint"> · no limit; set PLANNER_BUDGET_USD_MONTH on the server</span>}</dd>
+                <dd><span>about <b>${usage.planner.spent_usd.toFixed(2)}</b> in {usage.month}
+                  {usage.planner.cap_usd ? ` of $${usage.planner.cap_usd} (the server's limit)` : <span class="hint"> · no limit; set PLANNER_BUDGET_USD_MONTH on the server</span>}</span></dd>
               </>
             )}
           </dl>
@@ -276,7 +276,7 @@ export function SettingsScreen({ lib, setup, persisted, stopSync, sync, ctrl, le
 
       <section class="card">
         <h2>Crossfades</h2>
-        <p class="hint">How long music overlaps when the live screen changes it. Longer is smoother; the next track starts that long before the current one's sound ends. Stored in this browser; applies at once.</p>
+        <p class="hint">How long music overlaps when Play changes it. Longer is smoother; the next track starts that long before the current one's sound ends. Stored in this browser; applies at once.</p>
         <dl class="form">
           {([["track", "Track to track", "When one track ends and the next begins, after Skip and for a new take."],
              ["state", "State change", "Normal, Fight and Success; the fight opener still starts at once."]] as const).map(([k, label, note]) => {
@@ -311,7 +311,7 @@ export function SettingsScreen({ lib, setup, persisted, stopSync, sync, ctrl, le
           <dt>Kept safe</dt>
           <dd><Dot ok={!!persisted} warn={!persisted} />{persisted === null ? "unknown" : persisted ? "yes, the browser will not delete these files on its own" : "no: the browser may delete files when the disk runs low. Bookmarking or installing the app usually helps."}</dd>
           <dt>Test material</dt>
-          <dd class="inl"><button class="btn" data-tour="demo" onClick={() => void demo()} disabled={!!busy}>Build test-tone demo</button><span class="hint">{busy ?? "Three scenes of synthetic tones, to try the live screen without any files."}</span></dd>
+          <dd class="inl"><button class="btn" data-tour="demo" onClick={() => void demo()} disabled={!!busy}>Build test-tone demo</button><span class="hint">{busy ?? "Three scenes of synthetic tones, to try Play without any files."}</span></dd>
         </dl>
         <div class="danger">
           <button class="btn del" onClick={() => void clear()} disabled={!!busy}>Delete everything in this browser</button>
@@ -330,7 +330,7 @@ function ConnState({ c }: { c: Conn }) {
   if (c.state === "idle" || c.state === "checking") return c.state === "idle" ? null : <span class="hint">Checking…</span>;
   if (c.state === "ok")
     return <span class="ok-text"><Dot ok />Connected{c.h?.auth ? " with token" : ""}</span>;
-  return <span class="err-text" role="alert"><Dot ok={false} />{c.msg}{c.state === "offline" ? " Is the server running (npm run server), and is the address right?" : ""}</span>;
+  return <span class="err-text" role="alert"><Dot ok={false} />{c.msg}{c.state === "offline" ? " Is the server running, and is the address right?" : ""}</span>;
 }
 
 /** One music length, typed as m:ss or seconds; saved when it changes and is in range. */

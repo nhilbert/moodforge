@@ -59,7 +59,7 @@ async function playing() {
   await page.getByRole("tab", { name: "Play" }).click();
   const counted = page.getByTestId("sounds-here");
   await counted.waitFor({ timeout: 5000 }).catch(() => undefined);
-  check("before the start: every sound is on this device", /^All \d+ sounds are on this device/.test(await counted.textContent().catch(() => "")), await counted.textContent().catch(() => "nothing shown"));
+  check("before the start: every sound is in this browser", /^All \d+ sounds are in this browser/.test(await counted.textContent().catch(() => "")), await counted.textContent().catch(() => "nothing shown"));
   await page.getByTestId("start").click();
   await sleep(5000);
   let r = await rms();

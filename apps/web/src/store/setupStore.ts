@@ -1,5 +1,5 @@
 // The scenes stored in this browser: the one place that writes them. The screens, the live screen,
-// the sync and "Open live screen" all go through `update`, which reads, changes and writes in one
+// the sync and "Open in Play" all go through `update`, which reads, changes and writes in one
 // step. Before 2026-12 each of them read the scenes, changed its copy and wrote that back, so of two
 // changes at the same time (an edit while a sync ran, two generated sounds at once) one was lost.
 

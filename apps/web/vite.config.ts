@@ -10,7 +10,7 @@ const server = process.env.MOODFORGE_SERVER ?? "http://127.0.0.1:8787";
 const NAVIGATION_WAIT_MS = 3000;
 
 /** Files in public/ that the offline copy needs as well. */
-const PUBLIC_FILES = ["manifest.webmanifest", "icon.svg"];
+const PUBLIC_FILES = ["manifest.webmanifest", "icon.svg", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
 
 /**
  * Offline start (docs/architecture.md: the app runs at the table without network). The build writes

@@ -1,5 +1,6 @@
 import { render, type JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import "./ui/tokens.css";
 import "./ui/style.css";
 import { Library } from "./store/library";
 import * as db from "./store/db";
@@ -18,6 +19,7 @@ import { Nav, type Screen } from "./ui/Nav";
 import "./ui/prep.css";
 import "./ui/app.css";
 import "./ui/starlight.css";
+import "./ui/screens.css";
 import { encodeWav } from "./audio/testtones";
 import { ConfirmHost } from "./ui/Confirm";
 import { Boundary, DbNotice, StartFailed, Unexpected } from "./ui/Failure";
@@ -31,6 +33,9 @@ import { pageFor } from "./help/pages";
 import { TOUR } from "./help/tour";
 import { online } from "./live/online";
 import { overlayOpen, typingIn } from "./ui/keys";
+import { back } from "./ui/back";
+import { Session } from "./ui/session";
+import { UndoHost } from "./ui/undo";
 import { checkServer, fetchLibraryFile, onServerState, serverHealth, serverState, type Health } from "./store/server";
 import { SceneSync, type SyncStatus } from "./store/sceneSync";
 import type { Leave, NavSlot } from "./ui/types";
@@ -131,6 +136,12 @@ function App() {
   }, []);
   const screenRef = useRef<Screen>(screen);
   screenRef.current = screen;
+  // Back returns to the tab before (ui/back.ts). The tour goes through the tabs on its own: that is no way of the GM's.
+  const ready = !!setup;
+  useEffect(() => {
+    if (ready) back.start(screenRef.current, (s) => { if (s === "live") void ctrl.reloadAmbience(); setScreen(s as Screen); });
+  }, [ready]);
+  useEffect(() => { if (ready && !tourFrom) back.at(screen); }, [ready, screen, tourFrom]);
   // The server state in the top bar: every call to the server tells (store/server.ts); asked for whenever a screen opens.
   useEffect(() => {
     let was = serverState();
@@ -143,6 +154,7 @@ function App() {
     });
   }, []);
   useEffect(() => { void checkServer(); }, [screen]);
+  useEffect(() => { document.title = `${TAB_NAME[screen]} · moodforge`; }, [screen]);
 
   if (failed && !setup) return <StartFailed err={failed} onRetry={() => void start()} />;
   if (!setup) return null;
@@ -180,6 +192,9 @@ function App() {
   return <><Boundary key={screen} c={ctrl} around={(page) => <>{nav()}{page}</>}><View view={view} /></Boundary>{tour}<LiveToast c={ctrl} live={screen === "live"} /><OnlineLost /></>;
 }
 
+/** For the browser's tab, its history and screen readers. */
+const TAB_NAME: Record<Screen, string> = { live: "Play", prep: "Adventure", setup: "Scenes", library: "Library", settings: "Settings", help: "Help" };
+
 /** What a tab shows, as a component of its own, so that what goes wrong in drawing it is caught around it. */
 const View = ({ view }: { view: () => JSX.Element }) => view();
 
@@ -205,7 +220,7 @@ function UpdateNotice() {
   );
 }
 
-render(<><Boundary c={ctrl}><App /></Boundary><UpdateNotice /><DbNotice /><Unexpected /><ConfirmHost /></>, document.getElementById("app")!);
+render(<Session.Provider value={ctrl}><Boundary c={ctrl}><App /></Boundary><UpdateNotice /><DbNotice /><Unexpected /><UndoHost /><ConfirmHost /></Session.Provider>, document.getElementById("app")!);
 
 // Keeps a copy of the app for starting without network (built app only; sw.js is made by the build).
 // sw.js changes with every build. The browser looks for a new one when the page is opened; an open
