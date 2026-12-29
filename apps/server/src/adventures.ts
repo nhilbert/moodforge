@@ -394,7 +394,7 @@ export class AdventureService {
       if (r.setting.reuse_library) this.matchLibrary(r);
       r.planning = { status: "idle" };
       this.save(r);
-      this.log(`planned ${r.name}: ${r.plan.places.length} places${res.usage?.usd != null ? `, about $${res.usage.usd}` : ""}`);
+      this.log(`planned ${r.name}: ${r.plan.places.filter((p) => !p.removed).length} places${res.usage?.usd != null ? `, about $${res.usage.usd}` : ""}`);
     } catch (err) {
       const r = this.db.adventure(id);
       if (!r) return;
