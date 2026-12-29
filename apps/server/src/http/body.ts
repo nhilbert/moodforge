@@ -10,17 +10,21 @@ export function json<T>(res: ServerResponse, status: number, body: T) {
   res.end(s);
 }
 
+/**
+ * Reads the request's body, at most `limit` bytes. One that is too large is refused at once, from the
+ * length it announces, or when it passes the limit. The connection stays open and the rest is read and
+ * dropped (Node does that for a request nobody listens to any more): cut off in the middle of sending,
+ * a browser never sees the answer and takes the server to be away.
+ */
 export function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+  const tooLarge = () => new HttpError(413, `The file is too large (limit ${Math.round(limit / 1024 / 1024)} MB).`);
+  if (Number(req.headers["content-length"]) > limit) return Promise.reject(tooLarge());
   return new Promise((res, rej) => {
-    const chunks: Buffer[] = [];
+    let chunks: Buffer[] = [];
     let n = 0;
     req.on("data", (c: Buffer) => {
       n += c.length;
-      if (n > limit) {
-        rej(new HttpError(413, `The file is too large (limit ${Math.round(limit / 1024 / 1024)} MB).`));
-        req.destroy();
-        return;
-      }
+      if (n > limit) { chunks = []; return rej(tooLarge()); }
       chunks.push(c);
     });
     req.on("end", () => res(Buffer.concat(chunks)));

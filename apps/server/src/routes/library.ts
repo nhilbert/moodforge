@@ -9,6 +9,7 @@ import { json, readBody, readJson } from "../http/body";
 import { HttpError, need } from "../http/errors";
 import { assetPatch, KINDS, parseMusicPrompt, VOCALS } from "../http/parse";
 import type { ApiDeps, Route } from "../http/routes";
+import { audioFormat } from "../store/types";
 
 /** Where to fetch a file, for an hour. */
 function link(d: ApiDeps, a: Asset): AssetLink {
@@ -34,8 +35,11 @@ export const libraryRoutes: Route[] = [
     const kind = q.get("kind") as AssetKind;
     if (!KINDS.includes(kind)) throw new HttpError(400, `kind must be one of ${KINDS.join(", ")}`);
     const name = q.get("filename") ?? "";
-    const format = (q.get("format") || extname(name).slice(1) || (req.headers["content-type"] ?? "").split("/")[1] || "").toLowerCase();
-    if (!format) throw new HttpError(400, "format unknown: pass ?format= or ?filename=");
+    // The first that names an audio format: a file called "Night at sea" or "take.final" may still say what it is.
+    const said = [q.get("format") ?? "", extname(name), (req.headers["content-type"] ?? "").split("/")[1] ?? ""];
+    if (!said.some(Boolean)) throw new HttpError(400, "format unknown: pass ?format= or ?filename=");
+    const format = said.map(audioFormat).find(Boolean);
+    if (!format) throw new HttpError(422, `The library takes audio files only (mp3, wav, ogg, opus, flac, m4a, aac, webm, aiff), not “${said.find(Boolean)}”.`);
     const body = await readBody(req, MAX_UPLOAD);
     if (!body.length) throw new HttpError(400, "empty body");
     const vocals = q.get("vocals") as Vocals | null;

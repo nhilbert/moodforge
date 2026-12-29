@@ -7,6 +7,7 @@ import { InvalidUpload } from "../extract";
 import { BudgetError } from "../generation";
 import { LiveOff, NotLive } from "../live";
 import { PlannerBudgetError } from "../planner/budget";
+import { PlannerError } from "../planner/types";
 import { SettingsError } from "../settings";
 import { StorageError } from "../store/types";
 
@@ -26,6 +27,7 @@ export function describeError(e: unknown): { status: number; body: ApiErrorBody 
   if (e instanceof PlannerBudgetError) return { status: 402, body: { error: e.message, code: "budget" } };
   if (e instanceof NotFound) return { status: 404, body: { error: e.message, code: "not_found" } };
   if (e instanceof InvalidUpload) return { status: 422, body: { error: e.message, code: "invalid_file" } };
+  if (e instanceof PlannerError) return { status: 502, body: { error: e.message, code: "planner" } };
   if (e instanceof KeyReused) return { status: 409, body: { error: e.message, code: "conflict" } };
   if (e instanceof Conflict) return { status: 409, body: { error: e.message, code: "conflict" } };
   if (e instanceof NotLive) return { status: 404, body: { error: e.message, code: "not_found" } };

@@ -5,7 +5,7 @@ import type { Db } from "./db";
 import { Conflict } from "./errors";
 import type { LibraryService } from "./library";
 import type { PlannerBudget } from "./planner/budget";
-import { PlannerError, type LlmPlanner, type MoodItem, type MoodResult, type MusicPromptInput } from "./planner/types";
+import type { LlmPlanner, MoodItem, MoodResult, MusicPromptInput } from "./planner/types";
 
 export class MusicService {
   /** Ends the calls that run when the server stops. */
@@ -26,9 +26,6 @@ export class MusicService {
     const release = this.budget.reserve(0, this.planner.smallCallUsd ?? 0);
     try {
       return await this.planner.musicPrompt(input, AbortSignal.any([this.closing.signal, AbortSignal.timeout(60_000)]));
-    } catch (e) {
-      if (e instanceof PlannerError) throw new Conflict(e.message);
-      throw e;
     } finally {
       release();
     }
@@ -42,9 +39,6 @@ export class MusicService {
     const release = this.budget.reserve(0, most);
     try {
       return await this.planner.musicMoods(items, AbortSignal.any([this.closing.signal, AbortSignal.timeout(5 * 60_000)]), () => this.budget.refusal(0, most));
-    } catch (e) {
-      if (e instanceof PlannerError) throw new Conflict(e.message);
-      throw e;
     } finally {
       release();
     }

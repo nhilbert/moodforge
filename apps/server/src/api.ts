@@ -31,7 +31,8 @@ export function createApi(d: ApiDeps): Server {
 }
 
 async function handle(d: ApiDeps, req: IncomingMessage, res: ServerResponse) {
-  const url = new URL(req.url ?? "/", "http://x");
+  const url = URL.canParse(req.url ?? "/", "http://x") ? new URL(req.url ?? "/", "http://x") : undefined;
+  if (!url) throw new HttpError(400, "invalid address");
   const path = url.pathname;
   const m = req.method ?? "GET";
 

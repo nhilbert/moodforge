@@ -14,6 +14,8 @@ export const MAX_ADVENTURE = 50 * 1024 * 1024;
 /** Machine-readable reason in every error answer, so the app can offer the right way out. */
 export type ApiErrorCode =
   | "bad_request" | "auth" | "budget" | "not_found" | "conflict" | "invalid_file" | "too_large"
+  /** The planner's model (Anthropic) failed or refused. */
+  | "planner"
   | "generator_off" | "live_off" | "storage" | "internal";
 
 export interface ApiErrorBody {
