@@ -3,7 +3,7 @@ import {
   layerGain, gainToDisplay, LAYER_RANGE_DB,
   TRIANGLE, toPoint, toWeights, levels, faderToGain,
   pickNext, nextInSequence, moodFit, placeWithin, moveItem, openingMood, moodsInRow, assetTitle, freeAssetTitle, isDescriptionTitle, mergeScenes, emptyHistory, rating, score, waitCounts,
-  nextSpotDelay, nextTake, everyText, newId,
+  nextSpotDelay, takeOrder, everyText, newId,
 } from "../src";
 
 const seq = (...xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
@@ -364,8 +364,11 @@ describe("ambience helpers", () => {
     expect(nextSpotDelay([4, 12], () => 1)).toBe(12);
   });
   it("next take avoids the previous one", () => {
-    expect(nextTake(["a", "b"], "a", seq(0, 0.9))).toBe("b");
-    expect(nextTake(["a"], "a")).toBe("a");
+    expect(takeOrder(["a", "b"], "a", undefined, seq(0, 0.9))).toEqual(["b", "a"]);
+    expect(takeOrder(["a"], "a")).toEqual(["a"]);
+  });
+  it("tries takes that are in memory before those still to be loaded, the previous one last", () => {
+    for (const r of [0, 0.5, 0.99]) expect(takeOrder(["a", "b", "c"], "a", (id) => id !== "b", () => r)).toEqual(["c", "b", "a"]);
   });
   it("formats intervals", () => {
     expect(everyText([4, 12])).toBe("every 4–12 s");
