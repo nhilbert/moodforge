@@ -5,6 +5,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
+import { useBack } from "./back";
 import type { Screen } from "./Nav";
 
 export interface TourStep {
@@ -44,6 +45,8 @@ export function Tour({ steps, onNav, onClose }: { steps: TourStep[]; onNav: (s: 
   const last = i === steps.length - 1;
 
   const close = () => { markSeen(); onClose(); };
+  // The tour changes the tabs on its own; Back ends it.
+  useBack(true, close);
   const next = () => (last ? close() : setI(i + 1));
   const back = () => setI(Math.max(0, i - 1));
 

@@ -7,6 +7,7 @@ import {
 import { PAD_KEYS, STOPPED_HINT, type LiveController } from "../live/controller";
 import { padIcon } from "./icons";
 import { AmbienceCard } from "./AmbienceCard";
+import { useBack } from "./back";
 import { Meter } from "./Meter";
 import { Finder } from "./Finder";
 import { PlaceBar } from "./PlaceBar";
@@ -427,6 +428,7 @@ function MoodSeg({ c, open, setOpen }: { c: LiveController; open: boolean; setOp
     return () => { document.removeEventListener("keydown", key); document.removeEventListener("pointerdown", down, true); };
   }, [open]);
   useEffect(() => setOpen(false), [c.s.sceneId]);
+  useBack(open, () => setOpen(false));
 
   // Widths come from a hidden copy of the row with every mood in it, measured again when the row's
   // width changes (window, rotation) and once the fonts are in.

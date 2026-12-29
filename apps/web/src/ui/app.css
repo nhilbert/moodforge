@@ -317,7 +317,7 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .ic.online .count{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-pill);background:var(--accent);color:var(--b-bg);font-size:.68rem;font-weight:800;display:grid;place-items:center;line-height:1}
 .ic.online.st-on{color:var(--accent);border-color:var(--accent);box-shadow:var(--glow)}
 .ic.online.st-connecting,.ic.online.st-reconnecting,.ic.online.st-elsewhere{color:var(--busy);border-color:color-mix(in oklab,var(--busy) 60%,var(--b-line))}
-.online-sheet{gap:10px;padding-bottom:22px}
+.online-sheet .sheet-box{gap:10px;padding-bottom:22px}
 .online-sheet p{margin:0 4px}
 .online-link{display:flex;gap:8px;margin:0 4px}
 .online-link input{flex:1;min-width:0;font:inherit;font-size:.9rem;padding:8px 12px;border:1px solid var(--b-line);border-radius:var(--r-pill);background:var(--b-sunk);color:var(--b-fg)}

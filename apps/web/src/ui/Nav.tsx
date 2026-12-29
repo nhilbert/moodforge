@@ -7,6 +7,7 @@ import type { ComponentChildren } from "preact";
 import { CircleQuestionMark, Library as LibraryIcon, Map as MapIcon, Play, ScrollText, Settings } from "lucide-preact";
 import { serverState, type Health } from "../store/server";
 import type { SyncStatus } from "../store/sceneSync";
+import { useBack } from "./back";
 
 export type Screen = "live" | "prep" | "setup" | "library" | "settings" | "help";
 
@@ -37,6 +38,8 @@ export function Nav({ screen, title, sub, srv, sync, onNav, children }: {
     document.addEventListener("keydown", k);
     return () => { document.removeEventListener("click", h); document.removeEventListener("keydown", k); };
   }, [menu]);
+
+  useBack(menu, () => setMenu(false));
 
   const state = srv === undefined ? ["s-warn", "Checking server…"] : srv === null ? serverState() === "auth" ? ["s-bad", "Server refuses the token"] : serverState() === "signin" ? ["s-bad", "Sign-in expired: reload the page"] : ["s-bad", "Server offline"] : ["s-ok", "Server connected"];
   const go = (s: Screen) => { setMenu(false); onNav(s); };

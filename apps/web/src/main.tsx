@@ -32,6 +32,8 @@ import { pageFor } from "./help/pages";
 import { TOUR } from "./help/tour";
 import { online } from "./live/online";
 import { overlayOpen, typingIn } from "./ui/keys";
+import { back } from "./ui/back";
+import { Session } from "./ui/session";
 import { checkServer, fetchLibraryFile, onServerState, serverHealth, serverState, type Health } from "./store/server";
 import { SceneSync, type SyncStatus } from "./store/sceneSync";
 import type { Leave, NavSlot } from "./ui/types";
@@ -132,6 +134,12 @@ function App() {
   }, []);
   const screenRef = useRef<Screen>(screen);
   screenRef.current = screen;
+  // Back returns to the tab before (ui/back.ts). The tour goes through the tabs on its own: that is no way of the GM's.
+  const ready = !!setup;
+  useEffect(() => {
+    if (ready) back.start(screenRef.current, (s) => { if (s === "live") void ctrl.reloadAmbience(); setScreen(s as Screen); });
+  }, [ready]);
+  useEffect(() => { if (ready && !tourFrom) back.at(screen); }, [ready, screen, tourFrom]);
   // The server state in the top bar: every call to the server tells (store/server.ts); asked for whenever a screen opens.
   useEffect(() => {
     let was = serverState();
@@ -206,7 +214,7 @@ function UpdateNotice() {
   );
 }
 
-render(<><Boundary c={ctrl}><App /></Boundary><UpdateNotice /><DbNotice /><Unexpected /><ConfirmHost /></>, document.getElementById("app")!);
+render(<Session.Provider value={ctrl}><Boundary c={ctrl}><App /></Boundary><UpdateNotice /><DbNotice /><Unexpected /><ConfirmHost /></Session.Provider>, document.getElementById("app")!);
 
 // Keeps a copy of the app for starting without network (built app only; sw.js is made by the build).
 // sw.js changes with every build. The browser looks for a new one when the page is opened; an open

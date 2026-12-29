@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { everyText, type AmbienceElement, type Scene } from "@moodforge/domain";
 import type { LiveController } from "../live/controller";
+import { useBack } from "./back";
 import { Finder } from "./Finder";
 
 export function AmbienceCard({ c, adventureId, searchId }: { c: LiveController; adventureId?: string; searchId: string }) {
@@ -64,6 +65,7 @@ function BackgroundMenu({ c, sc, close }: { c: LiveController; sc: Scene; close:
     document.addEventListener("keydown", k);
     return () => { document.removeEventListener("click", h); document.removeEventListener("keydown", k); };
   }, []);
+  useBack(true, close);
   const routes = new Set(sc.routes ?? []);
   const groups: [string, Scene[]][] = [
     ["This place", [sc]],

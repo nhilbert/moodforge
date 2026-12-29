@@ -1,10 +1,11 @@
 // The colours in ui/tokens.css, checked by calculation: text on its ground needs a contrast of 4.5 to 1
 // (WCAG AA), dots and frames that carry a meaning 3 to 1. The pairs are the ones the stylesheets use.
+// @ts-expect-error The web app is type-checked without Node's types; the tests run in Node.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_MOODS } from "@moodforge/domain";
 
-const css = readFileSync(new URL("../src/ui/tokens.css", import.meta.url), "utf8").replace(/\/\*[^]*?\*\//g, "");
+const css = (readFileSync(new URL("../src/ui/tokens.css", import.meta.url), "utf8") as string).replace(/\/\*[^]*?\*\//g, "");
 const block = (from: number) => css.slice(css.indexOf("{", from) + 1, css.indexOf("}", from));
 const tokens = (body: string) => Object.fromEntries([...body.matchAll(/(--[\w-]+)\s*:\s*((?:"[^"]*"|[^;"])+)/g)].map((m) => [m[1], m[2].trim()]));
 const light = tokens(block(css.indexOf(":root{")));

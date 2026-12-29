@@ -20,7 +20,7 @@
 .vB .sub{text-transform:none;letter-spacing:0;font-weight:600;color:var(--b-fg)}
 .side-h{display:flex;padding:16px 18px 0}
 .page .card h2{font-size:1.3rem;margin-bottom:10px}
-.hd5,.sect>h3,.sbody h5,.amb-menu h6,.pb-sheet h6{font-family:var(--serif);font-style:italic;font-weight:600;font-size:1.05rem;letter-spacing:.01em;text-transform:none}
+.hd5,.sect>h3,.sbody h5,.amb-menu h6,.sheet-box h6{font-family:var(--serif);font-style:italic;font-weight:600;font-size:1.05rem;letter-spacing:.01em;text-transform:none}
 .hero h2,.page h1,.phead h2,.icard h3,.gate h3,.dt h4,.sempty .phead h2,.pv-empty h2,.ask-box h2{font-family:var(--serif);font-style:italic;font-weight:600;letter-spacing:0}
 .hero h2{font-size:clamp(2rem,3vw,2.8rem);line-height:1}
 .page h1,.phead h2{font-size:2.3rem}

@@ -6,6 +6,7 @@
 import { useEffect, useState } from "preact/hooks";
 import { RadioTower } from "lucide-preact";
 import { online } from "../live/online";
+import { Sheet } from "./Sheet";
 
 export function OnlineControl({ always = false }: { /** Live screen: also while offline. */ always?: boolean }) {
   const [, force] = useState(0);
@@ -59,11 +60,6 @@ function OnlineSheet({ close }: { close: () => void }) {
   const [copied, setCopied] = useState(false);
   const [newAsk, setNewAsk] = useState(false);
   useEffect(() => online.subscribe(() => force((n) => n + 1)), []);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
-    document.addEventListener("keydown", k);
-    return () => document.removeEventListener("keydown", k);
-  }, []);
   const o = online;
   const copy = async () => {
     if (!o.link) return;
@@ -72,62 +68,58 @@ function OnlineSheet({ close }: { close: () => void }) {
   const live = o.state === "on" || o.state === "reconnecting";
 
   return (
-    <div class="pb-sheet-bg" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div class="pb-sheet online-sheet" role="dialog" aria-label="Online play">
-        <div class="pb-sheet-h"><b>Online play</b><button aria-label="Close" onClick={close}>✕</button></div>
+    <Sheet label="Online play" title="Online play" class="online-sheet" onClose={close}>
+      {o.state === "lost" && (
+        <p class="muted">The connection to the stream server was lost, so players hear nothing. This page keeps trying to
+          reconnect; their pages come back by themselves once it does.</p>
+      )}
+      {!live && o.state !== "elsewhere" && o.state !== "lost" && (
+        <p class="muted">Players open a link in their browser and hear what you hear, while you all talk on Discord.
+          {o.link ? " The link stays the one you gave them last time." : ""}</p>
+      )}
+      {o.state === "elsewhere" && (
+        <p class="muted">The link is live, but this device is not sending: another device is, or this page was reloaded.
+          Sending from here takes over.</p>
+      )}
 
-        {o.state === "lost" && (
-          <p class="muted">The connection to the stream server was lost, so players hear nothing. This page keeps trying to
-            reconnect; their pages come back by themselves once it does.</p>
-        )}
-        {!live && o.state !== "elsewhere" && o.state !== "lost" && (
-          <p class="muted">Players open a link in their browser and hear what you hear, while you all talk on Discord.
-            {o.link ? " The link stays the one you gave them last time." : ""}</p>
-        )}
-        {o.state === "elsewhere" && (
-          <p class="muted">The link is live, but this device is not sending: another device is, or this page was reloaded.
-            Sending from here takes over.</p>
-        )}
-
-        {o.link && (
-          <div class="online-link">
-            <input type="text" readOnly value={o.link} aria-label="Link for the players" onFocus={(e) => (e.target as HTMLInputElement).select()} />
-            <button class="btn" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
-          </div>
-        )}
-
-        {live && (
-          <>
-            <p class="online-st" role="status">
-              <span class={`dot ${o.state === "on" && o.sending ? "ok" : "warn"}`} />
-              {o.state === "reconnecting" ? "Connection dropped, getting it back…"
-                : !o.sending ? "Online. The players hear the session once you press Start session."
-                : o.players.length === 0 ? "Sending. Nobody is listening yet."
-                : `Sending to ${o.players.length}: ${o.players.map((p) => p.name).join(", ")}`}
-            </p>
-            <label class="online-level"><b>Players' volume</b>
-              <input type="range" min="0" max="100" value={Math.round(o.level * 100)} aria-label="Players' volume" onInput={(e) => o.setLevel(+(e.target as HTMLInputElement).value / 100)} />
-              <span class="v">{Math.round(o.level * 100)}</span>
-            </label>
-            <p class="muted small">Main changes only what you hear. Silence reaches the players too.</p>
-          </>
-        )}
-
-        {o.error && <p class="online-err" role="alert">{o.error}</p>}
-
-        <div class="online-acts">
-          {o.state === "off" && <button class="btn pri" onClick={() => void o.start()}>Go online</button>}
-          {o.state === "connecting" && <button class="btn pri" disabled>Going online…</button>}
-          {o.state === "elsewhere" && <button class="btn pri" onClick={() => void o.start()}>Send from here</button>}
-          {o.state === "lost" && <button class="btn pri" onClick={() => void o.start()}>Send again</button>}
-          {(live || o.state === "elsewhere" || o.state === "lost") && <button class="btn" onClick={() => void o.stop()}>Go offline</button>}
-          {o.link && o.state !== "connecting" && (newAsk
-            ? <span class="online-new">The old link stops working. <button class="lnk" onClick={() => { setNewAsk(false); void o.start(true); }}>Make a new link</button> <button class="lnk" onClick={() => setNewAsk(false)}>Keep</button></span>
-            : <button class="lnk" onClick={() => setNewAsk(true)}>New link…</button>)}
+      {o.link && (
+        <div class="online-link">
+          <input type="text" readOnly value={o.link} aria-label="Link for the players" onFocus={(e) => (e.target as HTMLInputElement).select()} />
+          <button class="btn" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
         </div>
+      )}
 
-        <p class="muted small">Everyone wears headphones: sound from speakers reaches the microphone and Discord sends it on.</p>
+      {live && (
+        <>
+          <p class="online-st" role="status">
+            <span class={`dot ${o.state === "on" && o.sending ? "ok" : "warn"}`} />
+            {o.state === "reconnecting" ? "Connection dropped, getting it back…"
+              : !o.sending ? "Online. The players hear the session once you press Start session."
+              : o.players.length === 0 ? "Sending. Nobody is listening yet."
+              : `Sending to ${o.players.length}: ${o.players.map((p) => p.name).join(", ")}`}
+          </p>
+          <label class="online-level"><b>Players' volume</b>
+            <input type="range" min="0" max="100" value={Math.round(o.level * 100)} aria-label="Players' volume" onInput={(e) => o.setLevel(+(e.target as HTMLInputElement).value / 100)} />
+            <span class="v">{Math.round(o.level * 100)}</span>
+          </label>
+          <p class="muted small">Main changes only what you hear. Silence reaches the players too.</p>
+        </>
+      )}
+
+      {o.error && <p class="online-err" role="alert">{o.error}</p>}
+
+      <div class="online-acts">
+        {o.state === "off" && <button class="btn pri" onClick={() => void o.start()}>Go online</button>}
+        {o.state === "connecting" && <button class="btn pri" disabled>Going online…</button>}
+        {o.state === "elsewhere" && <button class="btn pri" onClick={() => void o.start()}>Send from here</button>}
+        {o.state === "lost" && <button class="btn pri" onClick={() => void o.start()}>Send again</button>}
+        {(live || o.state === "elsewhere" || o.state === "lost") && <button class="btn" onClick={() => void o.stop()}>Go offline</button>}
+        {o.link && o.state !== "connecting" && (newAsk
+          ? <span class="online-new">The old link stops working. <button class="lnk" onClick={() => { setNewAsk(false); void o.start(true); }}>Make a new link</button> <button class="lnk" onClick={() => setNewAsk(false)}>Keep</button></span>
+          : <button class="lnk" onClick={() => setNewAsk(true)}>New link…</button>)}
       </div>
-    </div>
+
+      <p class="muted small">Everyone wears headphones: sound from speakers reaches the microphone and Discord sends it on.</p>
+    </Sheet>
   );
 }

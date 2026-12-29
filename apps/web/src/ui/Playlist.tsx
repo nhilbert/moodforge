@@ -8,12 +8,12 @@
 // - within a part: a new order. Order counts only in a playlist that plays in order, so a shuffled
 //   one then plays in order. A drag across the divider leaves a shuffled playlist shuffled.
 
-import { useEffect } from "preact/hooks";
 import { DEFAULT_MOODS, moveItem, placeWithin, type Asset } from "@moodforge/domain";
 import type { LiveController } from "../live/controller";
 import { planMusic } from "../store/planMusic";
 import { labelServerCopy } from "../store/server";
 import { GRIP, useReorder } from "./reorder";
+import { Sheet } from "./Sheet";
 
 const mmss = (ms?: number) => { if (!ms) return ""; const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const STATE = { normal: "Normal", fight: "Fight", success: "Success" } as const;
@@ -22,11 +22,6 @@ const STATE = { normal: "Normal", fight: "Fight", success: "Success" } as const;
 const DIV = "\u0000divider";
 
 export function Playlist({ c, close, adventureId, online }: { c: LiveController; close: () => void; adventureId?: string; online?: boolean }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
-    document.addEventListener("keydown", k);
-    return () => document.removeEventListener("keydown", k);
-  }, [close]);
   const sc = c.current;
   const pl = c.playlist();
   const mood = c.s.mood;
@@ -92,27 +87,21 @@ export function Playlist({ c, close, adventureId, online }: { c: LiveController;
   };
 
   return (
-    <div class="pb-sheet-bg" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div class="pb-sheet pl-sheet" role="dialog" aria-label="Playlist" style={{ "--mood": DEFAULT_MOODS[mood] }}>
-        <div class="pb-sheet-h">
-          <b>{STATE[pl.state]} music · {sc.name}</b>
-          <button aria-label="Close" onClick={close}>✕</button>
-        </div>
-        <h6>
-          {pl.mode === "sequence" ? "plays in order" : "shuffle"}
-          {pl.state !== c.s.state ? ` · no ${c.s.state} music here, so the normal music plays` : ""}
-        </h6>
-        {pl.ids.length > 0 && (
-          <>
-            <h6 class="pl-part"><span class="mdot" style={{ background: DEFAULT_MOODS[mood] }} />{mood} · {cut} track{cut === 1 ? "" : "s"}</h6>
-            <div data-rows class="pl-rows">
-              {cut === 0 && <p class="pl-empty">No {mood} music here yet. Drag a track up here to make it {mood} music.</p>}
-              {r.shown.map(row)}
-            </div>
-          </>
-        )}
-        {!pl.ids.length && <p class="muted">No music in this playlist. Add some on the Scenes tab, or with + on the music row.</p>}
-      </div>
-    </div>
+    <Sheet label="Playlist" title={`${STATE[pl.state]} music · ${sc.name}`} class="pl-sheet" style={{ "--mood": DEFAULT_MOODS[mood] }} onClose={close}>
+      <h6>
+        {pl.mode === "sequence" ? "plays in order" : "shuffle"}
+        {pl.state !== c.s.state ? ` · no ${c.s.state} music here, so the normal music plays` : ""}
+      </h6>
+      {pl.ids.length > 0 && (
+        <>
+          <h6 class="pl-part"><span class="mdot" style={{ background: DEFAULT_MOODS[mood] }} />{mood} · {cut} track{cut === 1 ? "" : "s"}</h6>
+          <div data-rows class="pl-rows">
+            {cut === 0 && <p class="pl-empty">No {mood} music here yet. Drag a track up here to make it {mood} music.</p>}
+            {r.shown.map(row)}
+          </div>
+        </>
+      )}
+      {!pl.ids.length && <p class="muted">No music in this playlist. Add some on the Scenes tab, or with + on the music row.</p>}
+    </Sheet>
   );
 }
