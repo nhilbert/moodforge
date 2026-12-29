@@ -87,6 +87,7 @@ export class SceneSync {
         this.failed = true;
         const text = codeOf(e) === "offline" ? "Server not reachable: changes here are sent when it is back"
           : codeOf(e) === "signin" || codeOf(e) === "auth" ? `Changes wait in this browser: ${(e as Error).message}`
+          : codeOf(e) === "deleted" ? (e as Error).message
           : `Sync failed: ${(e as Error).message}`;
         this.set(codeOf(e) === "offline" ? "waiting" : "error", text);
       })

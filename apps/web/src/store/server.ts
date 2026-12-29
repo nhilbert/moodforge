@@ -4,8 +4,8 @@
 
 import type {
   AdventureAnswer, AdventureProgress, AdventureSetting, ApiErrorBody, AdventuresAnswer, AdventureView, Asset, AssetAnswer, AssetKind, AssetLink, AssetRequestInput,
-  AssetsAnswer, CancelAnswer, GameState, Health, LiveStarted, LiveView, MoodTagsAnswer, MusicPromptAnswer, PlanStatus, PlaylistPatch, Preview,
-  RequestChoices, RequestsAnswer, RequestSpec, Scene, ScenesAnswer, ScenesSaved, ServerSettings, SettingsPatch, Submitted, UploadAnswer, Usage,
+  AssetsAnswer, CancelAnswer, DeletedAnswer, GameState, Health, LiveStarted, LiveView, MoodTagsAnswer, MusicPromptAnswer, PlanStatus, PlaylistPatch, Preview,
+  RequestChoices, RequestsAnswer, RequestSpec, Scene, ScenesAnswer, ScenesRestored, ScenesSaved, SceneVersionsAnswer, ServerSettings, SettingsPatch, Submitted, UploadAnswer, Usage,
 } from "@moodforge/domain";
 import { newId } from "@moodforge/domain";
 import type { Library } from "./library";
@@ -326,6 +326,10 @@ export const scenesDoc = {
       throw e;
     }
   },
+  /** The last versions, newest first. */
+  versions: (key: string) => call<SceneVersionsAnswer>(`/api/scenes/${key}/versions`),
+  /** Makes an earlier version the newest; use restoreScenes (store/kept.ts), which also brings it here. */
+  restore: (key: string, version: number) => call<ScenesRestored>(`/api/scenes/${key}/versions/${version}/restore`, { method: "POST", body: "{}" }),
 };
 
 /** Time-limited URL of a library file on the server (for listening before choosing). */
@@ -448,6 +452,8 @@ export const adventures = {
   byHand: (id: string, name: string) => call<AdventureAnswer>("/api/adventures/by-hand", { method: "POST", body: JSON.stringify({ id, name }) }).then((r) => r.adventure),
   update: (id: string, patch: { name?: string; setting?: Partial<AdventureSetting> }) =>
     call<AdventureAnswer>(`/api/adventures/${id}`, { method: "PATCH", body: JSON.stringify(patch) }).then((r) => r.adventure),
+  /** Deletes it on the server; use deleteAdventure (store/kept.ts), which also clears it here. */
+  remove: (id: string) => call<DeletedAnswer>(`/api/adventures/${id}`, { method: "DELETE" }),
   plan: (id: string) => call<AdventureAnswer>(`/api/adventures/${id}/plan`, { method: "POST", body: "{}" }).then((r) => r.adventure),
   /** Stops a running planning; the plan there was stays. */
   stopPlan: (id: string) => call<AdventureAnswer>(`/api/adventures/${id}/plan/cancel`, { method: "POST", body: "{}" }).then((r) => r.adventure),

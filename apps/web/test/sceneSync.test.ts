@@ -223,6 +223,79 @@ describe("scenes from the server", () => {
   });
 });
 
+describe("going back to an earlier version", () => {
+  /** The server's side of a restore: the old content as the next version. */
+  const restorable = () => {
+    const kept: { version: number; scenes: unknown }[] = [];
+    server.rules.push({ match: /versions\/\d+\/restore/, answer: () => {
+      kept.push(structuredClone(server.doc));
+      server.doc = { version: server.doc.version + 1, scenes: structuredClone(first) };
+      return Response.json({ version: server.doc.version, restored: 1 });
+    } });
+    let first = null as typeof server.doc.scenes;
+    return { kept, asFirst: () => { first = structuredClone(server.doc.scenes); } };
+  };
+
+  it("is taken over here as it was; what was not sent yet is a version of its own, not mixed in", async () => {
+    const t = await tab(browser());
+    const { restoreScenes } = await import("../src/store/kept");
+    const v = restorable();
+    await start(t, [scene("A"), scene("B")]);
+    await t.sync.now();
+    v.asFirst();
+    await t.setupStore.update((s) => { s.scenes = [{ ...s.scenes[0], name: "Renamed" }, scene("C")]; }); // B gone, C new, A renamed; not synced yet
+    await restoreScenes(t.sync, "adv", 1);
+    expect((v.kept[0].scenes as { name: string }[]).map((s) => s.name)).toEqual(["Renamed", "C"]);
+    expect((await t.setupStore.get())!.scenes.map((s) => s.name)).toEqual(["A", "B"]);
+    expect(server.doc.scenes!.map((s) => s.name)).toEqual(["A", "B"]);
+    // And it stays: the next syncs have nothing to say.
+    const puts = server.count(/^PUT/);
+    await t.sync.now();
+    expect(server.count(/^PUT/)).toBe(puts);
+  });
+
+  it("does nothing while changes here cannot be sent", async () => {
+    const t = await tab(browser());
+    const { restoreScenes } = await import("../src/store/kept");
+    await start(t);
+    await t.sync.now();
+    await t.setupStore.update((s) => { s.scenes[0].name = "Edited"; });
+    server.rules.push({ match: /api\/scenes/, method: "PUT", answer: () => { throw new TypeError("no network"); } });
+    await expect(restoreScenes(t.sync, "adv", 1)).rejects.toThrow(/nothing was changed/);
+    expect(server.count(/restore/)).toBe(0);
+    expect((await t.setupStore.get())!.scenes[0].name).toBe("Edited");
+  });
+});
+
+describe("a deleted adventure", () => {
+  it("leaves this device too when it is open here, and is not made again", async () => {
+    const t = await tab(browser());
+    const { deleteAdventure } = await import("../src/store/kept");
+    server.rules.push({ match: /adventures\/adv$/, method: "DELETE", answer: () => Response.json({ deleted: "adv" }) });
+    await start(t);
+    await t.sync.now();
+    const puts = server.count(/^PUT/);
+    expect(await deleteAdventure("other").catch(() => "failed")).toBe("failed");
+    expect((await t.setupStore.get())!.scenes).toHaveLength(1);
+    expect(await deleteAdventure("adv")).toBe(true);
+    await t.sync.now();
+    expect(await t.setupStore.get()).toMatchObject({ scenes: [] });
+    expect((await t.setupStore.get())!.adventure_id).toBeUndefined();
+    expect(server.count(/^PUT|by-hand/)).toBe(puts);
+  });
+
+  it("is said on another device that still has it open, whose scenes stay there", async () => {
+    const t = await tab(browser());
+    await start(t);
+    await t.sync.now();
+    server.rules.push({ match: /api\/scenes/, answer: () => Response.json({ error: "This adventure was deleted on the server.", code: "deleted" }, { status: 410 }) });
+    await t.sync.now();
+    expect(t.sync.status).toEqual({ state: "error", text: "This adventure was deleted on the server." });
+    expect((await t.setupStore.get())!.scenes).toHaveLength(1);
+    expect(server.count(/by-hand/)).toBe(0);
+  });
+});
+
 describe("a deleted browser", () => {
   it("is not filled again by a sync that was running", async () => {
     const t = await tab(browser());

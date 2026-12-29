@@ -173,7 +173,7 @@ function App() {
     if (screen === "setup") return <ScenesScreen lib={lib} setup={setup} nav={nav} srv={srv ?? null} leave={leave} syncNow={() => sync.now()} />;
     if (screen === "library") return <>{nav()}<LibraryScreen lib={lib} setup={setup} srv={srv ?? null} /></>;
     if (screen === "settings")
-      return <>{nav()}<SettingsScreen lib={lib} setup={setup} persisted={persisted} stopSync={() => sync.stop()} ctrl={ctrl} leave={leave} /></>;
+      return <>{nav()}<SettingsScreen lib={lib} setup={setup} persisted={persisted} stopSync={() => sync.stop()} sync={sync} ctrl={ctrl} leave={leave} /></>;
     return <LiveScreen c={ctrl} nav={nav} adventureId={db.planId(setup)} online={!!srv} onSetup={() => setScreen("prep")} />;
   };
   // Keyed by the tab: another tab works although one broke.
