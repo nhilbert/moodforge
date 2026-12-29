@@ -62,6 +62,10 @@ describe("filters", () => {
     expect(shown({ group: "music", mood: "none" })).toEqual(["Ambush", "Far away"]);
     expect(shown({ state: "fight" })).toEqual(["Ambush"]);
   });
+  it("a state chosen for music does not empty the sounds and ambience", () => {
+    expect(shown({ group: "fx", state: "fight" })).toEqual(["Door"]);
+    expect(shown({ group: "ambience", state: "fight" })).toEqual(["Wind"]);
+  });
   it("by where a file is and whether scenes use it", () => {
     expect(shown({ where: "browser" })).toEqual(["Tavern", "Ambush", "Wind", "Door"]);
     expect(shown({ where: "server" })).toEqual(["Far away"]);

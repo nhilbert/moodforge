@@ -75,7 +75,8 @@ export function filterEntries(source: Entry[], { q, group, mood, state, where, u
     const { a, local, server: s } = e;
     if (group !== "all" && !GROUPS[group].includes(a.kind) && !kept.has(e.key)) return false;
     if (mood === "none" ? a.moods?.length : mood && !a.moods?.includes(mood)) return false;
-    if (state && stateOf(a) !== state) return false;
+    // Offered for music only: a state chosen there must not empty the other kinds, where nothing shows it.
+    if (state && isMusicGroup(group) && stateOf(a) !== state) return false;
     if (where === "browser" && !local) return false;
     if (where === "server" && local) return false;
     const u = local ? used.has(local.id) : false;
