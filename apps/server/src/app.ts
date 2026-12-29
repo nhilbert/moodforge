@@ -18,7 +18,7 @@ import { AdventureService } from "./adventures";
 import { MusicService } from "./music";
 import { ScenesService } from "./scenes";
 import { ServerSettings } from "./settings";
-import { answerFiles } from "./planner/answers";
+import { answerFiles, forgetAnswers } from "./planner/answers";
 import { AnthropicPlanner } from "./planner/anthropic";
 import { PlannerBudget } from "./planner/budget";
 import { RecordedPlanner } from "./planner/recorded";
@@ -62,10 +62,12 @@ function signingSecret(dataDir: string): string {
   return s;
 }
 
+const answersDir = (cfg: Config) => join(cfg.dataDir, "planner-answers");
+
 function makePlanner(cfg: Config, db: Db): LlmPlanner | null {
   const p = cfg.planner;
   if (p.kind === "anthropic")
-    return new AnthropicPlanner({ apiKey: cfg.anthropicApiKey, model: p.model, effort: p.effort, baseURL: p.baseUrl, maxTokens: p.maxTokens, onUsage: (u) => db.logLlm(u), saveAnswer: answerFiles(join(cfg.dataDir, "planner-answers"), console.error) });
+    return new AnthropicPlanner({ apiKey: cfg.anthropicApiKey, model: p.model, effort: p.effort, baseURL: p.baseUrl, maxTokens: p.maxTokens, onUsage: (u) => db.logLlm(u), saveAnswer: answerFiles(answersDir(cfg), console.error) });
   if (p.kind === "recorded" && p.recording) return new RecordedPlanner(p.recording, 3000);
   return null;
 }
@@ -136,6 +138,7 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
   const planner = opts.planner !== undefined ? opts.planner : makePlanner(cfg, db);
   const plannerBudget = new PlannerBudget(db, cfg.plannerBudgetUsdMonth);
   const adventures = new AdventureService(db, gen, planner, plannerBudget, log, () => settings.defaults);
+  adventures.onDelete = (r) => forgetAnswers(answersDir(cfg), r.source.pages);
   const scenes = new ScenesService(db, adventures);
   const music = new MusicService(db, lib, planner, plannerBudget);
   const live = new LiveService(db, cfg.livekit, log, opts.fetcher);

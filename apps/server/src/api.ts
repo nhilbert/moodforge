@@ -46,7 +46,7 @@ async function handle(d: ApiDeps, req: IncomingMessage, res: ServerResponse, wro
     res.setHeader("access-control-allow-origin", "*");
     if (m === "OPTIONS") {
       res.writeHead(204, {
-        "access-control-allow-methods": "GET, POST, PATCH, PUT, OPTIONS",
+        "access-control-allow-methods": "GET, POST, PATCH, PUT, DELETE, OPTIONS",
         "access-control-allow-headers": "authorization, content-type",
         "access-control-max-age": "600",
       });

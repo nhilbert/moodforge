@@ -1,15 +1,21 @@
 // The scenes documents, one per adventure: saved on top of a version, with the last versions kept.
 
 import type { Asset, Scene, ScenesAnswer, ScenesRestored, SceneVersionsAnswer } from "@moodforge/domain";
-import type { AdventureService } from "./adventures";
+import { DELETED, type AdventureService } from "./adventures";
 import type { Db, ScenesDoc } from "./db";
-import { NotFound } from "./errors";
+import { Deleted, NotFound } from "./errors";
 
 export class ScenesService {
   constructor(private readonly db: Db, private readonly adventures: Pick<AdventureService, "scenesSaved">) {}
 
   /** The document as the devices get it, with the adventure's name and the library's files it uses. */
-  view(id: string): ScenesAnswer { return this.answer(id, this.db.scenes(id)); }
+  view(id: string): ScenesAnswer { return this.answer(id, this.doc(id)); }
+
+  /** The document as stored. One of a deleted adventure is refused, not empty: a device would fill it again. */
+  private doc(id: string): ScenesDoc | undefined {
+    if (this.db.deleted(id)) throw new Deleted(DELETED);
+    return this.db.scenes(id);
+  }
 
   private answer(id: string, x: ScenesDoc | undefined): ScenesAnswer {
     return { version: x?.version ?? 0, updated_at: x?.updated_at ?? null, name: this.db.adventure(id)?.name, scenes: (x?.scenes as Scene[] | undefined) ?? null, assets: x ? this.referencedAssets(x.scenes) : [] };
@@ -27,7 +33,7 @@ export class ScenesService {
    * not both succeed.
    */
   save(id: string, base: number, scenes: unknown[]) {
-    const doc = this.db.scenes(id);
+    const doc = this.doc(id);
     if ((doc?.version ?? 0) !== base) return { conflict: this.answer(id, doc) };
     const next = this.db.putScenes(id, scenes);
     this.adventures.scenesSaved(id, doc?.scenes, next.scenes);
@@ -44,8 +50,12 @@ export class ScenesService {
 
   /** Saves an old version's content as the newest, which the devices take over like any other change. */
   restore(id: string, version: number): ScenesRestored {
+    this.doc(id);
     const old = this.version(id, version);
+    const before = this.db.scenes(id)?.scenes;
     const next = this.db.putScenes(id, old.scenes);
+    // Like any save: a place whose scene is back is in the plan again, one whose scene is gone is out.
+    this.adventures.scenesSaved(id, before, next.scenes);
     return { version: next.version, updated_at: next.updated_at, restored: old.version };
   }
 }

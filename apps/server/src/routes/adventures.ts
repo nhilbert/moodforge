@@ -1,6 +1,6 @@
 // Adventures: the text, the plan made from it, and what is generated for its lines.
 
-import { MAX_ADVENTURE, type AdventureAnswer, type AdventureProgress, type AdventuresAnswer, type CancelAnswer } from "@moodforge/domain";
+import { MAX_ADVENTURE, type AdventureAnswer, type AdventureProgress, type AdventuresAnswer, type CancelAnswer, type DeletedAnswer } from "@moodforge/domain";
 import { json, readBody, readJson } from "../http/body";
 import { HttpError } from "../http/errors";
 import { GENERATOR_OFF, parsePlaylist, requestKey } from "../http/parse";
@@ -27,6 +27,10 @@ export const adventureRoutes: Route[] = [
   ["PATCH", "/api/adventures/:id", async ({ d, req, res }, id) => {
     const b = (await readJson(req)) as { name?: string; setting?: Record<string, unknown> };
     json<AdventureAnswer>(res, 200, { adventure: d.adventures.update(id, { name: b?.name, setting: b?.setting }) });
+  }],
+  ["DELETE", "/api/adventures/:id", ({ d, res }, id) => {
+    d.adventures.remove(id);
+    json<DeletedAnswer>(res, 200, { deleted: id });
   }],
   ["GET", "/api/adventures/:id/progress", ({ d, res }, id) => json<AdventureProgress>(res, 200, d.adventures.progress(id))],
   ["POST", "/api/adventures/:id/plan", ({ d, res }, id) => json<AdventureAnswer>(res, 202, { adventure: d.adventures.startPlanning(id) })],

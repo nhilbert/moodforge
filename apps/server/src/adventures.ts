@@ -7,7 +7,7 @@ import {
 } from "@moodforge/domain";
 import type { AdventureRecord, Db } from "./db";
 import { BudgetError, CANCELLED, type GenerationService, type MatchContext } from "./generation";
-import { Conflict, NotFound } from "./errors";
+import { Conflict, Deleted, NotFound } from "./errors";
 import { extractPages, InvalidUpload } from "./extract";
 import type { PlannerBudget } from "./planner/budget";
 import { PlannerError, type LlmPlanner } from "./planner/types";
@@ -27,6 +27,8 @@ class Stopped extends Error {}
 class ShuttingDown extends Error {}
 
 const INTERRUPTED_PLAN = "Planning was interrupted by a server restart. Plan again.";
+/** What a device is told that still has the scenes of a deleted adventure open. */
+export const DELETED = "This adventure was deleted on the server. Its scenes are on this device only, until others are opened.";
 const DONE = new Set(["matched", "ready", "failed", "proposed"]);
 
 export class AdventureService {
@@ -103,6 +105,7 @@ export class AdventureService {
       if (had.source.kind !== "hand") throw new Conflict("An adventure with this id exists already.");
       return { rec: had, created: false };
     }
+    if (this.db.deleted(id)) throw new Deleted(DELETED);
     const now = new Date().toISOString();
     const rec: AdventureRecord = {
       id,
@@ -144,6 +147,25 @@ export class AdventureService {
     }
     this.save(r);
     return this.view(id);
+  }
+
+  /** Called with an adventure that is about to be deleted: what else of its text is kept goes too (app.ts). */
+  onDelete: (r: AdventureRecord) => void = () => undefined;
+
+  /**
+   * Deletes an adventure: text, plan, scenes and their versions. The sounds made for it stay in the
+   * library, with their prompts, and what they cost stays booked. Takes still waiting are not made.
+   */
+  remove(id: string) {
+    const r = this.get(id);
+    if (this.running.has(id)) throw new Conflict("The adventure is being planned at the moment. Stop it first, then delete the adventure.");
+    this.gen.cancel(this.groups(r));
+    this.db.deleteAdventure(id);
+    this.log(`deleted an adventure and its scenes (${id})`);
+    try { this.onDelete(r); this.db.compact(); } catch (e) {
+      // It is deleted for everyone; only traces of it stay in the data folder.
+      this.log(`traces of the deleted adventure may still be in the data folder: ${(e as Error).message}`);
+    }
   }
 
   /** Starts the planner in the background; poll the adventure for progress. */
@@ -416,11 +438,12 @@ export class AdventureService {
     this.save(r);
   }
 
+  private groups(r: AdventureRecord) { return this.items(r).map(({ item }) => item.request_group).filter((g): g is string => !!g); }
+
   /** Cancels everything of this adventure still waiting in the queue; returns how many takes. */
   cancel(id: string): { adventure: AdventureView; cancelled: number } {
     const r = this.get(id);
-    const groups = this.items(r).map(({ item }) => item.request_group).filter((g): g is string => !!g);
-    const cancelled = this.gen.cancel(groups);
+    const cancelled = this.gen.cancel(this.groups(r));
     return { adventure: this.view(id), cancelled };
   }
 

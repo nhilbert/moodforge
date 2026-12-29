@@ -2,7 +2,7 @@
 
 import type { ApiErrorBody, ApiErrorCode } from "@moodforge/domain";
 import { KeyReused } from "../db";
-import { Conflict, NotFound } from "../errors";
+import { Conflict, Deleted, NotFound } from "../errors";
 import { InvalidUpload } from "../extract";
 import { BudgetError } from "../generation";
 import { LiveOff, NotLive } from "../live";
@@ -26,6 +26,7 @@ export function describeError(e: unknown): { status: number; body: ApiErrorBody 
   if (e instanceof BudgetError) return { status: 402, body: { error: e.message, code: "budget", needed: e.needed, left: Math.max(0, e.left) } };
   if (e instanceof PlannerBudgetError) return { status: 402, body: { error: e.message, code: "budget" } };
   if (e instanceof NotFound) return { status: 404, body: { error: e.message, code: "not_found" } };
+  if (e instanceof Deleted) return { status: 410, body: { error: e.message, code: "deleted" } };
   if (e instanceof InvalidUpload) return { status: 422, body: { error: e.message, code: "invalid_file" } };
   if (e instanceof PlannerError) return { status: 502, body: { error: e.message, code: "planner" } };
   if (e instanceof KeyReused) return { status: 409, body: { error: e.message, code: "conflict" } };

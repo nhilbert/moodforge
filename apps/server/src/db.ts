@@ -48,6 +48,9 @@ export interface ScenesDoc { version: number; updated_at: string; scenes: unknow
 /** Versions of a scenes document that are kept. */
 export const SCENE_VERSIONS = 20;
 
+/** Setting with the ids of deleted adventures. */
+const DELETED = "deleted_adventures";
+
 /** Request keys are only needed while a lost answer may still be asked for again. */
 const REQUEST_KEY_DAYS = 30;
 
@@ -392,6 +395,22 @@ export class Db {
       (r) => JSON.parse(r.data) as AdventureRecord,
     );
   }
+
+  /** Deletes an adventure with its text, plan, scenes and their earlier versions. Only its id stays, for `deleted`. */
+  deleteAdventure(id: string) {
+    this.tx(() => {
+      this.sql.prepare(`DELETE FROM adventures WHERE id = ?`).run(id);
+      this.sql.prepare(`DELETE FROM scene_versions WHERE id = ?`).run(id);
+      this.putSetting(`scenes:${id}`, undefined);
+      this.putSetting(DELETED, [...(this.setting<string[]>(DELETED) ?? []), id]);
+    });
+  }
+
+  /** The GM deleted this adventure: a device that still has it open does not know yet. */
+  deleted(id: string): boolean { return (this.setting<string[]>(DELETED) ?? []).includes(id); }
+
+  /** Writes the file anew: SQLite only marks what was deleted as free, the text would still be in it. */
+  compact() { this.sql.exec("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"); }
 
   // ---- decisions and plays ----
 
