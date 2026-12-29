@@ -64,10 +64,10 @@ function signingSecret(dataDir: string): string {
 
 const answersDir = (cfg: Config) => join(cfg.dataDir, "planner-answers");
 
-function makePlanner(cfg: Config, db: Db): LlmPlanner | null {
+function makePlanner(cfg: Config, budget: PlannerBudget): LlmPlanner | null {
   const p = cfg.planner;
   if (p.kind === "anthropic")
-    return new AnthropicPlanner({ apiKey: cfg.anthropicApiKey, model: p.model, effort: p.effort, baseURL: p.baseUrl, maxTokens: p.maxTokens, onUsage: (u) => db.logLlm(u), saveAnswer: answerFiles(answersDir(cfg), console.error) });
+    return new AnthropicPlanner({ apiKey: cfg.anthropicApiKey, model: p.model, effort: p.effort, baseURL: p.baseUrl, maxTokens: p.maxTokens, onUsage: (u) => budget.book(u), saveAnswer: answerFiles(answersDir(cfg), console.error) });
   if (p.kind === "recorded" && p.recording) return new RecordedPlanner(p.recording, 3000);
   return null;
 }
@@ -135,8 +135,8 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
     log,
     ...opts.generation,
   });
-  const planner = opts.planner !== undefined ? opts.planner : makePlanner(cfg, db);
   const plannerBudget = new PlannerBudget(db, cfg.plannerBudgetUsdMonth);
+  const planner = opts.planner !== undefined ? opts.planner : makePlanner(cfg, plannerBudget);
   const adventures = new AdventureService(db, gen, planner, plannerBudget, log, () => settings.defaults);
   adventures.onDelete = (r) => forgetAnswers(answersDir(cfg), r.source.pages);
   const scenes = new ScenesService(db, adventures);
@@ -177,6 +177,7 @@ export async function createApp(cfg: Config, opts: AppOptions = {}): Promise<App
         music.stop();
         await Promise.all([closed, gen.stop(), adventures.stop()]);
         clearTimeout(cut);
+        plannerBudget.flush();
         await backup.close();
         db.close();
         lock.close();

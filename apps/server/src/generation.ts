@@ -11,7 +11,7 @@ import {
   type Asset, type AssetRequestInput, type CreditRates, type MusicLengths, type RequestChoices, type RequestSpec, type RequestPlan,
   type Preview, type QueueStatus, type RequestStatus, type RequestView, type Submitted,
 } from "@moodforge/domain";
-import type { Db, JobRecord, Lane, RequestRecord } from "./db";
+import { isDbError, type Db, type JobRecord, type Lane, type RequestRecord } from "./db";
 import { GenerationError, type AudioGenerator, type GenerateResult } from "./elevenlabs";
 import type { LibraryService } from "./library";
 import type { Spool, SpooledTake } from "./spool";
@@ -81,7 +81,6 @@ export const RESTORE_HOLD = "restore:hold";
 export const CANCELLED = "Cancelled before it was generated.";
 
 const laneOf = (s: RequestSpec): Lane => (s.kind === "music" || s.kind === "stinger" ? "music" : "sfx");
-const isDbError = (e: unknown) => (e as { code?: string })?.code === "ERR_SQLITE_ERROR";
 /** SQLite's codes for "cannot write now": busy, read-only, I/O error, full. Anything else is wrong with the write itself. */
 const CANNOT_WRITE = new Set([5, 6, 8, 10, 13, 14]);
 const month = (d = new Date()) => d.toISOString().slice(0, 7);
@@ -97,6 +96,8 @@ export class GenerationService {
   /** Jobs being run or stored now, to wait for on shutdown. */
   private inFlight = new Set<Promise<void>>();
   private idleWaiters: (() => void)[] = [];
+  /** Cancelled while their call was on its way: delivered they are kept, refused they are not tried again. */
+  private readonly cancelled = new Set<string>();
   /** Why the queue waits. */
   private readonly trouble = new Map<Trouble, { reason: string; since: number }>();
   private probing = false;
@@ -441,7 +442,8 @@ export class GenerationService {
 
   /**
    * Cancels the jobs of these request groups that have not started. Running ones finish: the call
-   * to ElevenLabs is already made, stopping it would not save its credits.
+   * to ElevenLabs is already made, stopping it would not save its credits. If it is refused, though,
+   * it is not made again.
    */
   cancel(groupIds: string[]): number {
     let n = 0;
@@ -450,6 +452,7 @@ export class GenerationService {
       for (const g of new Set(groupIds)) {
         for (const r of this.db.requestsInGroup(g)) {
           for (const j of this.db.jobsFor(r.id)) {
+            if (j.status === "running") this.cancelled.add(j.id);
             if (j.status !== "queued") continue;
             this.db.putJob({ ...j, status: "failed", error: CANCELLED, finished_at: now });
             n++;
@@ -562,6 +565,7 @@ export class GenerationService {
         this.running[lane]++;
         const run = this.run(started).catch((e) => this.o.log?.(`job ${job.id}: ${(e as Error).message}`)).finally(() => {
           this.running[lane]--;
+          this.cancelled.delete(job.id);
           if (this.stopped) return;
           this.pump();
           this.tellIdle();
@@ -725,6 +729,8 @@ export class GenerationService {
     }));
     // Cut off by a stop: the call was made and may have been charged. Not made again on its own.
     if (this.stopped) return put(end(job, INTERRUPTED, true));
+
+    if (err.retry && this.cancelled.has(job.id)) return put(end(job, CANCELLED, err.maybeCharged));
 
     if (err.status === 429 && err.retry) return this.rateLimited(job, err, put, end);
     delete this.limited[job.lane];

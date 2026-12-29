@@ -614,3 +614,59 @@ describe("pdf text", () => {
     expect(stripRunningLines(pages)).toEqual(body);
   });
 });
+
+describe("a database that cannot be written while a plan is made", () => {
+  const readOnly = (on: boolean) => app.db.sql.exec(`PRAGMA query_only = ${on ? "ON" : "OFF"}`);
+  /** An adventure whose planning waits for `answer`. */
+  async function planning() {
+    const id = (await api("/api/adventures?filename=mill.txt", { body: text })).body.adventure.id;
+    app.adventures.retryMs = 20;
+    let answer = () => {}, fail = (_: Error) => {};
+    const plan = planner.plan.bind(planner);
+    planner.plan = async (...a) => { await new Promise<void>((y, n) => { answer = y; fail = n; }); return plan(...a); };
+    app.adventures.startPlanning(id);
+    return { id, answer: () => answer(), fail: (e: Error) => fail(e) };
+  }
+
+  it("keeps the finished plan and stores it later", async () => {
+    const p = await planning();
+    readOnly(true);
+    p.answer();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(app.adventures.view(p.id).plan ?? null).toBeNull();
+    readOnly(false);
+    await app.adventures.whenPlanned(p.id);
+    expect(app.adventures.view(p.id)).toMatchObject({ planning: { status: "idle" }, plan: { places: [expect.anything(), expect.anything()] } });
+  });
+
+  it("notes a failure later, without ending the server", async () => {
+    const p = await planning();
+    readOnly(true);
+    p.fail(new Error("odd"));
+    await app.adventures.whenPlanned(p.id); // an unhandled rejection here would fail the test run
+    readOnly(false);
+    await expect.poll(() => app.adventures.view(p.id).planning.status).toBe("failed");
+  });
+
+  it("does not hold back budget for a planning that could not start", async () => {
+    await app.close();
+    Object.assign(planner, { estimate: () => ({ low: 1, high: 2, max: 5, known: true }) });
+    await start({ PLANNER_BUDGET_USD_MONTH: "4" });
+    const id = (await api("/api/adventures?filename=mill.txt", { body: text })).body.adventure.id;
+    readOnly(true);
+    expect(() => app.adventures.startPlanning(id)).toThrow();
+    readOnly(false);
+    expect(app.plannerBudget.usage().reserved_usd).toBe(0);
+  });
+
+  it("counts a cost it cannot write yet, and writes it later", () => {
+    const b = new PlannerBudget(app.db, 4);
+    readOnly(true);
+    b.book({ purpose: "plan", model: "m", input_tokens: 1, output_tokens: 1, usd: 3.5 } as never);
+    expect(b.usage().spent_usd).toBe(3.5);
+    expect(b.refusal(1)).toMatch(/Only|only|left/);
+    readOnly(false);
+    expect(b.usage().spent_usd).toBe(3.5);
+    expect(app.db.llmSpent(new Date().toISOString().slice(0, 7))).toBe(3.5);
+  });
+});

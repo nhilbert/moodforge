@@ -304,3 +304,24 @@ describe("versions of the scenes", () => {
     expect(JSON.stringify(h)).not.toContain(s.backup.installation);
   });
 });
+
+describe("whose backup it is, and what waits for one", () => {
+  it("still knows its own backup after an adventure was deleted", async () => {
+    const { db, backup } = machine("a");
+    db.putAdventure({ id: "adv", name: "Mill", created_at: "2026-01-01", updated_at: "2026-01-01" } as never);
+    add(db, "one");
+    await backup.flush();
+    store.objects.delete(OWNER); // as an older version left it
+    db.deleteAdventure("adv");
+    add(db, "two");
+    await backup.flush();
+    expect(assetsIn(store.objects.get(LATEST))).toEqual(["one", "two"]);
+  });
+
+  it("notes a change for the next start also when the change before it was taken back", () => {
+    const { db } = machine("a");
+    expect(() => db.tx(() => { add(db, "one"); throw new Error("no"); })).toThrow("no");
+    add(db, "two");
+    expect(db.setting("backup:dirty")).toBe(true);
+  });
+});

@@ -5,12 +5,12 @@ import {
   bringBackPlace, buildPlan, changePlaylist, itemRequest, isMusicMood, isSoundCategory, neededItems, newId, noteRemovedPlaces, planChanges, restorePlan, DEFAULT_SETTING,
   type AdventurePlan, type AdventureProgress, type AdventureSetting, type AdventureSummary, type AdventureView, type Asset, type ItemExtra, type ItemProgress, type PlanItem, type PlanPlace, type PlanStatus, type PlaylistPatch, type Vocals,
 } from "@moodforge/domain";
-import type { AdventureRecord, Db } from "./db";
+import { isDbError, type AdventureRecord, type Db } from "./db";
 import { BudgetError, CANCELLED, type GenerationService, type MatchContext } from "./generation";
 import { Conflict, Deleted, NotFound } from "./errors";
 import { extractPages, InvalidUpload } from "./extract";
 import type { PlannerBudget } from "./planner/budget";
-import { PlannerError, type LlmPlanner } from "./planner/types";
+import { PlannerError, type LlmPlanner, type PlannerResult } from "./planner/types";
 
 /** One planner run in this process. */
 interface Run {
@@ -179,7 +179,7 @@ export class AdventureService {
     const cost = this.planner.estimate?.(r.source.chars, r.plan ?? undefined);
     const release = this.budget.reserve(cost?.low ?? 0, cost?.max ?? 0);
     r.planning = { status: "running", started_at: new Date().toISOString(), chars: 0, places: 0 };
-    this.save(r);
+    try { this.save(r); } catch (e) { release(); throw e; }
     const ac = new AbortController();
     const deadline = setTimeout(() => ac.abort(new PlannerError(`Planning took longer than ${Math.round(this.planDeadlineMs / 60_000)} minutes and was given up. Split the adventure into parts, or choose less thinking (PLANNER_EFFORT on the server).`)), this.planDeadlineMs);
     const call = this.planner.plan(
@@ -214,7 +214,7 @@ export class AdventureService {
     const runs = [...this.running.values()];
     for (const { ac } of runs) ac.abort(new ShuttingDown());
     let t: NodeJS.Timeout | undefined;
-    await Promise.all(runs.map((x) => x.done));
+    await Promise.allSettled(runs.map((x) => x.done));
     await Promise.race([Promise.all(runs.map((x) => x.settled)), new Promise<void>((r) => { t = setTimeout(r, waitMs); })]);
     clearTimeout(t);
   }
@@ -230,43 +230,67 @@ export class AdventureService {
     return (p: { chars: number; places: number }) => {
       if (signal.aborted || Date.now() - lastSave < 1000) return;
       lastSave = Date.now();
-      const r = this.db.adventure(id);
-      if (r?.planning.status !== "running") return;
-      r.planning = { ...r.planning, chars: p.chars, places: p.places };
-      this.save(r);
+      try {
+        const r = this.db.adventure(id);
+        if (r?.planning.status !== "running") return;
+        r.planning = { ...r.planning, chars: p.chars, places: p.places };
+        this.save(r);
+      } catch { /* only a note: the answer that is being written must not break off for it */ }
     };
   }
 
   /** Waits for the planner, or for the run to be stopped, and stores what came of it. */
   private async finishPlan(id: string, call: ReturnType<LlmPlanner["plan"]>, signal: AbortSignal) {
-    const planner = this.planner!;
     try {
       const stopped = new Promise<never>((_, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }));
       const res = await Promise.race([call, stopped]);
-      const r = this.get(id);
-      const before = r.plan;
-      r.plan = buildPlan(res.raw, {
-        pages: r.source.pages, setting: r.setting, newId: () => newId(),
-        provider: planner.provider, model: planner.model, usage: res.usage, notes: res.warnings,
-      }, before ?? undefined);
-      if (before) r.previous_plan = before;
-      if (r.setting.reuse_library) this.matchLibrary(r);
-      r.planning = { status: "idle" };
-      this.save(r);
-      this.log(`planned ${r.name}: ${r.plan.places.filter((p) => !p.removed).length} places${res.usage?.usd != null ? `, about $${res.usage.usd}` : ""}`);
+      // Paid for: while the database refuses (a full disk), it is kept and stored later.
+      for (let said = false; ; said = true) {
+        try { return this.takePlan(id, res); } catch (e) {
+          if (!isDbError(e)) throw e;
+          if (!said) this.log(`the finished plan cannot be stored yet: ${(e as Error).message}`);
+        }
+        await Promise.race([stopped, new Promise((r) => setTimeout(r, this.retryMs).unref())]);
+      }
     } catch (err) {
-      const r = this.db.adventure(id);
-      if (!r) return;
       // A stopped planner fails in its own words, maybe before the stop is noticed here: the reason counts.
       const e: unknown = signal.aborted ? signal.reason : err;
-      if (e instanceof Stopped) r.planning = { status: "idle", stopped: true };
-      else if (e instanceof ShuttingDown) r.planning = { status: "failed", error: INTERRUPTED_PLAN };
-      else {
-        if (!(e instanceof PlannerError)) console.error(e);
-        r.planning = { status: "failed", error: e instanceof PlannerError ? e.message : "The planner failed unexpectedly. See the server log." };
-      }
-      this.save(r);
+      if (!(e instanceof PlannerError || e instanceof Stopped || e instanceof ShuttingDown)) console.error(e);
+      this.noteEnd(id, e instanceof Stopped ? { status: "idle", stopped: true }
+        : { status: "failed", error: e instanceof ShuttingDown ? INTERRUPTED_PLAN : e instanceof PlannerError ? e.message : "The planner failed unexpectedly. See the server log." });
     }
+  }
+
+  /** Between two tries to store something the database refused. */
+  retryMs = 5000;
+
+  /** Stores how a planning ended without a plan; later, if the database refuses now. Never throws: nobody waits for it. */
+  private noteEnd(id: string, planning: AdventureRecord["planning"]) {
+    try {
+      const r = this.db.adventure(id);
+      if (!r || r.planning.status !== "running") return;
+      r.planning = planning;
+      this.save(r);
+    } catch (e) {
+      this.log(`the end of a planning cannot be stored yet: ${(e as Error).message}`);
+      // After a stop the next start does it (recoverInterrupted); a new planning has its own end.
+      setTimeout(() => { if (!this.stopping && !this.running.has(id)) this.noteEnd(id, planning); }, this.retryMs).unref();
+    }
+  }
+
+  private takePlan(id: string, res: PlannerResult) {
+    const planner = this.planner!;
+    const r = this.get(id);
+    const before = r.plan;
+    r.plan = buildPlan(res.raw, {
+      pages: r.source.pages, setting: r.setting, newId: () => newId(),
+      provider: planner.provider, model: planner.model, usage: res.usage, notes: res.warnings,
+    }, before ?? undefined);
+    if (before) r.previous_plan = before;
+    if (r.setting.reuse_library) this.matchLibrary(r);
+    r.planning = { status: "idle" };
+    this.save(r);
+    this.log(`planned ${r.name}: ${r.plan.places.filter((p) => !p.removed).length} places${res.usage?.usd != null ? `, about $${res.usage.usd}` : ""}`);
   }
 
   /** Goes back to the plan before the last planning, or forward again: the two change places. */

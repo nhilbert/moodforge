@@ -218,9 +218,9 @@ export class AnthropicPlanner implements LlmPlanner {
     } finally {
       w.stop();
     }
-    const cost = this.report("plan", msg.usage);
     const text = textOf(msg.content);
     const saved = text ? this.o.saveAnswer?.(text) : undefined;
+    const cost = this.report("plan", msg.usage);
     this.finished(msg.stop_reason, saved);
     return { text, saved, usage: { input_tokens: cost.input_tokens, output_tokens: cost.output_tokens, usd: priceKnown(this.model) ? cost.usd : null } };
   }

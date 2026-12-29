@@ -42,6 +42,9 @@ export interface DecisionRecord {
   decision: "accept" | "reject" | "generate" | "auto";
 }
 
+/** The database refused (full disk, read-only, locked), as opposed to a mistake in the program. */
+export const isDbError = (e: unknown) => (e as { code?: string } | undefined)?.code === "ERR_SQLITE_ERROR";
+
 /** A game master's scenes for one adventure, as the devices sync them. */
 export interface ScenesDoc { version: number; updated_at: string; scenes: unknown[] }
 

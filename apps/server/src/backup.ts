@@ -96,6 +96,11 @@ export class Backup {
 
   /** The database changed (called by Db): back up after a quiet minute, or after ten busy ones. */
   private changed() {
+    // After the change is really in: noted inside it, the mark would be taken back with a change that fails.
+    this.db.afterCommit(() => this.note());
+  }
+
+  private note() {
     if (this.closed) return;
     if (!this.dirtySince) {
       this.dirtySince = Date.now();
@@ -231,7 +236,7 @@ export class Backup {
     try {
       old = new DatabaseSync(tmp, { readOnly: true });
       const ids = (t: string) => (old!.prepare(`SELECT id FROM ${t}`).all() as { id: string }[]).map((r) => r.id);
-      return ids("assets").filter((x) => !this.db.asset(x)).length + ids("adventures").filter((x) => !this.db.adventure(x)).length;
+      return ids("assets").filter((x) => !this.db.asset(x)).length + ids("adventures").filter((x) => !this.db.adventure(x) && !this.db.deleted(x)).length;
     } catch {
       return 0; // damaged: nothing worth keeping
     } finally {

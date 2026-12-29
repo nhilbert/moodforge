@@ -35,9 +35,17 @@ export class ScenesService {
   save(id: string, base: number, scenes: unknown[]) {
     const doc = this.doc(id);
     if ((doc?.version ?? 0) !== base) return { conflict: this.answer(id, doc) };
-    const next = this.db.putScenes(id, scenes);
-    this.adventures.scenesSaved(id, doc?.scenes, next.scenes);
+    const next = this.put(id, doc?.scenes, scenes);
     return { saved: { version: next.version, updated_at: next.updated_at } };
+  }
+
+  /** Scenes and plan together or not at all: a place whose scene is back is in the plan again, one whose scene is gone is out. */
+  private put(id: string, before: unknown[] | undefined, scenes: unknown[]): ScenesDoc {
+    return this.db.tx(() => {
+      const next = this.db.putScenes(id, scenes);
+      this.adventures.scenesSaved(id, before, next.scenes);
+      return next;
+    });
   }
 
   versions(id: string): SceneVersionsAnswer { return { current: this.db.scenes(id)?.version ?? 0, versions: this.db.sceneVersions(id) }; }
@@ -52,10 +60,7 @@ export class ScenesService {
   restore(id: string, version: number): ScenesRestored {
     this.doc(id);
     const old = this.version(id, version);
-    const before = this.db.scenes(id)?.scenes;
-    const next = this.db.putScenes(id, old.scenes);
-    // Like any save: a place whose scene is back is in the plan again, one whose scene is gone is out.
-    this.adventures.scenesSaved(id, before, next.scenes);
+    const next = this.put(id, this.db.scenes(id)?.scenes, old.scenes);
     return { version: next.version, updated_at: next.updated_at, restored: old.version };
   }
 }

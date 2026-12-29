@@ -339,3 +339,20 @@ describe("adventure lines", () => {
     expect((await api("/api/adventures/nope/progress")).status).toBe(404);
   });
 });
+
+describe("cancelling while the call is on its way", () => {
+  for (const [name, error] of [["too many requests", new GenerationError("busy", true, 429)], ["a passing failure", new GenerationError("later", true, 503)]] as const)
+    it(`does not make it again after ${name}`, async () => {
+      let answer = () => {};
+      const sfx = fake.sfx.bind(fake);
+      fake.failures.push(error);
+      fake.sfx = async (p, s) => { await new Promise<void>((r) => { answer = r; }); return sfx(p, s); };
+      const { body } = await api("/api/requests", { kind: "fx", description: "a heavy bell", policy: "generate" });
+      app.gen.cancel([app.db.request(body.requests[0].id)!.group_id!]);
+      fake.sfx = sfx;
+      answer();
+      await app.gen.whenIdle();
+      expect(fake.calls).toHaveLength(1);
+      expect((await api(`/api/requests/${body.requests[0].id}`)).body.request).toMatchObject({ status: "failed", jobs: [{ error: expect.stringMatching(/^Cancelled/) }] });
+    });
+});
