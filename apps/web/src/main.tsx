@@ -10,7 +10,7 @@ import { LiveController } from "./live/controller";
 import { askBeforeLeaving } from "./live/askBeforeLeaving";
 import { keepAwake } from "./live/keepAwake";
 import { LiveScreen } from "./ui/LiveScreen";
-import { ScenesScreen } from "./ui/ScenesScreen";
+import { ScenesScreen } from "./ui/scenes/ScenesScreen";
 import { leaveScenes } from "./ui/leave";
 import { PrepScreen } from "./ui/PrepScreen";
 import { SettingsScreen } from "./ui/SettingsScreen";
