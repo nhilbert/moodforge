@@ -14,7 +14,7 @@ import { ScenesScreen } from "./ui/ScenesScreen";
 import { leaveScenes } from "./ui/leave";
 import { PrepScreen } from "./ui/PrepScreen";
 import { SettingsScreen } from "./ui/SettingsScreen";
-import { LibraryScreen } from "./ui/LibraryScreen";
+import { LibraryScreen } from "./ui/library/LibraryScreen";
 import { Nav, type Screen } from "./ui/Nav";
 import "./ui/prep.css";
 import "./ui/app.css";
