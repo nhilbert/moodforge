@@ -12,7 +12,7 @@
 *.mka
 # Downloaded third-party sounds to cut and import (never published, never deployed)
 sounds/
-library/
+/library/
 sources/
 .env
 .env.*
