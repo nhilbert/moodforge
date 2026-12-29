@@ -9,14 +9,15 @@
 // same piece is not stored twice (store/ownFiles.ts).
 // A new scene starts from a type (small skeleton), a copy, or empty.
 
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import {
-  DEFAULT_MOODS, GAME_STATES, MUSIC_MOODS, moveItem, newId,
+  DEFAULT_MOODS, GAME_STATES, MUSIC_MOODS, SPOT_INTERVAL, copyScene, emptyPads, emptyScene, moveItem, newId, newPart,
   type AmbienceElement, type Asset, type AssetKind, type FxPad, type GameState, type Scene,
 } from "@moodforge/domain";
 import { ACCEPT, type Library } from "../store/library";
 import { planId, type Setup } from "../store/db";
 import { setupStore } from "../store/setupStore";
+import { renameSetup } from "../store/kept";
 import { adventures, labelServerCopy, shareWithServer, type AdventureSummary, type Health } from "../store/server";
 import { usesTestTones } from "../store/sceneSync";
 import type { Leave, NavSlot } from "./types";
@@ -26,7 +27,9 @@ import { planMusic, PLAN_NOT_UPDATED, type PlaylistEdit } from "../store/planMus
 import { ensureLocal, matchesQuery, serverLibrary, titleStem, variantSets, wholeLibrary, type Found } from "../store/variants";
 import { ICONS, padIcon } from "./icons";
 import { DraftInput } from "./Draft";
-import { playBlob } from "./playBlob";
+import { length } from "./format";
+import { LAYER_COLOR, STATE_LABEL, VOCALS, VOCALS_LABEL } from "./labels";
+import { usePreview } from "./usePreview";
 import { Problem } from "./Problem";
 import { bringInAsking, broughtNotes, DropZone, useFileDrag } from "./FileDrop";
 import { GRIP, useReorder } from "./reorder";
@@ -43,9 +46,6 @@ interface Props {
   syncNow: () => Promise<void>;
 }
 
-const LC = { music: "var(--c-music)", ambience: "var(--c-atmo)", fx: "var(--c-fx)" } as const;
-const STATE_LABEL: Record<GameState, string> = { normal: "Normal", fight: "Fight", success: "Success" };
-const VOCALS: [NonNullable<Asset["vocals"]>, string][] = [["none", "Instrumental"], ["wordless", "Wordless choir"], ["lyrics", "Lyrics"]];
 
 type Sel =
   | { k: "track"; state: GameState; id: string }
@@ -68,16 +68,8 @@ function FilePick({ label, multiple = true, onFiles }: { label: string; multiple
 
 // ---------- new scenes ----------
 
-const pads = (labels: string[] = []): FxPad[] => Array.from({ length: 8 }, (_, i) => ({ key: i + 1, label: labels[i] ?? "", asset_id: null }));
-const part = (label: string, type: AmbienceElement["type"], interval?: [number, number], on = true): AmbienceElement => ({
-  id: newId(), label, type, assets: [], default_on: on, level: 0.7, interval_s: type === "occasional" ? interval ?? [8, 25] : undefined, pan_range: 0.7,
-});
-const emptyScene = (name: string): Scene => ({
-  id: newId(), name, summary: "", default_mood: "Mystery",
-  slots: GAME_STATES.map((state) => ({ state, pins: [], mode: "shuffle" as const })),
-  soundscapes: [{ id: newId(), name: "Ambience", elements: [] }],
-  pads: pads(),
-});
+const part = (label: string, type: AmbienceElement["type"], interval_s?: [number, number], default_on = true) =>
+  newPart(label, type, [], { default_on, ...(interval_s ? { interval_s } : {}) });
 
 /** Small skeletons: named ambience parts and sound slots to fill, no files. Everything can be changed. */
 const TYPES: { name: string; summary: string; mood: string; bed: string; parts: AmbienceElement[]; pads: string[] }[] = [
@@ -100,40 +92,13 @@ function fromType(t: (typeof TYPES)[number]): Scene {
   s.summary = t.summary;
   s.default_mood = t.mood;
   s.soundscapes = [{ id: newId(), name: t.bed, elements: t.parts.map((p) => ({ ...p, id: newId() })) }];
-  s.pads = pads(t.pads);
+  s.pads = emptyPads(t.pads);
   return s;
-}
-
-/** A copy with new ids, so the two scenes can be changed independently. Files are shared. */
-function copyScene(src: Scene): Scene {
-  const c = structuredClone(src);
-  c.id = newId();
-  c.name = `${src.name} (copy)`;
-  c.routes = undefined;
-  for (const b of c.soundscapes) { b.id = newId(); for (const e of b.elements) e.id = newId(); }
-  return c;
 }
 
 // ---------- library search ----------
 
 const words = (s: string) => new Set(s.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 2));
-
-/**
- * Renames what the live screen holds. A planned adventure has its one name on the server, for
- * every device: the name goes there now, or with the next sync when the server cannot be reached
- * (store/sceneSync.ts). An empty name is not taken.
- */
-export async function renameSetup(setup: Setup, name: string): Promise<void> {
-  if (!name.trim()) return;
-  const id = setup.adventure_id;
-  let sent = false;
-  if (id) try { name = (await adventures.update(id, { name })).name; sent = true; } catch { /* the next sync sends it */ }
-  await setupStore.update((s) => {
-    if (s.adventure_id !== id) return false; // other scenes were opened meanwhile
-    s.name = name.trim();
-    if (id && !sent) s.name_unsent = true; else delete s.name_unsent;
-  });
-}
 
 // ---------- screen ----------
 
@@ -146,10 +111,8 @@ export function ScenesScreen({ lib, setup, nav, srv, leave, syncNow }: Props) {
   /** What happened to own files that were picked or dropped, and how far that is while it runs. */
   const [note, setNote] = useState<{ text: string; busy?: boolean } | null>(null);
   const dragging = useFileDrag();
-  const [playing, setPlaying] = useState<string | null>(null);
-  const audio = useRef<HTMLAudioElement | null>(null);
+  const { playing, play } = usePreview();
   useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
-  useEffect(() => () => audio.current?.pause(), []);
 
   const sc = setup.scenes.find((s) => s.id === sceneId) ?? setup.scenes[0] ?? null;
   const idx = sc ? setup.scenes.indexOf(sc) : -1;
@@ -194,17 +157,11 @@ export function ScenesScreen({ lib, setup, nav, srv, leave, syncNow }: Props) {
     }
   };
 
-  const listen = async (id: string) => {
-    audio.current?.pause();
-    if (playing === id) { setPlaying(null); return; }
+  const listen = (id: string) => play(id, async () => {
     const b = await lib.blob(id);
-    if (!b) { setProblem(lib.why(id)?.text ?? "This file is missing from this browser's storage."); return; }
-    const el = playBlob(b);
-    el.addEventListener("ended", () => setPlaying(null));
-    audio.current = el;
-    setPlaying(id);
-    void el.play().catch(() => { setPlaying(null); setProblem("This file cannot be played in this browser."); });
-  };
+    if (!b) throw new Error(lib.why(id)?.text ?? "This file is missing from this browser's storage.");
+    return b;
+  }).catch((e: Error) => setProblem(e.name === "NotSupportedError" ? "This file cannot be played in this browser." : e.message));
   const plan = (state: GameState, change: PlaylistEdit) => {
     const id = planId(setup);
     if (!id || !sc) return;
@@ -434,7 +391,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
         {sc.summary && <p class="psum">{sc.summary}</p>}
       </div>
 
-      <div class="sect" style={{ "--lc": LC.music }}>
+      <div class="sect" style={{ "--lc": LAYER_COLOR.music }}>
         <h3>Music</h3>
         {GAME_STATES.map((st) => {
           const slot = sc.slots.find((x) => x.state === st)!;
@@ -465,7 +422,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
         })}
       </div>
 
-      <div class="sect" style={{ "--lc": LC.ambience }}>
+      <div class="sect" style={{ "--lc": LAYER_COLOR.ambience }}>
         <h3>Ambience</h3>
         {sc.soundscapes.map((b, j) => (
           <div key={b.id}>
@@ -477,7 +434,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
             </div>
             {b.elements.map((el) => (
               <Line key={el.id} sel={is({ k: "part", bed: b.id, el: el.id })} onSel={() => setSel({ k: "part", bed: b.id, el: el.id })} name={el.label}
-                tags={[el.type === "continuous" ? "continuous" : `every ${el.interval_s?.[0] ?? 8}–${el.interval_s?.[1] ?? 25} s`, el.default_on ? "" : "starts off", el.assets.length > 1 ? `${el.assets.length} takes` : ""]}
+                tags={[el.type === "continuous" ? "continuous" : `every ${el.interval_s?.[0] ?? SPOT_INTERVAL[0]}–${el.interval_s?.[1] ?? SPOT_INTERVAL[1]} s`, el.default_on ? "" : "starts off", el.assets.length > 1 ? `${el.assets.length} takes` : ""]}
                 chip={el.assets.length ? "Ready" : "Empty"} />
             ))}
             {!b.elements.length && <div class="none">No parts yet. A background is made of parts you can switch on and off in play.</div>}
@@ -490,7 +447,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
         }}>+ Add another background (a second room, night, rain)</button>
       </div>
 
-      <div class="sect" style={{ "--lc": LC.fx, paddingBottom: "16px" }}>
+      <div class="sect" style={{ "--lc": LAYER_COLOR.fx, paddingBottom: "16px" }}>
         <h3>Sounds · keys 1–8</h3>
         <div class="tiles">
           {sc.pads.map((p) => {
@@ -524,9 +481,6 @@ async function addMusic(c: Ctx, st: GameState, assets: Asset[]) {
   c.plan(st, { add: assets });
 }
 
-// Round to whole seconds first, so 3:59.6 reads 4:00 and never 3:60.
-const dur = (ms: number) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
-
 
 /**
  * The tracks of one state's music. Each can be dragged into a new order (or moved with ↑ ↓ on its
@@ -547,7 +501,7 @@ function SlotTracks({ c, st, pins, ordered }: { c: Ctx; st: GameState; pins: str
         const name = a?.title ?? "(file missing in this browser)";
         return (
           <Line key={id} sel={is({ k: "track", state: st, id })} onSel={() => setSel({ k: "track", state: st, id })} name={name}
-            tags={[a?.moods?.[0] ?? "", a?.vocals && a.vocals !== "none" ? (a.vocals === "wordless" ? "wordless choir" : "lyrics") : "", a?.duration_ms ? dur(a.duration_ms) : ""]}
+            tags={[a?.moods?.[0] ?? "", a?.vocals && a.vocals !== "none" ? (a.vocals === "wordless" ? "wordless choir" : "lyrics") : "", length(a?.duration_ms)]}
             chip={a ? "Ready" : "Missing"}
             order={pins.length > 1 ? { n: ordered ? k + 1 : undefined, grip: r.handle(k, name), drag: r.dragging === k } : undefined} />
         );
@@ -617,7 +571,7 @@ function AddPart({ c, bedId }: { c: Ctx; bedId: string }) {
   const addPart = (assets: Asset[], label?: string) => {
     if (!assets.length) return;
     // Several files are variants of one sound: the part takes their common name ("Fox bark", not "Fox bark 1").
-    const el = { ...part(label ?? (assets.length > 1 ? titleStem(assets[0].title) : assets[0].title), type), assets: assets.map((a) => a.id) };
+    const el = newPart(label ?? (assets.length > 1 ? titleStem(assets[0].title) : assets[0].title), type, assets.map((a) => a.id));
     return c.edit((s) => { s.soundscapes.find((b) => b.id === bedId)!.elements.push(el); }).then(() => c.setSel({ k: "part", bed: bedId, el: el.id }));
   };
   return (
@@ -671,7 +625,7 @@ function AddPanel({ c, eyebrow, title, kinds, inScene, fileKind, genKind, state,
   const SHOWN = 6;
   const shown = all ? sets.slice(0, 60) : sets.slice(0, SHOWN);
   const meta = (a: Asset, f: Found) => [
-    kinds.length > 1 ? a.kind.replace("_", " ") : "", a.duration_ms ? dur(a.duration_ms) : "", a.moods?.[0] ?? "",
+    kinds.length > 1 ? a.kind.replace("_", " ") : "", length(a.duration_ms), a.moods?.[0] ?? "",
     a.source === "generated" ? "generated" : a.source === "test_tone" ? "test tone" : "own file", f.local ? "" : "in the server library",
   ].filter(Boolean).join(" · ");
   /** Adds files (fetched from the server library first when this browser has no copy); several become one set. */
@@ -789,11 +743,11 @@ function TrackDetail({ c }: { c: Ctx }) {
       {a ? (
         <>
           <dl class="kv">
-            <dt>Length</dt><dd>{a.duration_ms ? dur(a.duration_ms) : "unknown"}</dd>
+            <dt>Length</dt><dd>{length(a.duration_ms) || "unknown"}</dd>
             <dt>Loudness</dt><dd>{a.loudness_lufs !== undefined && Number.isFinite(a.loudness_lufs) ? `${a.loudness_lufs} LUFS, evened out in play` : "not measured"}</dd>
             <dt>Source</dt><dd>{a.source === "generated" ? "generated" : a.source === "test_tone" ? "test tone" : "own file"}</dd>
             <dt>Mood</dt><dd class="tagrow">{a.moods?.length ? a.moods.map(moodTag) : <span class="muted">not set</span>}</dd>
-            <dt>Voices</dt><dd class="tagrow"><span class={`tagc v ${(a.vocals ?? "none") !== "none" ? "voice" : ""}`}>{VOCALS.find(([v]) => v === (a.vocals ?? "none"))![1]}</span></dd>
+            <dt>Voices</dt><dd class="tagrow"><span class={`tagc v ${(a.vocals ?? "none") !== "none" ? "voice" : ""}`}>{VOCALS_LABEL[a.vocals ?? "none"]}</span></dd>
           </dl>
           {!editing ? (
             <button class="lnk start" onClick={() => setEditing(true)}>Change labels</button>
@@ -857,16 +811,16 @@ function PartDetail({ c }: { c: Ctx }) {
         <dd>
           <div class="mode seg2">
             <button aria-pressed={el.type === "continuous"} class={el.type === "continuous" ? "on" : ""} onClick={() => set((x) => { x.type = "continuous"; x.interval_s = undefined; })}>Continuous</button>
-            <button aria-pressed={el.type === "occasional"} class={el.type === "occasional" ? "on" : ""} onClick={() => set((x) => { x.type = "occasional"; x.interval_s ??= [8, 25]; })}>Now and then</button>
+            <button aria-pressed={el.type === "occasional"} class={el.type === "occasional" ? "on" : ""} onClick={() => set((x) => { x.type = "occasional"; x.interval_s ??= [...SPOT_INTERVAL]; })}>Now and then</button>
           </div>
         </dd>
         {el.type === "occasional" && (
           <>
             <dt>Every</dt>
             <dd class="inl">
-              <DraftInput type="number" min="0" value={el.interval_s?.[0] ?? 8} aria-label="Minimum seconds" onCommit={(t) => set((x) => { const v = +t; x.interval_s = [v, Math.max(v, x.interval_s?.[1] ?? v)]; })} />
+              <DraftInput type="number" min="0" value={el.interval_s?.[0] ?? SPOT_INTERVAL[0]} aria-label="Minimum seconds" onCommit={(t) => set((x) => { const v = +t; x.interval_s = [v, Math.max(v, x.interval_s?.[1] ?? v)]; })} />
               to
-              <DraftInput type="number" min="0" value={el.interval_s?.[1] ?? 25} aria-label="Maximum seconds" onCommit={(t) => set((x) => { const v = +t; x.interval_s = [Math.min(v, x.interval_s?.[0] ?? v), v]; })} />
+              <DraftInput type="number" min="0" value={el.interval_s?.[1] ?? SPOT_INTERVAL[1]} aria-label="Maximum seconds" onCommit={(t) => set((x) => { const v = +t; x.interval_s = [Math.min(v, x.interval_s?.[0] ?? v), v]; })} />
               seconds
             </dd>
           </>

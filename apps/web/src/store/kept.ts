@@ -2,6 +2,7 @@
 // the adventure itself, to delete it. When it is the one open on this device, this device follows.
 
 import * as db from "./db";
+import type { Setup } from "./db";
 import type { SceneSync } from "./sceneSync";
 import { adventures, scenesDoc } from "./server";
 import { EMPTY, setupStore } from "./setupStore";
@@ -17,6 +18,23 @@ export async function restoreScenes(sync: SceneSync, id: string, version: number
   if (open && !(await sync.settle()) && !sync.stuck().length) throw new Error(`The scenes here are not in step with the server, so nothing was changed. ${sync.status.text}`);
   await scenesDoc.restore(id, version);
   if (open) await sync.now();
+}
+
+/**
+ * Renames what the live screen holds. A planned adventure has its one name on the server, for
+ * every device: the name goes there now, or with the next sync when the server cannot be reached
+ * (store/sceneSync.ts). An empty name is not taken.
+ */
+export async function renameSetup(setup: Setup, name: string): Promise<void> {
+  if (!name.trim()) return;
+  const id = setup.adventure_id;
+  let sent = false;
+  if (id) try { name = (await adventures.update(id, { name })).name; sent = true; } catch { /* the next sync sends it */ }
+  await setupStore.update((s) => {
+    if (s.adventure_id !== id) return false; // other scenes were opened meanwhile
+    s.name = name.trim();
+    if (id && !sent) s.name_unsent = true; else delete s.name_unsent;
+  });
 }
 
 /** Deletes an adventure on the server for every device; its scenes leave this device when they are the ones open. True when they were. */

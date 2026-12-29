@@ -11,3 +11,4 @@ export * from "./categories";
 export * from "./text";
 export * from "./sync";
 export * from "./api";
+export * from "./sceneEdit";

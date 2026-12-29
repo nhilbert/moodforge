@@ -9,8 +9,8 @@ import type { SceneSync } from "../store/sceneSync";
 import { adventures, scenesDoc, type AdventureSummary } from "../store/server";
 import { ask } from "./Confirm";
 import { Problem } from "./Problem";
+import { when } from "./format";
 
-const when = (iso: string) => new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 export function KeptOnServer({ sync, ctrl, openId }: { sync: SceneSync; ctrl: LiveController; openId?: string }) {
   const [list, setList] = useState<AdventureSummary[] | null>(null);

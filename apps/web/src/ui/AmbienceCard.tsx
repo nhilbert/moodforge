@@ -2,7 +2,7 @@
 // bottom the same Finder as the Sounds panel ("Add a part" with proposals and a search).
 
 import { useEffect, useRef, useState } from "preact/hooks";
-import { everyText, type AmbienceElement, type Scene } from "@moodforge/domain";
+import { everyText, SPOT_INTERVAL, type AmbienceElement, type Scene } from "@moodforge/domain";
 import type { LiveController } from "../live/controller";
 import { useBack } from "./back";
 import { Finder } from "./Finder";
@@ -43,7 +43,7 @@ function PartRow({ c, e }: { c: LiveController; e: AmbienceElement }) {
   const next = c.engineRef?.spotNextAt(e.id) ?? 0;
   const pinged = now - (c.t.pinged[e.id] ?? 0) < 700;
   const kd = on && c.engineRef?.partMissing(e.id) ? "file missing" : e.type === "continuous" ? "continuous"
-    : `${everyText(e.interval_s ?? [8, 20])}${on && next > now ? ` · next ${Math.ceil((next - now) / 1000)} s` : ""}`;
+    : `${everyText(e.interval_s ?? SPOT_INTERVAL)}${on && next > now ? ` · next ${Math.ceil((next - now) / 1000)} s` : ""}`;
   return (
     <div class={`el ${on ? "" : "off"} ${pinged ? "ping" : ""}`}>
       <button class={`sw ${on ? "on" : ""}`} onClick={() => void c.toggleElement(e.id)} role="switch" aria-checked={on} aria-label={e.label} />

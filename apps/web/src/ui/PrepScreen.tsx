@@ -10,7 +10,9 @@ import {
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
 import { setupStore } from "../store/setupStore";
-import { playBlob } from "./playBlob";
+import { count } from "./format";
+import { LAYER_COLOR, STATE_LABEL } from "./labels";
+import { usePreview } from "./usePreview";
 import type { Leave, NavSlot } from "./types";
 import { Problem } from "./Problem";
 import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health, type Usage } from "../store/server";
@@ -42,9 +44,7 @@ const LAST_KEY = "moodforge.adventure";
 const remember = (id: string) => { try { localStorage.setItem(LAST_KEY, id); } catch { /* private mode */ } };
 const recall = () => { try { return localStorage.getItem(LAST_KEY) ?? ""; } catch { return ""; } };
 
-const LC = { music: "var(--c-music)", ambience: "var(--c-atmo)", fx: "var(--c-fx)" } as const;
-const STATES: [GameState, string][] = [["normal", "Normal"], ["fight", "Fight"], ["success", "Success"]];
-const fmt = (n: number) => n.toLocaleString("en-US");
+const STATES = Object.entries(STATE_LABEL) as [GameState, string][];
 const DEFAULTS = "defaults";
 
 type Pill = "lib" | "gen" | "dem" | "run" | "rdy" | "fail";
@@ -73,7 +73,7 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
   const [replanned, setReplanned] = useState<string | null>(null);
   const [, force] = useState(0);
   const toastT = useRef<number | undefined>(undefined);
-  const audio = useRef<HTMLAudioElement | null>(null);
+  const { play, stop } = usePreview();
 
   useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
   const toast = (m: string) => { setToast(m); clearTimeout(toastT.current); toastT.current = window.setTimeout(() => setToast(null), 2200); };
@@ -374,20 +374,16 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
     const x = extra(i)?.assets ?? [];
     const pick = x[Math.floor(Math.random() * x.length)];
     if (!pick) return;
-    audio.current?.pause();
+    stop(); // ▶ starts from the front, also on the line that sounds
     const local = pick.sha256 ? localBySha.get(pick.sha256) : undefined;
-    let el: HTMLAudioElement;
-    if (local) {
+    await play(pick.id, async () => {
+      if (!local) return assetUrl(pick.id);
       const b = await lib.blob(local.id);
       if (!b) throw new Error(lib.why(local.id)?.text ?? `“${local.title}” is missing from this browser's storage.`);
-      el = playBlob(b);
-    } else el = new Audio(await assetUrl(pick.id));
-    audio.current = el;
-    await el.play();
+      return b;
+    });
     toast(`▶ ${i.label}${x.length > 1 ? ` (take ${x.indexOf(pick) + 1} of ${x.length})` : ""}`);
   };
-  const stop = () => { audio.current?.pause(); audio.current = null; };
-  useEffect(() => stop, []);
 
   // ---- render ----
   if (srv === undefined) return <div class="pv">{nav()}<div class="pv-empty" data-tour="prep">Connecting to the library server…</div></div>;
@@ -417,7 +413,7 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
       {step === 2 && plan && counts && (
         <span class="sum">
           <span><b>{counts.lib}</b> from library</span>
-          <span><b>{counts.gen}</b> to generate{t.credits ? <> · ~{fmt(t.credits)} credits</> : null}</span>
+          <span><b>{counts.gen}</b> to generate{t.credits ? <> · ~{count(t.credits)} credits</> : null}</span>
           <span><b>{counts.dem}</b> on demand</span>
           <span><b>{t.local}/{t.total}</b> in this browser</span>
         </span>
@@ -613,7 +609,7 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
           <>
             <div class="srcline">
               <b>{adv.source.filename}</b>
-              <span class="muted">{adv.source.pages.length} {adv.source.pages.length === 1 ? "page" : "pages"} · {fmt(adv.source.chars)} characters{plan?.language ? ` · ${plan.language}` : ""}</span>
+              <span class="muted">{adv.source.pages.length} {adv.source.pages.length === 1 ? "page" : "pages"} · {count(adv.source.chars)} characters{plan?.language ? ` · ${plan.language}` : ""}</span>
               <span class="sp" />
               <button class="lnk" onClick={onNew}>Use another text</button>
             </div>
@@ -624,7 +620,7 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
                 <dt>Time</dt><dd>{minutes ? `${minutes} minutes from the guide's own numbers` : "no times in the text"}</dd>
                 <dt>Fights</dt><dd>{fights.length ? `${fights.length} ${fights.length === 1 ? "place" : "places"} (${fights.map((p) => p.name).join(", ")})` : "none planned"}</dd>
                 {plan.warnings.length > 0 && <><dt>Check</dt><dd>{plan.warnings.join("; ")}</dd></>}
-                <dt>Planner</dt><dd>{plan.planner.model}{plan.planner.usage?.usd != null && plan.planner.usage.input_tokens ? ` · ${fmt(plan.planner.usage.input_tokens)} in, ${fmt(plan.planner.usage.output_tokens)} out · about $${plan.planner.usage.usd.toFixed(2)}` : ""}</dd>
+                <dt>Planner</dt><dd>{plan.planner.model}{plan.planner.usage?.usd != null && plan.planner.usage.input_tokens ? ` · ${count(plan.planner.usage.input_tokens)} in, ${count(plan.planner.usage.output_tokens)} out · about $${plan.planner.usage.usd.toFixed(2)}` : ""}</dd>
                 {adv.other_plan && (
                   <><dt>{adv.other_plan.newer ? "Newer plan" : "Planned again"}</dt>
                     <dd>{adv.other_plan.newer ? "Compared to this one: " : ""}{changesText(adv.other_plan.changes)}. {pl?.status !== "running" && <button class="lnk" onClick={onUndo}>{adv.other_plan.newer ? "Use the newer plan again" : "Undo: back to the previous plan"}</button>}</dd></>
@@ -648,7 +644,7 @@ function Intake({ srv, adv, list, onPick, onNew, onCreate, onSetting, onPlan, on
                 ? <><button class="btn pri" onClick={onShowPlan}>Show plan ▸</button><button class="btn" onClick={onPlan}>Plan again</button></>
                 : <button class="btn pri" disabled={!adv} onClick={onPlan}>Read and plan</button>}
               <span class="muted">
-                {adv ? `One request to ${srv.planner.model}, about ${fmt(Math.round(adv.source.chars / 3.2 / 1000))}k tokens of text.${costText(adv.plan_cost)}${plannerLeft(usage)}` : "Give the adventure first."}
+                {adv ? `One request to ${srv.planner.model}, about ${count(Math.round(adv.source.chars / 3.2 / 1000))}k tokens of text.${costText(adv.plan_cost)}${plannerLeft(usage)}` : "Give the adventure first."}
                 {plan && " Planning again keeps your edits."}
               </span>
             </div>
@@ -769,7 +765,7 @@ function PlanColumn(props: PlanColProps) {
       <div class="col plan">
         <div class="phead"><span class="hd5">Whole adventure</span><h2>Fallback music</h2>
           <div class="meta"><span class="mchip why">plays wherever a place has no fight or success music of its own</span></div></div>
-        <div class="sect" style={{ "--lc": LC.music }}>
+        <div class="sect" style={{ "--lc": LAYER_COLOR.music }}>
           <h3>Music</h3>
           {STATES.filter(([s]) => s !== "normal").map(([s, label]) => (
             <div key={s}><div class="grp">{label}</div>{defaults.filter((d) => d.state === s).map((i) => <Row key={i.id} i={i} {...props} />)}</div>
@@ -808,13 +804,13 @@ function PlanColumn(props: PlanColProps) {
             {scope.local === scope.total
               ? <span class="mchip okchip">This place is ready in this browser</span>
               : <button class="mchip act" disabled={props.busy} onClick={props.onPrepare}>
-                  {scope.missing ? `Prepare only this place · ${scope.missing} to generate · ~${fmt(scope.credits)} credits` : scope.running ? "Prepare only this place · generating…" : `Store this place in this browser · ${scope.toStore}`}
+                  {scope.missing ? `Prepare only this place · ${scope.missing} to generate · ~${count(scope.credits)} credits` : scope.running ? "Prepare only this place · generating…" : `Store this place in this browser · ${scope.toStore}`}
                 </button>}
           </div>
         )}
       </div>
 
-      <div class="sect" style={{ "--lc": LC.music }}>
+      <div class="sect" style={{ "--lc": LAYER_COLOR.music }}>
         <h3>Music</h3>
         {STATES.map(([s, label]) => {
           const own = music.filter((i) => i.state === s);
@@ -838,7 +834,7 @@ function PlanColumn(props: PlanColProps) {
         })}
       </div>
 
-      <div class="sect" style={{ "--lc": LC.ambience }}>
+      <div class="sect" style={{ "--lc": LAYER_COLOR.ambience }}>
         <h3>Ambience</h3>
         {place.soundscapes.map((sc, j) => {
           const parts = items.filter((i) => i.layer === "ambience" && i.soundscape_id === sc.id);
@@ -853,7 +849,7 @@ function PlanColumn(props: PlanColProps) {
         {!items.some((i) => i.layer === "ambience") && <div class="none">No ambience planned.</div>}
       </div>
 
-      <div class="sect" style={{ "--lc": LC.fx, paddingBottom: "16px" }}>
+      <div class="sect" style={{ "--lc": LAYER_COLOR.fx, paddingBottom: "16px" }}>
         <h3>Sounds</h3>
         {fx.map((i) => <Row key={i.id} i={i} {...props} />)}
         {!fx.length && <div class="none">No sounds planned.</div>}
@@ -885,7 +881,7 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, o
     // Music added by hand: nothing to describe or generate, only what it holds and a way out of the plan.
     const n = x?.assets.length ?? 0;
     return (
-      <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LC[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) onSel(i.id); }}>
+      <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LAYER_COLOR[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) onSel(i.id); }}>
         <button class="n" aria-expanded={on} onClick={() => onSel(i.id)}>{i.label} <em>{n} track{n === 1 ? "" : "s"}</em></button>
         <span class={`st ${p}`}>{p === "rdy" && !isLocal(i) ? "In the library" : PILL[p]}</span>
         <span class="p">{x?.assets.map((a) => a.title).join(" · ")}</span>
@@ -903,7 +899,7 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, o
     );
   }
   return (
-    <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LC[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("textarea,button,select")) onSel(i.id); }}>
+    <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LAYER_COLOR[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("textarea,button,select")) onSel(i.id); }}>
       <button class="n" aria-expanded={on} onClick={() => onSel(i.id)}>{i.label} {tags.map((t) => <em key={t}>{t}</em>)}</button>
       <button class={`st ${p}`} title={title} onClick={() => onCycle(i)}>{p === "rdy" && !isLocal(i) ? "Generated" : PILL[p]}</button>
       <span class="p">{i.prompt}</span>
@@ -929,9 +925,9 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, o
                 <button onClick={() => onListen(i)}>▶ Listen</button>
                 <button disabled={busy || p === "run"} onClick={() => onTake(i)}>Other take</button>
                 {i.file_check && <button title="The last plan describes this line differently from what its files were made for" onClick={() => onChecked(i)}>The files fit</button>}
-                {!!x.opener_credits && p !== "run" && <button disabled={busy} title="The crescendo the fight starts with is missing: its take failed" onClick={() => onGenerate(i)}>Make the missing opener · ~{fmt(x.opener_credits)} credits</button>}
+                {!!x.opener_credits && p !== "run" && <button disabled={busy} title="The crescendo the fight starts with is missing: its take failed" onClick={() => onGenerate(i)}>Make the missing opener · ~{count(x.opener_credits)} credits</button>}
               </>
-            ) : p !== "run" ? <button disabled={busy} onClick={() => onGenerate(i)}>Generate this now{x?.credits ? ` · ~${fmt(x.credits)} credits` : ""}</button> : null}
+            ) : p !== "run" ? <button disabled={busy} onClick={() => onGenerate(i)}>Generate this now{x?.credits ? ` · ~${count(x.credits)} credits` : ""}</button> : null}
             <button onClick={() => onRemove(i)}>Remove</button>
             <span>
               {i.source?.quote
@@ -990,7 +986,7 @@ function SourceColumn({ adv, place, section, sel, onMark }: { adv: AdventureView
         let pos = 0;
         for (const m of b.marks) {
           if (m.a > pos) parts.push(b.para.slice(pos, m.a));
-          parts.push(<mark key={m.item.id} style={{ "--mk": LC[m.item.layer] }} class={sel === m.item.id ? "act" : ""} title={m.item.label} role="button" tabIndex={0} aria-pressed={sel === m.item.id} onClick={() => onMark(m.item.id)}
+          parts.push(<mark key={m.item.id} style={{ "--mk": LAYER_COLOR[m.item.layer] }} class={sel === m.item.id ? "act" : ""} title={m.item.label} role="button" tabIndex={0} aria-pressed={sel === m.item.id} onClick={() => onMark(m.item.id)}
             onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onMark(m.item.id); } }}>{b.para.slice(m.a, m.b)}</mark>);
           pos = m.b;
         }

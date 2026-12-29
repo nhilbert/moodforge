@@ -13,9 +13,9 @@ import { adventures as api, download, musicPrompt, requestAndFetch, settings as 
 import { ask } from "./Confirm";
 import { costLines } from "./budget";
 import { planMusic } from "../store/planMusic";
+import { mmss } from "./format";
 
 const plus = <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>;
-const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 
 export function NewTakeButton({ c, adventureId }: { c: LiveController; adventureId?: string }) {
   const busy = !!c.t.takeStatus;

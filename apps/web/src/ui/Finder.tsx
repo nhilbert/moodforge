@@ -11,7 +11,7 @@
 // to the end of the scene's sound list (or, with `replace`, into that sound's place).
 
 import { useEffect, useState } from "preact/hooks";
-import { lengthInText, type AmbienceElement, type Asset, type AssetKind, type PlanItem, type Scene } from "@moodforge/domain";
+import { lengthInText, newPart, type AmbienceElement, type Asset, type AssetKind, type PlanItem, type Scene } from "@moodforge/domain";
 import { ensureLocal, matchesQuery, serverLibrary, variantSets, wholeLibrary, type VariantSet } from "../store/variants";
 import type { LiveController, Target } from "../live/controller";
 import { adventures as api, download, preview, requestAndFetch, type AdventureView } from "../store/server";
@@ -19,6 +19,7 @@ import { codeOf } from "../store/errors";
 import { ask } from "./Confirm";
 import { costLines } from "./budget";
 import { message } from "./Problem";
+import { count } from "./format";
 
 export type FinderKind = "ambience" | "fx";
 
@@ -27,7 +28,6 @@ type Proposal =
   | { src: "plan"; key: string; label: string; item: PlanItem; credits: number; stored: boolean };
 
 const MAX_PROPOSALS = 3;
-const fmtN = (n: number) => n.toLocaleString("en");
 
 export function Finder({ c, kind, adventureId, inputId, placeholder, replace, onPlaced }: {
   c: LiveController; kind: FinderKind; adventureId?: string; inputId: string; placeholder: string;
@@ -63,7 +63,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
   // and does not play here.
   const use = async (label: string, assets: string[], at: Target, item?: PlanItem) => {
     if (kind === "ambience") {
-      await c.addPart(item ? planElement(item, assets) : { id: "", label, type: "continuous", assets, default_on: true, level: 0.6, pan_range: 0.7 }, at);
+      await c.addPart(item ? planElement(item, assets) : newPart(label, "continuous", assets), at);
       return;
     }
     const here = at.sceneId === c.s.sceneId;
@@ -125,10 +125,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
     setQ("");
     if (kind !== "ambience") { await use(set.title, [local[0].id], at); return; }
     const spot = local[0].kind !== "ambience_bed";
-    await c.addPart({
-      id: "", label: set.title, type: spot ? "occasional" : "continuous", assets: local.map((a) => a.id),
-      default_on: true, level: 0.6, pan_range: 0.7, interval_s: spot ? [6, 20] : undefined,
-    }, at);
+    await c.addPart(newPart(set.title, spot ? "occasional" : "continuous", local.map((a) => a.id)), at);
   });
   const findOnServer = (text: string) => run("search", async () => {
     const at = c.target();
@@ -155,9 +152,9 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
       <div class="props">
         {proposals.map((p) => (
           <button key={p.key} class={`prop ${p.src}`} disabled={!!pending[p.key]} onClick={() => void take(p)}
-            title={p.src === "local" ? `From ${p.from}` : p.stored ? "In the library: download and use" : `Generate, about ${fmtN(p.credits)} credits`}>
+            title={p.src === "local" ? `From ${p.from}` : p.stored ? "In the library: download and use" : `Generate, about ${count(p.credits)} credits`}>
             + {p.label}
-            <small>{pending[p.key] ?? (p.src === "local" ? p.from : p.stored ? "library" : `~${fmtN(p.credits)} cr`)}</small>
+            <small>{pending[p.key] ?? (p.src === "local" ? p.from : p.stored ? "library" : `~${count(p.credits)} cr`)}</small>
           </button>
         ))}
         {!proposals.length && <span class="foot">{adventureId && offline ? `${offline}: only ${what}s in this browser can be added.` : `No ${what} proposals for this place.`}</span>}
@@ -259,10 +256,7 @@ function planProposals(adv: AdventureView | null, scenes: Scene[], layer: "ambie
 
 function planElement(i: PlanItem, assets: string[]): AmbienceElement {
   const type = i.element?.type ?? "continuous";
-  return {
-    id: i.id, label: i.label, type, assets, default_on: true, level: 0.6, pan_range: 0.7,
-    interval_s: type === "occasional" ? i.element?.interval_s ?? [6, 20] : undefined,
-  };
+  return newPart(i.label, type, assets, i.element?.interval_s ? { interval_s: i.element.interval_s } : {});
 }
 
 /** Polls the adventure until the item's generation is done; returns its server assets. */

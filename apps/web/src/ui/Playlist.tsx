@@ -14,8 +14,8 @@ import { planMusic } from "../store/planMusic";
 import { labelServerCopy } from "../store/server";
 import { GRIP, useReorder } from "./reorder";
 import { Sheet } from "./Sheet";
+import { length } from "./format";
 
-const mmss = (ms?: number) => { if (!ms) return ""; const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const STATE = { normal: "Normal", fight: "Fight", success: "Success" } as const;
 
 /** The divider's place in the dragged list. */
@@ -74,7 +74,7 @@ export function Playlist({ c, close, adventureId, online }: { c: LiveController;
           onClick={() => { close(); if (!on) void c.playTrack(id); }} title={on ? "Playing now" : "Play this now"}>
           <span class="n">{on ? "▶" : pl.mode === "sequence" ? (k < cut ? k + 1 : k - cut) : ""}</span>
           <b>{a?.title ?? "(file missing in this browser)"}</b>
-          <small>{mmss(a?.duration_ms)}</small>
+          <small>{length(a?.duration_ms)}</small>
           <em>
             {(a?.moods ?? []).map((m, i) => <span key={m} class="pl-mood" style={{ "--mc": DEFAULT_MOODS[m] }}>{i ? " · " : ""}{m}</span>)}
             {[on ? "playing now" : "", a?.vocals && a.vocals !== "none" ? (a.vocals === "wordless" ? "wordless choir" : "lyrics") : "", pl.skipped.has(id) ? "set aside with 👎" : ""].filter(Boolean).map((t) => <span key={t}> · {t}</span>)}

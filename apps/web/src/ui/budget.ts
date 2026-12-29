@@ -2,16 +2,16 @@
 // nobody has to look it up in Settings, and as a warning when the server is going to refuse it.
 
 import { settings, type Usage } from "../store/server";
+import { count } from "./format";
 
-const n = (v: number) => v.toLocaleString("en-US");
 
 /** The line for a question about `credits` more. Empty without a monthly budget. */
 export function leftAfter(u: Pick<Usage, "cap" | "left">, credits: number): string {
   if (!u.cap || u.left === null || u.left === undefined) return "";
   const left = Math.max(0, u.left);
   return credits > left
-    ? `That is more than the ${n(left)} of ${n(u.cap)} credits left this month, so the server will refuse it. The limit is under Settings › Budget.`
-    : `${n(left - credits)} of ${n(u.cap)} credits are left this month afterwards.`;
+    ? `That is more than the ${count(left)} of ${count(u.cap)} credits left this month, so the server will refuse it. The limit is under Settings › Budget.`
+    : `${count(left - credits)} of ${count(u.cap)} credits are left this month afterwards.`;
 }
 
 /** The planner is paid in dollars: what is left of its month, for beside "Read and plan". */
@@ -31,5 +31,5 @@ export async function budgetLine(credits: number): Promise<string> {
 
 /** The lines about cost in a question before something is generated. */
 export async function costLines(credits: number, before = ""): Promise<string[]> {
-  return [`${before}About ${n(credits)} ElevenLabs credits (estimate).`, await budgetLine(credits)].filter(Boolean);
+  return [`${before}About ${count(credits)} ElevenLabs credits (estimate).`, await budgetLine(credits)].filter(Boolean);
 }

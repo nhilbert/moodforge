@@ -1,6 +1,6 @@
 // The background in play: which one, its parts switched and changed for this session, and parts added to it.
 
-import { T, newId, type AmbienceElement, type Asset, type Scene, type Soundscape } from "@moodforge/domain";
+import { T, newId, newPart, partType, type AmbienceElement, type Asset, type Scene, type Soundscape } from "@moodforge/domain";
 import type { Part } from "../audio/types";
 import type { LiveHost } from "./host";
 import type { SceneSaves } from "./sceneSaves";
@@ -107,11 +107,7 @@ export class LiveAmbience {
   }
 
   async addElement(a: Asset) {
-    await this.addPart({
-      id: newId(), label: a.title, type: a.kind === "ambience_spot" ? "occasional" : "continuous",
-      assets: [a.id], default_on: true, level: 0.6,
-      interval_s: a.kind === "ambience_spot" ? [6, 20] : undefined, pan_range: 0.7,
-    });
+    await this.addPart(newPart(a.title, partType(a), [a.id]));
   }
 
   /**

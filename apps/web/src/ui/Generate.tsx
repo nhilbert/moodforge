@@ -2,7 +2,7 @@
 // matches (listen with ▶, tick what fits), then the server reuses the ticked ones and
 // generates the rest. Results land in this browser. Asset-reuse research, R1 and R2.
 
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import {
   expandRequest, guessCategory, lengthInText, specKey, INTENSITIES, MUSIC_MOODS, SFX_MAX_S, SFX_MIN_S, SOUND_CATEGORIES, splitNegation,
   type AssetKind, type AssetRequestInput, type GameState, type Intensity, type RequestChoices,
@@ -10,6 +10,8 @@ import {
 import type { Library } from "../store/library";
 import { Problem } from "./Problem";
 import { fileUrl, musicPrompt, preview, requestAndFetch, type Fetched, type Health, type Preview } from "../store/server";
+import { length } from "./format";
+import { usePreview } from "./usePreview";
 
 interface Props {
   lib: Library;
@@ -35,7 +37,6 @@ const KIND_NOTE: Partial<Record<AssetKind, string>> = {
 const SPEC_LABEL = (k: string) =>
   ({ "music:opener": "Fight opener", "music:bed": "Fight takes", music: "Music", stinger: "Stingers" })[k] ?? "Library matches";
 
-const mmss = (ms: number) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 const isMusicKind = (k: AssetKind) => k === "music" || k === "stinger";
 
@@ -60,13 +61,11 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label
   const [picked, setPicked] = useState<Record<string, string[]> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<unknown>(null);
-  const [playing, setPlaying] = useState<string | null>(null);
-  const audio = useRef<HTMLAudioElement | null>(null);
+  const { playing, play, stop } = usePreview();
   const [writing, setWriting] = useState(false);
   /** The last prompt Claude wrote; when the text still equals it, "Rewrite" asks for a fresh one. */
   const [aiText, setAiText] = useState("");
 
-  useEffect(() => () => audio.current?.pause(), []);
   if (!srv) return null;
 
   const music = isMusicKind(kind);
@@ -114,23 +113,12 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label
     const next = { ...(picked ?? {}), [key]: cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id] };
     void find(next);
   };
-  const listen = async (id: string) => {
-    audio.current?.pause();
-    if (playing === id) { setPlaying(null); return; }
-    try {
-      const a = new Audio(await fileUrl(id));
-      a.onended = () => setPlaying(null);
-      audio.current = a;
-      setPlaying(id);
-      await a.play();
-    } catch (e) { setErr(e); setPlaying(null); }
-  };
+  const listen = (id: string) => play(id, () => fileUrl(id)).catch(setErr);
   const go = async () => {
     if (!pre || !checked) return;
     const asked = checked.input;
     setErr(null);
-    audio.current?.pause();
-    setPlaying(null);
+    stop();
     setBusy("Starting…");
     try {
       const r = await requestAndFetch(lib, asked, setBusy, choices(picked));
@@ -224,7 +212,7 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label
                 <button class="b play" type="button" aria-label={`Listen to ${m.asset.title}`} onClick={(e) => { e.preventDefault(); void listen(m.asset.id); }}>{playing === m.asset.id ? "■" : "▶"}</button>
                 <span class="nm" title={m.asset.description || m.asset.title}>
                   <span class="t">{m.asset.title}</span>
-                  <small>{[m.asset.duration_ms ? mmss(m.asset.duration_ms) : "", m.asset.moods?.[0] ?? "", `${Math.round(m.score * 100)}% match`, x.plan.worn.includes(m.asset.id) ? "heard often" : ""].filter(Boolean).join(" · ")}</small>
+                  <small>{[length(m.asset.duration_ms), m.asset.moods?.[0] ?? "", `${Math.round(m.score * 100)}% match`, x.plan.worn.includes(m.asset.id) ? "heard often" : ""].filter(Boolean).join(" · ")}</small>
                 </span>
               </label>
             ))}
@@ -239,7 +227,7 @@ export function GenerateButton({ lib, srv, kind, state, hint, mood, scene, label
         {pre
           ? <button class="b pri" disabled={!!busy || writing || (!srv.generator && total > 0)} onClick={go}>{total ? `Get it (${total} new)` : "Use selected"}</button>
           : <button class="b pri" disabled={!text.trim() || !!busy || writing} onClick={() => find(null)}>Check library and cost</button>}
-        <button class="b" disabled={!!busy} onClick={() => { audio.current?.pause(); setOpen(false); reset(); setErr(null); }}>Cancel</button>
+        <button class="b" disabled={!!busy} onClick={() => { stop(); setOpen(false); reset(); setErr(null); }}>Cancel</button>
       </div>
       {busy && <div class="gstat" role="status"><span class="spin" aria-hidden="true" />{busy}</div>}
       <Problem err={err} onDismiss={() => setErr(null)} />

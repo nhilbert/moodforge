@@ -5,10 +5,10 @@
 // Upload: files chosen with the button or dropped anywhere on the page, each checked against the
 // library first so the same piece is not stored twice (store/ownFiles.ts).
 
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import {
-  DEFAULT_MOODS, GAME_STATES, guessCategory, MUSIC_MOODS, newId, soundCategory, SOUND_CATEGORIES,
-  type Asset, type AssetKind, type GameState, type Scene, type Vocals,
+  DEFAULT_MOODS, GAME_STATES, guessCategory, MUSIC_MOODS, addToScene, takeFromScene, soundCategory, SOUND_CATEGORIES,
+  type Asset, type AssetKind, type GameState, type Scene, type ScenePlace,
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import { planId, type Setup } from "../store/db";
@@ -18,7 +18,9 @@ import { MonitorX, Trash2, Undo2, CloudUpload, Upload } from "lucide-preact";
 import { ACCEPT } from "../store/library";
 import { setupStore } from "../store/setupStore";
 import { codeOf } from "../store/errors";
-import { playBlob } from "./playBlob";
+import { length } from "./format";
+import { VOCALS, VOCALS_LABEL } from "./labels";
+import { usePreview } from "./usePreview";
 import { bringInAsking, broughtNotes, DropZone, useFileDrag } from "./FileDrop";
 import { Problem } from "./Problem";
 import { EditableTitle } from "./EditableTitle";
@@ -54,7 +56,6 @@ const CATEGORY_LIST = (() => {
   });
   return [...out, ["Other", SOUND_CATEGORIES.filter((c) => left.has(c.id))] as const].filter(([, l]) => l.length);
 })();
-const VOCALS: [Vocals, string][] = [["none", "Instrumental"], ["wordless", "Wordless choir"], ["lyrics", "Lyrics"]];
 const PAGE = 60;
 
 type Sort = "new" | "old" | "az" | "za" | "long" | "short" | "used";
@@ -73,7 +74,6 @@ interface Entry {
   a: Asset;
 }
 
-const mmss = (ms?: number) => { if (!ms) return ""; const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const isMusicGroup = (g: Group) => g === "music" || g === "all";
 const groupOf = (k: AssetKind): Exclude<Group, "all"> => (k === "music" || k === "stinger" ? "music" : k === "fx" ? "fx" : "ambience");
 
@@ -119,9 +119,7 @@ export function LibraryScreen({ lib, setup, srv }: {
   const [err, setErr] = useState<unknown>(null);
   /** Rows filed under another kind in this view: they stay in place (with a note) until the filters change. */
   const [kept, setKept] = useState<Set<string>>(new Set());
-  const [playing, setPlaying] = useState<string | null>(null);
-  const audio = useRef<HTMLAudioElement | null>(null);
-  useEffect(() => () => audio.current?.pause(), []);
+  const { playing, play } = usePreview();
 
   // The server library, once per visit (all kinds; the filters work on the merged list).
   useEffect(() => {
@@ -188,19 +186,12 @@ export function LibraryScreen({ lib, setup, srv }: {
   const counts = { all: entries.length, browser: entries.filter((e) => e.local).length, serverOnly: entries.filter((e) => !e.local).length };
   const isMusic = group === "music" || group === "all";
 
-  const listen = async (e: Entry) => {
-    audio.current?.pause();
-    if (playing === e.key) { setPlaying(null); return; }
-    try {
-      const b = e.local && (await lib.blob(e.local.id));
-      if (e.local && !b) throw new Error(lib.why(e.local.id)?.text ?? `“${e.a.title}” is missing from this browser's storage.`);
-      const el = b ? playBlob(b) : new Audio(await fileUrl(e.server!.id));
-      el.addEventListener("ended", () => setPlaying(null));
-      audio.current = el;
-      setPlaying(e.key);
-      await el.play();
-    } catch (x) { setPlaying(null); setErr(x); }
-  };
+  const listen = (e: Entry) => play(e.key, async () => {
+    if (!e.local) return fileUrl(e.server!.id);
+    const b = await lib.blob(e.local.id);
+    if (!b) throw new Error(lib.why(e.local.id)?.text ?? `“${e.a.title}” is missing from this browser's storage.`);
+    return b;
+  }).catch(setErr);
 
   /** This browser's copy, downloaded from the server when there is none yet. */
   const localCopy = async (e: Entry) => e.local ?? download(lib, e.server!);
@@ -240,7 +231,7 @@ export function LibraryScreen({ lib, setup, srv }: {
     for (const sc of setup.scenes) for (const sl of sc.slots) {
       if (sl.pins.includes(id) || sl.opener === id) void planMusic(lib, planId(setup), sc.id, sl.state, { remove: [local] }).catch((x: Error) => setErr(new Error(`${PLAN_NOT_UPDATED} (${x.message})`)));
     }
-    if (inScenes) await setupStore.update((s) => { for (const sc of s.scenes) unuse(sc, id); });
+    if (inScenes) await setupStore.update((s) => { for (const sc of s.scenes) takeFromScene(sc, id); });
   };
   /** Frees the room a file takes here; the server library keeps it. */
   const removeHere = async (e: Entry) => { try { await lib.removeHere(e.local!.id); } catch (x) { setErr(x); } };
@@ -467,8 +458,8 @@ export function LibraryScreen({ lib, setup, srv }: {
                 <div class="nm" title={a.description || a.title}>
                   <EditableTitle value={a.title} onSave={(title) => label(e, { title })} label="Rename" />
                   <small>
-                    {[KIND_LABEL[a.kind], a.role === "opener" ? "fight opener" : st ? `for ${st}` : "", mmss(a.duration_ms),
-                      groupOf(a.kind) === "music" ? VOCALS.find(([v]) => v === (a.vocals ?? "none"))![1] : soundCategory(a.category)?.label ?? a.category ?? "",
+                    {[KIND_LABEL[a.kind], a.role === "opener" ? "fight opener" : st ? `for ${st}` : "", length(a.duration_ms),
+                      groupOf(a.kind) === "music" ? VOCALS_LABEL[a.vocals ?? "none"] : soundCategory(a.category)?.label ?? a.category ?? "",
                       a.source === "generated" ? "generated" : a.source === "test_tone" ? "test tone" : "own file"].filter(Boolean).join(" · ")}
                   </small>
                   <span class="tagrow">
@@ -536,7 +527,7 @@ export function LibraryScreen({ lib, setup, srv }: {
               {isOpen === "add" && (
                 <AddToScene e={e} setup={setup} defaultState={st} onAdd={async (sceneId, target) => {
                   const local = await localCopy(e);
-                  await setupStore.update((s) => addTo(s.scenes.find((x) => x.id === sceneId), local, target));
+                  await setupStore.update((s) => { const sc = s.scenes.find((x) => x.id === sceneId); if (sc) addToScene(sc, local, target); });
                   if ("state" in target) void planMusic(lib, planId(setup), sceneId, target.state, { add: [local] }).catch((x) => setErr(new Error(`${PLAN_NOT_UPDATED} (${(x as Error).message})`)));
                   setOpen(null);
                 }} onError={setErr} />
@@ -554,47 +545,9 @@ export function LibraryScreen({ lib, setup, srv }: {
   );
 }
 
-/** Takes a file out of a scene: music slots, ambience parts (a part left without files goes) and sound keys. */
-function unuse(sc: Scene, id: string) {
-  for (const sl of sc.slots) { sl.pins = sl.pins.filter((x) => x !== id); if (sl.opener === id) sl.opener = null; }
-  for (const b of sc.soundscapes) {
-    for (const e of b.elements) e.assets = e.assets.filter((x) => x !== id);
-    b.elements = b.elements.filter((e) => e.assets.length);
-  }
-  sc.pads = sc.pads.map((p) => (p.asset_id === id ? { ...p, asset_id: null, label: "" } : p));
-}
-
-/** Where in a scene a file goes: a music state, an ambience background, or the sound list. */
-type Target = { state: GameState } | { bed: string } | { pads: true };
-
-function addTo(sc: Scene | undefined, a: Asset, t: Target) {
-  if (!sc) return;
-  if ("state" in t) {
-    let slot = sc.slots.find((x) => x.state === t.state);
-    if (!slot) { slot = { state: t.state, pins: [], mode: "shuffle" }; sc.slots.push(slot); }
-    if (!slot.pins.includes(a.id)) slot.pins.push(a.id);
-  } else if ("bed" in t) {
-    const bed = sc.soundscapes.find((b) => b.id === t.bed) ?? sc.soundscapes[0];
-    if (!bed || bed.elements.some((e) => e.assets.includes(a.id))) return;
-    const occasional = a.kind === "ambience_spot";
-    bed.elements.push({
-      id: newId(), label: a.title, type: occasional ? "occasional" : "continuous", assets: [a.id], default_on: true,
-      level: occasional ? 0.7 : 0.6, pan_range: 0.7, interval_s: occasional ? [8, 25] : undefined,
-    });
-  } else {
-    if (sc.pads.some((p) => p.asset_id === a.id)) return;
-    const pads = [...sc.pads].sort((x, y) => x.key - y.key);
-    const free = pads.findIndex((p, i) => i < 8 && !p.asset_id);
-    const pad = { key: 0, label: a.title, asset_id: a.id };
-    if (free >= 0) pads[free] = pad; else pads.push(pad);
-    while (pads.length < 8) pads.push({ key: 0, label: "", asset_id: null });
-    sc.pads = pads.map((p, i) => ({ ...p, key: i + 1 }));
-  }
-}
-
 function AddToScene({ e, setup, defaultState, onAdd, onError }: {
   e: Entry; setup: Setup; defaultState?: GameState;
-  onAdd: (sceneId: string, t: Target) => Promise<void>; onError: (x: unknown) => void;
+  onAdd: (sceneId: string, t: ScenePlace) => Promise<void>; onError: (x: unknown) => void;
 }) {
   const g = groupOf(e.a.kind);
   const [sceneId, setSceneId] = useState(setup.scenes[0]?.id ?? "");
@@ -603,7 +556,7 @@ function AddToScene({ e, setup, defaultState, onAdd, onError }: {
   const [bed, setBed] = useState("");
   const [busy, setBusy] = useState(false);
   if (!setup.scenes.length) return <div class="lib-edit"><p class="muted">No scenes yet. Make one on the Scenes tab first.</p></div>;
-  const target: Target = g === "music" ? { state } : g === "ambience" ? { bed: bed || sc?.soundscapes[0]?.id || "" } : { pads: true };
+  const target: ScenePlace = g === "music" ? { state } : g === "ambience" ? { bed: bed || sc?.soundscapes[0]?.id || "" } : { pads: true };
   return (
     <div class="lib-edit lib-add">
       <label><span>Scene</span>

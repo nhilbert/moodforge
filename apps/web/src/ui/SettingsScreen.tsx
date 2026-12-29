@@ -19,6 +19,7 @@ import { KeptOnServer } from "./KeptOnServer";
 import { DraftInput, DraftTextarea } from "./Draft";
 import { Fragment } from "preact";
 import { FADE_DEFAULTS, FADE_RANGE, type LiveController } from "../live/controller";
+import { count } from "./format";
 
 interface Props {
   lib: Library;
@@ -33,7 +34,6 @@ interface Props {
   leave: Leave;
 }
 
-const fmt = (n: number) => n.toLocaleString("en-US");
 
 type Conn = { state: "idle" | "checking" | "ok" | "offline" | "auth" | "error"; h?: Health; msg?: string };
 
@@ -128,8 +128,8 @@ export function SettingsScreen({ lib, setup, persisted, stopSync, sync, ctrl, le
   const ceiling = cfg?.budget.env_credits_month ?? 0;
   const capNum = Number(cap);
   const capProblem = cap.trim() === "" || !Number.isInteger(capNum) || capNum < 0 ? "Enter a whole number of credits, 0 or more."
-    : ceiling && capNum === 0 ? `The server allows at most ${fmt(ceiling)} credits per month; "no cap" is not possible.`
-    : ceiling && capNum > ceiling ? `The server allows at most ${fmt(ceiling)} credits per month.`
+    : ceiling && capNum === 0 ? `The server allows at most ${count(ceiling)} credits per month; "no cap" is not possible.`
+    : ceiling && capNum > ceiling ? `The server allows at most ${count(ceiling)} credits per month.`
     : "";
   const left = usage && usage.cap ? Math.max(0, usage.cap - usage.spent - usage.reserved) : null;
 
@@ -193,7 +193,7 @@ export function SettingsScreen({ lib, setup, persisted, stopSync, sync, ctrl, le
               </>
             )}
             <dt>Cost estimate</dt>
-            <dd>{fmt(s.rates.music_per_min)} credits per minute of music (estimate), {s.rates.sfx_per_s} per second of sound</dd>
+            <dd>{count(s.rates.music_per_min)} credits per minute of music (estimate), {s.rates.sfx_per_s} per second of sound</dd>
           </dl>
         </section>
       )}
@@ -206,19 +206,19 @@ export function SettingsScreen({ lib, setup, persisted, stopSync, sync, ctrl, le
           <p class="hint">A request that would go over the monthly cap is refused, and queued jobs are held back once it is reached. Reused library sounds cost nothing.</p>
           <div class="meter">
             <div class="mbar"><i style={{ width: `${usage.cap ? Math.min(100, (100 * (usage.spent + usage.reserved)) / usage.cap) : 0}%` }} /></div>
-            <span><b>{fmt(usage.spent)}</b> credits used in {usage.month}{usage.reserved ? `, ${fmt(usage.reserved)} reserved for running jobs` : ""}
-              {left !== null ? <> · <b>{fmt(left)}</b> left</> : " · no cap"}</span>
-            {!!usage.unclear && <span class="hint">{fmt(usage.unclear)} of them for {usage.unclear_jobs} take{usage.unclear_jobs === 1 ? "" : "s"} that never arrived: ElevenLabs may have charged them, so they count.</span>}
+            <span><b>{count(usage.spent)}</b> credits used in {usage.month}{usage.reserved ? `, ${count(usage.reserved)} reserved for running jobs` : ""}
+              {left !== null ? <> · <b>{count(left)}</b> left</> : " · no cap"}</span>
+            {!!usage.unclear && <span class="hint">{count(usage.unclear)} of them for {usage.unclear_jobs} take{usage.unclear_jobs === 1 ? "" : "s"} that never arrived: ElevenLabs may have charged them, so they count.</span>}
           </div>
           <dl class="form">
             <dt><label for="cap">Monthly cap</label></dt>
             <dd class="inl">
               <input id="cap" type="number" min={ceiling ? 1 : 0} max={ceiling || undefined} step="1000" value={cap} aria-describedby="cap-note"
                 aria-invalid={!!capProblem} onInput={(e) => setCap((e.target as HTMLInputElement).value)} />
-              <span id="cap-note">{ceiling ? `credits (at most ${fmt(ceiling)}, the server's limit)` : "credits (0 = no cap)"}</span>
+              <span id="cap-note">{ceiling ? `credits (at most ${count(ceiling)}, the server's limit)` : "credits (0 = no cap)"}</span>
               <button class="btn" disabled={!!capProblem || Number(cap) === cfg.budget.credits_month} onClick={() => void saveCap(Number(cap))}>Save</button>
               {cfg.budget.source === "app"
-                ? <button class="lnk" onClick={() => void saveCap(null)}>Use the server's value ({cfg.budget.env_credits_month ? fmt(cfg.budget.env_credits_month) : "no cap"})</button>
+                ? <button class="lnk" onClick={() => void saveCap(null)}>Use the server's value ({cfg.budget.env_credits_month ? count(cfg.budget.env_credits_month) : "no cap"})</button>
                 : <span class="hint">from the server's .env</span>}
               {capProblem && cap !== "" && <span class="err-text" role="alert">{capProblem}</span>}
             </dd>

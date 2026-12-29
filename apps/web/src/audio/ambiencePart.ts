@@ -1,7 +1,7 @@
 // One part of a background: a continuous one plays its takes one after another with crossfades, an
 // occasional one plays short sounds at random intervals.
 
-import { T, faderToGain, nextSpotDelay, spotGainJitter, spotPan, takeOrder, type AmbienceElement } from "@moodforge/domain";
+import { SPOT_INTERVAL, T, faderToGain, nextSpotDelay, spotGainJitter, spotPan, takeOrder, type AmbienceElement } from "@moodforge/domain";
 import { fade, glide } from "./fade";
 import type { Sounds } from "./sounds";
 import type { EngineEvent } from "./types";
@@ -175,7 +175,7 @@ export class ElementPlayer {
   }
 
   private scheduleSpot(gen: number, first: boolean) {
-    const iv = this.el.interval_s ?? [8, 20];
+    const iv = this.el.interval_s ?? SPOT_INTERVAL;
     // First spot comes sooner so a freshly switched-on element is audible quickly.
     const delay = first ? nextSpotDelay([Math.min(2, iv[0]), iv[0]]) : nextSpotDelay(iv);
     this.nextAt = Date.now() + delay * 1000;

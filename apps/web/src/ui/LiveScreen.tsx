@@ -19,10 +19,10 @@ import { inScene, putPad, removed } from "./undo";
 import { SilenceControl } from "./Silence";
 import { overlayOpen, typingIn } from "./keys";
 import type { NavSlot } from "./types";
+import { VOCALS_LABEL } from "./labels";
 
 const fmt = (s: number) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const fmtH = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
-const VOCALS: Record<string, string> = { none: "Instrumental", wordless: "Wordless choir", lyrics: "Lyrics" };
 const STATES: GameState[] = ["normal", "fight", "success"];
 const PAGES = ["Ambience", "Balance", "Sounds"];
 
@@ -161,7 +161,7 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
                 <button class={`ib ${rated < 0 ? "rated neg" : ""}`} onClick={() => void c.rate(-1)} aria-label="Less like this" aria-pressed={rated < 0} title={rated < 0 ? "Set aside in this scene: press to bring it back" : "Not in this scene again (also skips)"}>{I.down}</button>
               </div>
               <div class="m">
-                {np && <span class={`badge ${np.vocals && np.vocals !== "none" ? "voice" : ""}`}>{VOCALS[np.vocals ?? "none"]}</span>}
+                {np && <span class={`badge ${np.vocals && np.vocals !== "none" ? "voice" : ""}`}>{VOCALS_LABEL[np.vocals ?? "none"]}</span>}
                 {np && <span>{fmt(t.position)} / {fmt(t.duration)}</span>}
                 {t.takeStatus && <span class="take"><span class="spin" aria-hidden="true" /> New take: {t.takeStatus}</span>}
                 {s.state !== "normal" && !sc.slots.find((x) => x.state === s.state)?.pins.length && <span>no {s.state} music, playing normal</span>}

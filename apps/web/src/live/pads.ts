@@ -1,6 +1,6 @@
 // The scene's sounds: played by key or click, and their order.
 
-import type { FxPad, Scene } from "@moodforge/domain";
+import { placeSound, type FxPad, type Scene } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import type { LiveHost } from "./host";
 import type { SceneSaves } from "./sceneSaves";
@@ -49,12 +49,9 @@ export class Pads {
     if (already && already.key !== at) return 0;
     let pos = 0;
     const saved = await this.edit((pads) => {
-      const pad: FxPad = { key: 0, label, asset_id: assetId };
-      const free = pads.findIndex((p, i) => i < PAD_KEYS && !p.asset_id);
-      const i = at ? at - 1 : free;
-      if (i >= 0 && i < pads.length) pads[i] = pad; else pads.push(pad);
-      pos = (i >= 0 && i < pads.length ? i : pads.length - 1) + 1;
-      return pads;
+      const r = placeSound(pads, { label, asset_id: assetId }, at);
+      pos = r.pos;
+      return r.pads;
     }, sc);
     if (!saved) return pos;
     if (elsewhere) { this.live.toast(`${label} added to the sounds of ${sc.name}`); return pos; }

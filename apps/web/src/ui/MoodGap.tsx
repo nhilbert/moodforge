@@ -13,9 +13,9 @@ import { assetsOfKind, download } from "../store/server";
 import { newTake } from "./NewTake";
 import { planMusic } from "../store/planMusic";
 import { Sheet } from "./Sheet";
+import { length } from "./format";
 
 const MAX = 5;
-const mmss = (ms?: number) => { if (!ms) return ""; const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 /** Music that can stand in a slot of this state: success takes stingers, the others music (never a fight opener). */
 function fits(a: Asset, state: GameState, mood: string): boolean {
@@ -90,7 +90,7 @@ export function MoodGap({ c, adventureId }: { c: LiveController; adventureId?: s
           <div key={ch.asset.id} class="mg-row">
             <span class="nm" title={ch.asset.description || ch.asset.title}>
               <b>{ch.asset.title}</b>
-              <small>{[mmss(ch.asset.duration_ms), ch.asset.tags?.includes(`state:${gap.state}`) ? `made for ${gap.state}` : "", ch.where === "browser" ? "in this browser" : "server library"].filter(Boolean).join(" · ")}</small>
+              <small>{[length(ch.asset.duration_ms), ch.asset.tags?.includes(`state:${gap.state}`) ? `made for ${gap.state}` : "", ch.where === "browser" ? "in this browser" : "server library"].filter(Boolean).join(" · ")}</small>
             </span>
             <button class="btn" disabled={!!busy} onClick={() => void use(ch)}>{busy === ch.asset.id ? (ch.where === "library" ? "Downloading…" : "Adding…") : "Use"}</button>
           </div>

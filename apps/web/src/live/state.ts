@@ -61,7 +61,7 @@ export interface Transient {
 }
 
 /** Sounds 1 to 8 have keys; further sounds in a scene's list are played by click. */
-export const PAD_KEYS = 8;
+export { PAD_KEYS } from "@moodforge/domain";
 
 /** What the screen says when something is chosen while everything is stopped. */
 export const STOPPED_HINT = "Stopped: Resume to hear";
