@@ -329,9 +329,9 @@ dialog.sheet::backdrop{background:rgb(0 0 0 / .45)}
 .layer .m .take{color:var(--c-music);font-weight:600;display:inline-flex;align-items:center;gap:6px}
 .layer .m .take .spin{width:12px;height:12px}
 @media (prefers-reduced-motion:reduce){.ib.busy{animation:none}}
-/* A laptop screen that is wide but not tall (1366×768): the triangle beside its three readings
-   instead of above them, so it gets the card's height (it was about 110 px across). */
-@media (min-width:1101px) and (max-height:860px){
+/* A laptop screen that is wide but not tall: the triangle beside its three readings instead of above
+   them, so it gets the card's height. Lower still (up to 800 px): ui/screens.css. */
+@media (min-width:1101px) and (min-height:801px) and (max-height:860px){
   .p-bal .card.fill:has(> .tri){display:grid;grid-template-columns:minmax(0,1fr) 112px;grid-template-rows:auto minmax(0,1fr) auto;column-gap:10px}
   .p-bal .card.fill:has(> .tri) > .sub,.p-bal .card.fill:has(> .tri) > .main{grid-column:1/-1}
   .p-bal .card.fill:has(> .tri) > .tri{min-height:0;height:100%}

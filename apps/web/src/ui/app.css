@@ -188,8 +188,6 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 
 @media (max-width:860px){
   .nav{gap:10px}
-  .nav .menu-btn{display:block}
-  .nav .nav-tabs{display:none}
   .nav .srv .lbl{display:none}
   .nav .srv{padding:6px 9px}
 }
@@ -395,3 +393,10 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
 .live-toasts .toast.err button{border:0;background:none;color:inherit;font:inherit;cursor:pointer;min-width:32px;min-height:32px;flex:none}
 .ic.online.st-lost{color:var(--bad-fg);border-color:var(--bad-fg)}
 .update-note.online-lost{top:auto;bottom:84px;border-color:var(--bad-fg)}
+
+/* "Removed · Undo" (ui/undo.tsx): at the foot, above the place bar */
+.undo-host{position:fixed;left:50%;bottom:calc(78px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:66;width:max-content;max-width:min(94vw,560px)}
+.undo{display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;border-radius:var(--r-card);background:var(--b-card);color:var(--b-fg);border:1px solid var(--b-line);box-shadow:var(--shadow);font-size:var(--fs-xl)}
+.undo span{min-width:0;overflow-wrap:anywhere}
+.undo .btn{flex:none}
+.undo .x{border:0;background:none;color:var(--b-dim);min-width:32px;min-height:32px;cursor:pointer;flex:none}

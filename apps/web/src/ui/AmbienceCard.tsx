@@ -46,7 +46,7 @@ function PartRow({ c, e }: { c: LiveController; e: AmbienceElement }) {
     : `${everyText(e.interval_s ?? [8, 20])}${on && next > now ? ` · next ${Math.ceil((next - now) / 1000)} s` : ""}`;
   return (
     <div class={`el ${on ? "" : "off"} ${pinged ? "ping" : ""}`}>
-      <button class={`sw ${on ? "on" : ""}`} onClick={() => void c.toggleElement(e.id)} aria-label={`${on ? "Switch off" : "Switch on"} ${e.label}`} />
+      <button class={`sw ${on ? "on" : ""}`} onClick={() => void c.toggleElement(e.id)} role="switch" aria-checked={on} aria-label={e.label} />
       <span class="nm">{e.label}</span>
       <span class="kd" title={kd === "file missing" ? "No file of this part can be played in this browser. It is tried again on its own." : undefined}>{kd}</span>
       <input type="range" min="0" max="100" value={Math.round(c.elementLevel(e) * 100)} aria-label={`${e.label} level`}

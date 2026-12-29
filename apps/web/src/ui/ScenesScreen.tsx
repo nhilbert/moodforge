@@ -25,12 +25,12 @@ import { EditableTitle } from "./EditableTitle";
 import { planMusic, PLAN_NOT_UPDATED, type PlaylistEdit } from "../store/planMusic";
 import { ensureLocal, matchesQuery, serverLibrary, titleStem, variantSets, wholeLibrary, type Found } from "../store/variants";
 import { ICONS, padIcon } from "./icons";
-import { ask } from "./Confirm";
 import { DraftInput } from "./Draft";
 import { playBlob } from "./playBlob";
 import { Problem } from "./Problem";
 import { bringInAsking, broughtNotes, DropZone, useFileDrag } from "./FileDrop";
 import { GRIP, useReorder } from "./reorder";
+import { inScene, putBackground, putPad, putPart, putScene, putTake, putTrack, removed } from "./undo";
 
 interface Props {
   lib: Library;
@@ -61,7 +61,7 @@ type Sel =
 function FilePick({ label, multiple = true, onFiles }: { label: string; multiple?: boolean; onFiles: (f: File[]) => void }) {
   return (
     <span class="filebtn btn">{label}
-      <input type="file" accept={ACCEPT} multiple={multiple} onChange={(e) => { const i = e.target as HTMLInputElement; const f = Array.from(i.files ?? []); i.value = ""; onFiles(f); }} />
+      <input type="file" aria-label={label} accept={ACCEPT} multiple={multiple} onChange={(e) => { const i = e.target as HTMLInputElement; const f = Array.from(i.files ?? []); i.value = ""; onFiles(f); }} />
     </span>
   );
 }
@@ -210,7 +210,12 @@ export function ScenesScreen({ lib, setup, nav, srv, leave, syncNow }: Props) {
     if (!id || !sc) return;
     void planMusic(lib, id, sc.id, state, change).catch((e) => setProblem(`${PLAN_NOT_UPDATED} (${(e as Error).message})`));
   };
-  const ctx: Ctx = { lib, srv, sc: sc!, edit, plan, files, dragging, listen, playing, sel, setSel };
+  const takeOut: Ctx["takeOut"] = async (what, take, put, after) => {
+    const id = sc!.id;
+    if (!(await mutate((all) => { const s = all.scenes.find((x) => x.id === id); if (s) take(s); }))) return;
+    removed(`Removed ${what}`, async () => { await inScene(id, put); after?.(); });
+  };
+  const ctx: Ctx = { lib, srv, sc: sc!, edit, takeOut, plan, files, dragging, listen, playing, sel, setSel };
   // The scenes in the left list are dragged into order by their grip. The new order shows at once
   // (`sorted`) and is written to the scenes as they are stored, by id.
   const [sorted, setSorted] = useState<string[] | null>(null);
@@ -299,9 +304,17 @@ export function ScenesScreen({ lib, setup, nav, srv, leave, syncNow }: Props) {
             ? <NewScene scenes={setup.scenes} onCreate={(s) => void add(s)} />
             : sc && <SceneProps sc={sc} edit={edit}
                 onRemove={async () => {
-                  if (!(await ask({ title: `Remove the scene “${sc.name}”?`, body: ["Its files stay stored."], ok: "Remove", danger: true }))) return;
+                  const gone = structuredClone(sc), at = idx, id = setup.adventure_id;
                   // The last scene of an adventure: the empty list is meant (see Setup.emptied_by_gm).
-                  void mutate((all) => { all.scenes = all.scenes.filter((x) => x.id !== sc.id); if (!all.scenes.length && all.adventure_id) all.emptied_by_gm = true; });
+                  if (!(await mutate((all) => { all.scenes = all.scenes.filter((x) => x.id !== sc.id); if (!all.scenes.length && all.adventure_id) all.emptied_by_gm = true; }))) return;
+                  // Put back, a planned place also returns to the plan, with the next sync (noteRemovedPlaces).
+                  removed(`Removed “${gone.name || "Untitled scene"}”`, async () => {
+                    let other = false;
+                    // A set built by hand can have got its id from a sync since.
+                    await setupStore.update((all) => { other = all.adventure_id !== id && (!!id || all.name !== setup.name); if (other) return false; putScene(all, gone, at); });
+                    if (other) throw new Error("other scenes are open now.");
+                    setSceneId(gone.id); setCreating(false);
+                  });
                   setSceneId(setup.scenes[idx + 1]?.id ?? setup.scenes[idx - 1]?.id ?? "");
                   setSel(null);
                 }} />}
@@ -326,6 +339,8 @@ interface Ctx {
   srv: Health | null;
   sc: Scene;
   edit: (f: (s: Scene, all: Setup) => void) => Promise<void>;
+  /** Takes something out of the scene and offers it back ("Undo" calls `put`, then `after`). */
+  takeOut: (what: string, take: (s: Scene) => void, put: (s: Scene) => void | boolean, after?: () => void) => Promise<void>;
   /** Writes a change to this scene's music into the adventure plan too (nothing happens for scenes built by hand). */
   plan: (state: GameState, edit: PlaylistEdit) => void;
   /**
@@ -351,7 +366,7 @@ function NewScene({ scenes, onCreate }: { scenes: Scene[]; onCreate: (s: Scene) 
       <span class="hd5">Start from</span>
       <div class="mode seg3">
         {(["type", "copy", "empty"] as const).map((k) => (
-          <button key={k} class={from === k ? "on" : ""} onClick={() => setFrom(k)}>{{ type: "Type", copy: "Copy", empty: "Empty" }[k]}</button>
+          <button key={k} aria-pressed={from === k} class={from === k ? "on" : ""} onClick={() => setFrom(k)}>{{ type: "Type", copy: "Copy", empty: "Empty" }[k]}</button>
         ))}
       </div>
       {from === "type" && (
@@ -391,7 +406,7 @@ function SceneProps({ sc, edit, onRemove }: { sc: Scene; edit: Ctx["edit"]; onRe
       <span class="hd5">Mood when the scene opens</span>
       <div class="moods">
         {Object.entries(DEFAULT_MOODS).map(([m, col]) => (
-          <button key={m} class={sc.default_mood === m ? "on" : ""} style={{ "--mc": col }} onClick={() => edit((s) => { s.default_mood = m; })}>{m}</button>
+          <button key={m} aria-pressed={sc.default_mood === m} class={sc.default_mood === m ? "on" : ""} style={{ "--mc": col }} onClick={() => edit((s) => { s.default_mood = m; })}>{m}</button>
         ))}
       </div>
       <div class="inl">
@@ -429,7 +444,7 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
                 {slot.pins.length > 1 && (
                   <span class="mode" role="group" aria-label={`${STATE_LABEL[st]} order`}>
                     {(["shuffle", "sequence"] as const).map((m) => (
-                      <button key={m} class={slot.mode === m ? "on" : ""} onClick={() => { void c.edit((s) => { s.slots.find((x) => x.state === st)!.mode = m; }); c.plan(st, { mode: m, ...(m === "sequence" ? { order: assetsOf(slot.pins) } : {}) }); }}>{m === "shuffle" ? "shuffle" : "in order"}</button>
+                      <button key={m} aria-pressed={slot.mode === m} class={slot.mode === m ? "on" : ""} onClick={() => { void c.edit((s) => { s.slots.find((x) => x.state === st)!.mode = m; }); c.plan(st, { mode: m, ...(m === "sequence" ? { order: assetsOf(slot.pins) } : {}) }); }}>{m === "shuffle" ? "shuffle" : "in order"}</button>
                     ))}
                   </span>
                 )}
@@ -457,7 +472,8 @@ function SceneView({ c, index, count }: { c: Ctx; index: number; count: number }
             <div class="grp">
               <DraftInput class="bedname" type="text" value={b.name} aria-label="Background name" onCommit={(v) => c.edit((s) => { const x = s.soundscapes.find((y) => y.id === b.id); if (x) x.name = v; })} />
               <small>{j === 0 ? "plays when the scene opens" : "another background, one click away in play"}</small>
-              {j > 0 && <button class="lnk" onClick={async () => { if (await ask({ title: `Remove the background “${b.name}”?`, ok: "Remove", danger: true })) void c.edit((s) => { s.soundscapes.splice(j, 1); }); }}>remove</button>}
+              {j > 0 && <button class="lnk" aria-label={`Remove the background ${b.name}`} onClick={() => void c.takeOut(`the background “${b.name}”`,
+                (s) => { s.soundscapes = s.soundscapes.filter((x) => x.id !== b.id); }, (s) => putBackground(s, structuredClone(b), j))}>remove</button>}
             </div>
             {b.elements.map((el) => (
               <Line key={el.id} sel={is({ k: "part", bed: b.id, el: el.id })} onSel={() => setSel({ k: "part", bed: b.id, el: el.id })} name={el.label}
@@ -546,9 +562,8 @@ function Line({ name, tags, chip, sel, onSel, order }: {
   order?: { n?: number; grip: Record<string, unknown>; drag: boolean };
 }) {
   return (
-    <div data-row class={`it ${sel ? "sel" : ""} ${order ? "ord" : ""} ${order?.drag ? "drag" : ""}`} onClick={(e) => { if (!(e.target as HTMLElement).closest(".mv")) onSel(); }} role="button" tabIndex={0}
-      onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && !(e.target as HTMLElement).closest(".mv")) { e.preventDefault(); onSel(); } }}>
-      <span class="n">{order?.n && <b class="ordn">{order.n}.</b>} {name} {tags.filter(Boolean).map((t) => <em key={t}>{t}</em>)}</span>
+    <div data-row class={`it ${sel ? "sel" : ""} ${order ? "ord" : ""} ${order?.drag ? "drag" : ""}`} onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) onSel(); }}>
+      <button class="n" aria-pressed={sel} onClick={onSel}>{order?.n && <b class="ordn">{order.n}.</b>} {name} {tags.filter(Boolean).map((t) => <em key={t}>{t}</em>)}</button>
       {order && (
         <span class="mv"><button class="grip" {...order.grip}>{GRIP}</button></span>
       )}
@@ -612,8 +627,8 @@ function AddPart({ c, bedId }: { c: Ctx; bedId: string }) {
       onAdd={(a) => addPart(a)} onGenerated={(res, desc) => addPart(res.flatMap((r) => r.assets), desc.length > 32 ? `${desc.slice(0, 31)}…` : desc)}
       before={
         <div class="mode seg2" role="group" aria-label="Kind of part">
-          <button class={type === "continuous" ? "on" : ""} onClick={() => setType("continuous")}>Continuous</button>
-          <button class={type === "occasional" ? "on" : ""} onClick={() => setType("occasional")}>Now and then</button>
+          <button aria-pressed={type === "continuous"} class={type === "continuous" ? "on" : ""} onClick={() => setType("continuous")}>Continuous</button>
+          <button aria-pressed={type === "occasional"} class={type === "occasional" ? "on" : ""} onClick={() => setType("occasional")}>Now and then</button>
         </div>
       } />
   );
@@ -806,11 +821,15 @@ function TrackDetail({ c }: { c: Ctx }) {
       ) : <p class="muted">The file is not stored in this browser any more. Remove it here, or prepare the adventure again.</p>}
       <div class="danger">
         <button class="btn del" onClick={() => {
+          const opener = sel.k === "opener", at = slot.pins.indexOf(id), order = slot.mode === "sequence" ? slot.pins : null;
           if (a) c.plan(slot.state, { remove: [a] });
-          void c.edit((s) => {
+          c.setSel(null);
+          void c.takeOut(`“${a?.title ?? "the missing file"}”`, (s) => {
             const p = s.slots.find((x) => x.state === slot.state)!;
-            if (sel.k === "opener") p.opener = null; else p.pins = p.pins.filter((x) => x !== id);
-          }).then(() => c.setSel(null));
+            if (opener) p.opener = null; else p.pins = p.pins.filter((x) => x !== id);
+          }, (s) => putTrack(s, slot.state, id, opener ? "opener" : at), () => {
+            if (a) c.plan(slot.state, { add: [a], ...(order ? { order: order.map((x) => c.lib.get(x)).filter((x): x is Asset => !!x) } : {}) });
+          });
         }}>Remove from this scene</button>
         <span class="muted">The file stays stored.</span>
       </div>
@@ -837,8 +856,8 @@ function PartDetail({ c }: { c: Ctx }) {
         <dt>Kind</dt>
         <dd>
           <div class="mode seg2">
-            <button class={el.type === "continuous" ? "on" : ""} onClick={() => set((x) => { x.type = "continuous"; x.interval_s = undefined; })}>Continuous</button>
-            <button class={el.type === "occasional" ? "on" : ""} onClick={() => set((x) => { x.type = "occasional"; x.interval_s ??= [8, 25]; })}>Now and then</button>
+            <button aria-pressed={el.type === "continuous"} class={el.type === "continuous" ? "on" : ""} onClick={() => set((x) => { x.type = "continuous"; x.interval_s = undefined; })}>Continuous</button>
+            <button aria-pressed={el.type === "occasional"} class={el.type === "occasional" ? "on" : ""} onClick={() => set((x) => { x.type = "occasional"; x.interval_s ??= [8, 25]; })}>Now and then</button>
           </div>
         </dd>
         {el.type === "occasional" && (
@@ -862,7 +881,11 @@ function PartDetail({ c }: { c: Ctx }) {
           <div key={id} class="hit">
             <button class="play" aria-label="Listen" onClick={() => void c.listen(id)}>{c.playing === id ? "■" : "▶"}</button>
             <span class="nm"><b>{c.lib.get(id)?.title ?? "(file missing)"}</b></span>
-            <button class="btn del" aria-label="Remove take" onClick={() => void set((x) => { x.assets = x.assets.filter((a) => a !== id); })}>×</button>
+            <button class="btn del" aria-label="Remove take" onClick={() => {
+              const at = el.assets.indexOf(id);
+              void c.takeOut(`a take of “${el.label}”`, (s) => { const x = s.soundscapes.find((b) => b.id === bed.id)?.elements.find((e) => e.id === el.id); if (x) x.assets = x.assets.filter((a) => a !== id); },
+                (s) => putTake(s, bed.id, el.id, id, at));
+            }}>×</button>
           </div>
         ))}
         {!el.assets.length && <p class="muted">No sound yet: the part stays silent in play until it has one.</p>}
@@ -871,7 +894,11 @@ function PartDetail({ c }: { c: Ctx }) {
         fileKind={kind} genKind={kind} onAdd={(a) => set((x) => { for (const t of a) if (!x.assets.includes(t.id)) x.assets.push(t.id); })}
         onGenerated={(res) => set((x) => { for (const t of res.flatMap((r) => r.assets)) if (!x.assets.includes(t.id)) x.assets.push(t.id); })} />
       <div class="danger">
-        <button class="btn del" onClick={() => void c.edit((s) => { s.soundscapes[bi].elements.splice(ei, 1); }).then(() => c.setSel(null))}>Remove part</button>
+        <button class="btn del" onClick={() => {
+          c.setSel(null);
+          void c.takeOut(`“${el.label}”`, (s) => { const b = s.soundscapes.find((x) => x.id === bed.id); if (b) b.elements = b.elements.filter((x) => x.id !== el.id); },
+            (s) => putPart(s, bed.id, structuredClone(el), ei));
+        }}>Remove part</button>
       </div>
     </div>
   );
@@ -906,7 +933,10 @@ function PadDetail({ c }: { c: Ctx }) {
         onGenerated={(res, desc) => { const x = res[0]?.assets[0]; if (x) return use(x, desc.length > 24 ? `${desc.slice(0, 23)}…` : desc); }} />
       {(a || p.label) && (
         <div class="danger">
-          <button class="btn del" onClick={() => void set((x) => { x.asset_id = null; x.label = ""; x.icon = undefined; })}>Empty this slot</button>
+          <button class="btn del" onClick={() => {
+            const pad = { ...p };
+            void c.takeOut(`“${pad.label || a?.title || "the sound"}” from key ${key}`, (s) => { Object.assign(s.pads[pi], { asset_id: null, label: "", icon: undefined }); }, (s) => putPad(s, pad));
+          }}>Empty this slot</button>
         </div>
       )}
     </div>

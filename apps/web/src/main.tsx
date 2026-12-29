@@ -19,6 +19,7 @@ import { Nav, type Screen } from "./ui/Nav";
 import "./ui/prep.css";
 import "./ui/app.css";
 import "./ui/starlight.css";
+import "./ui/screens.css";
 import { encodeWav } from "./audio/testtones";
 import { ConfirmHost } from "./ui/Confirm";
 import { Boundary, DbNotice, StartFailed, Unexpected } from "./ui/Failure";
@@ -34,6 +35,7 @@ import { online } from "./live/online";
 import { overlayOpen, typingIn } from "./ui/keys";
 import { back } from "./ui/back";
 import { Session } from "./ui/session";
+import { UndoHost } from "./ui/undo";
 import { checkServer, fetchLibraryFile, onServerState, serverHealth, serverState, type Health } from "./store/server";
 import { SceneSync, type SyncStatus } from "./store/sceneSync";
 import type { Leave, NavSlot } from "./ui/types";
@@ -214,7 +216,7 @@ function UpdateNotice() {
   );
 }
 
-render(<Session.Provider value={ctrl}><Boundary c={ctrl}><App /></Boundary><UpdateNotice /><DbNotice /><Unexpected /><ConfirmHost /></Session.Provider>, document.getElementById("app")!);
+render(<Session.Provider value={ctrl}><Boundary c={ctrl}><App /></Boundary><UpdateNotice /><DbNotice /><Unexpected /><UndoHost /><ConfirmHost /></Session.Provider>, document.getElementById("app")!);
 
 // Keeps a copy of the app for starting without network (built app only; sw.js is made by the build).
 // sw.js changes with every build. The browser looks for a new one when the page is opened; an open

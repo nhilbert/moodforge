@@ -63,6 +63,7 @@ select.mchip{appearance:none;cursor:pointer;padding-right:11px}
 .it:hover{background:var(--b-bg)}
 .it.sel{border-color:var(--lc);background:var(--b-bg);cursor:default}
 .it .n{font-weight:600;font-size:var(--fs-2xl);display:flex;gap:6px;align-items:center;min-width:0;flex-wrap:wrap}
+button.n{border:0;background:none;padding:0;color:inherit;font-family:inherit;text-align:left;cursor:inherit;border-radius:4px}
 .it .n em{font-style:normal;font-size:.68rem;font-weight:600;color:var(--b-dim);border:1px solid var(--b-line);border-radius:4px;padding:0 5px;white-space:nowrap}
 .it .p{grid-column:1;font-size:.78rem;color:var(--b-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .it.sel .p{display:none}

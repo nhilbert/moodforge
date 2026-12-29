@@ -15,6 +15,7 @@ import type { Leave, NavSlot } from "./types";
 import { Problem } from "./Problem";
 import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health } from "../store/server";
 import { ask } from "./Confirm";
+import { removed } from "./undo";
 import { DraftInput, DraftTextarea } from "./Draft";
 import { EditableTitle } from "./EditableTitle";
 import { planMusic } from "../store/planMusic";
@@ -492,7 +493,11 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
             }}
             onPrompt={(i, v) => void act(null, () => api.item(adv.id, i.id, { prompt: v }))}
             onFilter={(i, v) => void act(null, () => api.item(adv.id, i.id, i.layer === "music" ? { mood: v } : { category: v }))}
-            onRemove={(i) => void act(null, () => api.item(adv.id, i.id, { removed: true })).then(() => { setSel(null); toast("Removed from the plan"); })}
+            onRemove={async (i) => {
+              if (!(await act(null, () => api.item(adv.id, i.id, { removed: true })))) return;
+              setSel(null);
+              removed(`Removed “${i.label}” from the plan`, async () => update(await putLineBack(adv, i)));
+            }}
             onChecked={(i) => void act(null, () => api.item(adv.id, i.id, { checked: true }))}
             onGenerate={async (i) => {
               const c = extra(i)?.credits || extra(i)?.opener_credits || 0;
@@ -512,6 +517,16 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
       {toastMsg && <div class="toast on" role="status">{toastMsg}</div>}
     </div>
   );
+}
+
+/** Undo for a removed line. Music added by hand has no line of its own to bring back: its tracks are added again. */
+function putLineBack(adv: AdventureView, i: PlanItem): Promise<AdventureView> {
+  const place = adv.plan?.places.find((p) => p.items.some((x) => x.id === i.id));
+  if (!i.manual || !place || !i.state) return api.item(adv.id, i.id, { removed: false });
+  const sha = new Map(Object.values(adv.extras).flatMap((x) => x.assets).map((a) => [a.id, a.sha256]));
+  const shas = (ids: string[]) => ids.map((id) => sha.get(id)).filter((s): s is string => !!s);
+  const order = place.music?.[i.state]?.order ?? [];
+  return api.music(adv.id, place.id, { state: i.state, add: shas(i.asset_ids), ...(order.length ? { order: shas(order) } : {}) });
 }
 
 // ---------- steps bar ----------
@@ -868,7 +883,7 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, o
     const n = x?.assets.length ?? 0;
     return (
       <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LC[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) onSel(i.id); }}>
-        <span class="n">{i.label} <em>{n} track{n === 1 ? "" : "s"}</em></span>
+        <button class="n" aria-expanded={on} onClick={() => onSel(i.id)}>{i.label} <em>{n} track{n === 1 ? "" : "s"}</em></button>
         <span class={`st ${p}`}>{p === "rdy" && !isLocal(i) ? "In the library" : PILL[p]}</span>
         <span class="p">{x?.assets.map((a) => a.title).join(" · ")}</span>
         {on && (
@@ -886,7 +901,7 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, o
   }
   return (
     <div class={`it ${on ? "sel" : ""}`} style={{ "--lc": LC[i.layer] }} data-row={i.id} onClick={(e) => { if (!(e.target as HTMLElement).closest("textarea,button,select")) onSel(i.id); }}>
-      <span class="n">{i.label} {tags.map((t) => <em key={t}>{t}</em>)}</span>
+      <button class="n" aria-expanded={on} onClick={() => onSel(i.id)}>{i.label} {tags.map((t) => <em key={t}>{t}</em>)}</button>
       <button class={`st ${p}`} title={title} onClick={() => onCycle(i)}>{p === "rdy" && !isLocal(i) ? "Generated" : PILL[p]}</button>
       <span class="p">{i.prompt}</span>
       {on && (
@@ -972,7 +987,8 @@ function SourceColumn({ adv, place, section, sel, onMark }: { adv: AdventureView
         let pos = 0;
         for (const m of b.marks) {
           if (m.a > pos) parts.push(b.para.slice(pos, m.a));
-          parts.push(<mark key={m.item.id} style={{ "--mk": LC[m.item.layer] }} class={sel === m.item.id ? "act" : ""} title={m.item.label} onClick={() => onMark(m.item.id)}>{b.para.slice(m.a, m.b)}</mark>);
+          parts.push(<mark key={m.item.id} style={{ "--mk": LC[m.item.layer] }} class={sel === m.item.id ? "act" : ""} title={m.item.label} role="button" tabIndex={0} aria-pressed={sel === m.item.id} onClick={() => onMark(m.item.id)}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onMark(m.item.id); } }}>{b.para.slice(m.a, m.b)}</mark>);
           pos = m.b;
         }
         parts.push(b.para.slice(pos));
