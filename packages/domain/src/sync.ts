@@ -32,20 +32,20 @@ export function mergeIds(base: string[] | undefined, mine: string[], theirs: str
 
 /**
  * Things with ids, three-way. Something one side deleted is gone only if the other side left it
- * as it was; something new or changed stays. The order follows the side that changed it.
+ * as it was (`same`); something new or changed stays. The order follows the side that changed it.
  */
-function mergeKeyed<T extends { id: string }>(base: T[] | undefined, mine: T[], theirs: T[], merge: (b: T | undefined, m: T, t: T) => T): T[] {
+function mergeKeyed<T extends { id: string }>(base: T[] | undefined, mine: T[], theirs: T[], merge: (b: T | undefined, m: T, t: T) => T, same: (a: T, b: T) => boolean = eq): T[] {
   const B = new Map((base ?? []).map((x) => [x.id, x])), M = new Map(mine.map((x) => [x.id, x])), T = new Set(theirs.map((x) => x.id));
   const out: T[] = [];
   for (const t of theirs) {
     const m = M.get(t.id), b = B.get(t.id);
     if (m) out.push(merge(b, m, t));
-    else if (!(b && eq(t, b))) out.push(t);
+    else if (!(b && same(t, b))) out.push(t);
   }
   for (const m of mine) {
     if (T.has(m.id)) continue;
     const b = B.get(m.id);
-    if (!(b && eq(m, b))) out.push(m);
+    if (!(b && same(m, b))) out.push(m);
   }
   const ids = (l: T[]) => l.map((x) => x.id);
   const order = eq(ids(theirs), ids(base ?? [])) ? ids(mine) : ids(theirs);
@@ -86,7 +86,8 @@ const padSigs = (pads: FxPad[] | undefined) => { const s = sorted(pads).map(padS
 /**
  * The sound list, three-way. Keys are places: a key only one side changed takes that side's sound;
  * if both put different sounds on one key, this side's stays on the key and the other's moves to
- * the end of the list, so no sound is lost. The sounds after the keys merge as a list.
+ * the end of the list, so no sound is lost. The sounds after the keys merge as a list. A sound both
+ * sides have takes its name and icon from the side that changed them, wherever it ended up.
  */
 export function mergePads(base: FxPad[] | undefined, mine: FxPad[], theirs: FxPad[]): FxPad[] {
   if (eq(padSigs(mine), padSigs(base))) return sorted(theirs);
@@ -106,13 +107,23 @@ export function mergePads(base: FxPad[] | undefined, mine: FxPad[], theirs: FxPa
   }
   const tail = (l: FxPad[]) => l.slice(KEYS).filter((p) => p.asset_id);
   const byAsset = new Map([...tail(T), ...moved, ...tail(M)].map((p) => [p.asset_id!, p]));
+  const entries = (l: FxPad[]) => { const e = new Map<string, FxPad>(); for (const p of l) if (p.asset_id && !e.has(p.asset_id)) e.set(p.asset_id, p); return e; };
+  const inB = entries(B), inM = entries(M), inT = entries(T);
+  /** Before, this side's entry won as a whole: a sound renamed on the other device kept its old name. */
+  const named = (p: FxPad): FxPad => {
+    const b = inB.get(p.asset_id!), m = inM.get(p.asset_id!), t = inT.get(p.asset_id!);
+    if (!m || !t) return p;
+    const { icon: _icon, ...rest } = p;
+    const icon = pick(b?.icon, m.icon, t.icon);
+    return { ...rest, label: pick(b?.label, m.label, t.label), ...(icon ? { icon } : {}) };
+  };
   const ids = (l: FxPad[]) => tail(l).map((p) => p.asset_id!);
   for (const id of [...mergeIds(ids(B), ids(M), ids(T)), ...moved.map((p) => p.asset_id!)]) { const p = byAsset.get(id); if (p) out.push(p); }
   // One place per sound: the first stays, a later copy among the keys leaves an empty key.
   const seen = new Set<string>();
   const unique = out.map((p) => { if (!p.asset_id) return p; if (seen.has(p.asset_id)) return { key: p.key, label: "", asset_id: null }; seen.add(p.asset_id); return p; });
   const kept = unique.filter((p, i) => i < KEYS || p.asset_id);
-  return kept.map((p, i) => ({ ...p, key: i + 1 }));
+  return kept.map((p, i) => ({ ...(p.asset_id ? named(p) : p), key: i + 1 }));
 }
 
 function mergeScene(b: Scene | undefined, m: Scene, t: Scene): Scene {
@@ -135,7 +146,10 @@ function mergeScene(b: Scene | undefined, m: Scene, t: Scene): Scene {
 
 /** This device's scenes and the other side's, merged against what both last agreed on (null: never). */
 export function mergeScenes(base: Scene[] | null, mine: Scene[], theirs: Scene[]): Scene[] {
-  return mergeKeyed(base ?? undefined, mine, theirs, mergeScene);
+  // `plan_seen` is bookkeeping, not an edit: a scene deleted here must not come back because the
+  // other device opened its live screen from the plan meanwhile and only that list grew.
+  const made = (s: Scene) => ({ ...s, plan_seen: undefined });
+  return mergeKeyed(base ?? undefined, mine, theirs, mergeScene, (a, b) => eq(made(a), made(b)));
 }
 
 /** Every file a scene refers to. */
@@ -166,7 +180,7 @@ export function mapSceneAssets(scenes: Scene[], ref: (id: string) => string | nu
 /**
  * Puts what is new in the adventure plan into the scenes a browser already has, without touching
  * what the GM made of them. `built` are the scenes as the plan gives them now. A place without a
- * scene gets one. In a scene that exists, only files not seen before are added: to their playlist,
+ * scene gets one (places the GM took out are not in `built`: PlanPlace.removed_by_gm). In a scene that exists, only files not seen before are added: to their playlist,
  * to their part (or as a new part), or as a new sound; everything else stays as it is.
  */
 export function mergeBuiltScenes(existing: Scene[], built: Scene[]): Scene[] {
