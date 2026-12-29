@@ -1,11 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { audibleEnd, integratedLoudness, normalisationGain, TARGET_LUFS, MAX_BOOST_DB } from "../src";
+import { audibleEnd, integratedLoudness, LoudnessMeter, normalisationGain, TARGET_LUFS, MAX_BOOST_DB } from "../src";
 
 const sine = (f: number, amp: number, secs: number, rate = 48000) => {
   const x = new Float32Array(Math.round(secs * rate));
   for (let i = 0; i < x.length; i++) x[i] = amp * Math.sin((2 * Math.PI * f * i) / rate);
   return x;
 };
+
+/** BS.1770 written straight down with the whole signal in memory: what the measurement in pieces must agree with. */
+function reference(channels: Float32Array[], rate: number): number {
+  const run = (x: Float32Array, b: number[], a: number[]) => {
+    const y = new Float32Array(x.length);
+    let y1 = 0, y2 = 0;
+    for (let i = 0; i < x.length; i++) {
+      const v = b[0] * x[i] + b[1] * (x[i - 1] ?? 0) + b[2] * (x[i - 2] ?? 0) - a[0] * y1 - a[1] * y2;
+      y2 = y1; y1 = v; y[i] = v;
+    }
+    return y;
+  };
+  const coef = (fc: number, Q: number) => { const K = Math.tan((Math.PI * fc) / rate), a0 = 1 + K / Q + K * K; return { K, a0, a: [(2 * (K * K - 1)) / a0, (1 - K / Q + K * K) / a0] }; };
+  const Q = 0.7071752369554196, s1 = coef(1681.974450955533, Q), s2 = coef(38.13547087602444, 0.5003270373238773);
+  const Vh = 10 ** (3.999843853973347 / 20), Vb = Vh ** 0.4996667741545416, K = s1.K;
+  const w = channels.map((x) => run(run(x, [Vh + (Vb * K) / Q + K * K, 2 * (K * K - Vh), Vh - (Vb * K) / Q + K * K].map((v) => v / s1.a0), s1.a), [1, -2, 1], s2.a));
+  const block = Math.min(w[0].length, Math.round(0.4 * rate)), step = Math.round(block / 4), z: number[] = [];
+  for (let at = 0; at + block <= w[0].length; at += step) z.push(w.reduce((n, c) => n + c.subarray(at, at + block).reduce((e, v) => e + v * v, 0) / block, 0));
+  const L = (e: number) => -0.691 + 10 * Math.log10(e), mean = (v: number[]) => v.reduce((p, q) => p + q, 0) / v.length;
+  const abs = z.filter((e) => e > 0 && L(e) > -70), rel = L(mean(abs)) - 10;
+  return L(mean(abs.filter((e) => L(e) > rel)));
+}
 
 describe("integrated loudness (BS.1770)", () => {
   // Reference: a 997 Hz full-scale sine in one channel reads -3.01 LKFS (BS.1770-4, Annex 1).
@@ -30,6 +52,30 @@ describe("integrated loudness (BS.1770)", () => {
   });
   it("short clips are measured as one block", () => {
     expect(integratedLoudness([sine(997, 0.1, 0.2)], 48000)).toBeCloseTo(-23.01, 0);
+  });
+  it("measures a signal that comes in pieces like the whole", () => {
+    let s = 7;
+    const rnd = () => ((s = (s * 48271) % 2147483647) / 2147483647) * 2 - 1;
+    for (const [rate, secs] of [[48000, 12], [44100, 5.3], [11025, 7.7], [48000, 0.25]]) {
+      const n = Math.round(rate * secs);
+      const l = new Float32Array(n), r = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const level = i / n < 0.3 ? 0.001 : 0.1 + 0.4 * Math.abs(Math.sin(i / rate)); // a quiet part the gate leaves out
+        l[i] = rnd() * level;
+        r[i] = level * Math.sin(i * 0.05);
+      }
+      const whole = integratedLoudness([l, r], rate);
+      expect(Number.isFinite(whole)).toBe(true);
+      const m = new LoudnessMeter(2, rate);
+      for (let i = 0; i < n; ) {
+        const len = 1 + Math.floor(Math.abs(rnd()) * 9000);
+        m.push([l.subarray(i, i + len), r.subarray(i, i + len)]);
+        i += len;
+      }
+      expect(m.integrated()).toBe(whole);
+      expect(whole).toBeCloseTo(reference([l, r], rate), 9);
+    }
+    expect(new LoudnessMeter(2, 48000).integrated()).toBe(-Infinity);
   });
   it("normalisation gain: cuts loud files, caps the boost, ignores unmeasured", () => {
     expect(normalisationGain(-12)).toBeCloseTo(Math.pow(10, (TARGET_LUFS + 12) / 20));
