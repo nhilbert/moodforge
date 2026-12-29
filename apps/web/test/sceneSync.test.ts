@@ -79,6 +79,48 @@ describe("two tabs of one browser", () => {
   });
 });
 
+describe("a file whose upload broke off", () => {
+  const POST = /^POST .*api\/assets/;
+  /** An own file in the scenes whose upload failed, and the way to let the next one through. */
+  const failedOnce = async (answer: () => Response) => {
+    server.rules.push({ match: /api\/assets\?/, method: "POST", answer });
+    const t = await tab(browser());
+    await start(t);
+    await addPin(t, (await own(t, "Own song")).id);
+    await settled(t);
+    expect(pinsThere()).toHaveLength(0);
+    const tried = server.count(POST);
+    await t.sync.now(); await t.sync.files();
+    expect(server.count(POST), "not with every sync").toBe(tried);
+    return { t, tried };
+  };
+  const cut = () => { throw new TypeError("fetch failed"); };
+  const badGateway = () => new Response("<html>", { status: 502 });
+
+  it("goes as soon as the server is back", async () => {
+    const { t } = await failedOnce(cut);
+    server.rules = [];
+    t.sync.serverBack(0);
+    await expect.poll(() => pinsThere().length).toBe(1);
+  });
+
+  it("goes when the scenes here are to make room for others", async () => {
+    for (const answer of [cut, badGateway]) {
+      server = new FakeServer(); server.install();
+      const { t } = await failedOnce(answer);
+      server.rules = [];
+      expect(await t.sync.settle()).toBe(true);
+      expect(pinsThere()).toHaveLength(1);
+    }
+  });
+
+  it("is not sent over and over when a gateway refuses it and the server seems to come back each time", async () => {
+    const { t, tried } = await failedOnce(badGateway);
+    for (let i = 0; i < 3; i++) { t.sync.serverBack(0); await pause(5); await t.sync.now(); await t.sync.files(); }
+    expect(server.count(POST)).toBe(tried);
+  });
+});
+
 describe("a file that cannot be uploaded", () => {
   const refuse = () => server.rules.push({ match: /api\/assets\?/, method: "POST", answer: () => Response.json({ error: "The file is too large (limit 200 MB).", code: "too_large" }, { status: 413 }) });
 

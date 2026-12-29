@@ -77,6 +77,23 @@ describe("when backups are made", () => {
     expect(backup.status().late).toBe(false); // the last copy is a moment old
   });
 
+  it("takes along what changes while a backup is tried again", async () => {
+    const { db, backup } = machine("a", { delayMs: 10 });
+    store.down = true;
+    add(db, "one");
+    await expect.poll(() => backup.status().last_error).toMatch(/storage is down/);
+    const put = store.put.bind(store);
+    let changed = false;
+    store.put = async (k, b) => {
+      if (k === LATEST && !changed) { changed = true; add(db, "two"); } // the copy being sent does not have it
+      return put(k, b);
+    };
+    store.down = false;
+    await expect.poll(() => store.objects.has(LATEST)).toBe(true);
+    await expect.poll(() => assetsIn(store.objects.get(LATEST)), { timeout: 2000 }).toEqual(["one", "two"]);
+    await expect.poll(() => backup.status().pending).toBe(false);
+  });
+
   it("catches up after a crash", async () => {
     const a = machine("a");
     add(a.db, "one");

@@ -86,6 +86,13 @@ export class SceneSync {
     this.timer = setTimeout(() => { this.timer = null; void this.now(); }, delayMs);
   }
 
+  /** The server can be used again: what waited for it goes now, without the pause after a failed upload. */
+  serverBack(delayMs = 500) {
+    // Not a file a gateway refused: that makes the server look away for a moment, and it would be sent over and over.
+    for (const [id, f] of this.failures) if (f.code === "offline" && !f.gateway) this.failures.delete(id);
+    this.request(delayMs);
+  }
+
   /** Sync now. Resolves when this browser and the server agree, or when it could not be done (see status). */
   now(): Promise<void> {
     // A run already going may be about other scenes (another adventure was opened since): wait for
@@ -122,6 +129,8 @@ export class SceneSync {
    */
   async settle(): Promise<boolean> {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
+    // The GM waits for the answer: files that only lacked the connection get another try now.
+    for (const [id, f] of this.failures) if (f.code === "offline") this.failures.delete(id);
     await this.now();
     // A run already going may have passed by a file that is to be tried again.
     const before = await this.uploading;
@@ -309,7 +318,7 @@ export class SceneSync {
   }
 
   /** Own files of the scenes whose upload failed. Try again with `retryStuck`. */
-  private failures = new Map<string, { code: ErrorCode; text: string; at: number; tries: number }>();
+  private failures = new Map<string, { code: ErrorCode; text: string; at: number; tries: number; /** Something in front of the server answered in its place. */ gateway?: boolean }>();
 
   /** The scenes' own files that could not be sent to the server, with the reason. */
   stuck(): Stuck[] {
@@ -356,7 +365,7 @@ export class SceneSync {
           const code = codeOf(e) ?? "internal";
           // Every other file would fail the same way: the next sync tries again.
           if (["offline", "signin", "auth"].includes(code)) {
-            this.failures.set(id, { code: "offline", text: (e as Error).message, at: Date.now(), tries: Math.min(3, (this.failures.get(id)?.tries ?? 0) + 1) });
+            this.failures.set(id, { code: "offline", text: (e as Error).message, at: Date.now(), tries: Math.min(3, (this.failures.get(id)?.tries ?? 0) + 1), gateway: ((e as ApiError).status ?? 0) >= 500 });
             // A connection that breaks with this file may be about this file: the others get their turn.
             if (code === "offline" && (e as ApiError).status === 0 && navigatorOnline()) continue;
             break;

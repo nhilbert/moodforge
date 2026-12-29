@@ -362,8 +362,12 @@ describe("budget and auth", () => {
     await app.close();
     await start({ BUDGET_CREDITS_MONTH: "100" });
     // Eight 1 s sounds are estimated at 12 credits each (96, accepted); the fake charges 28 each.
+    // None is done before all are ordered, or the cap would refuse the last ones at the door.
+    let answer = () => {};
+    fake.hold = new Promise((r) => { answer = r; });
     for (let i = 0; i < 8; i++)
       expect((await api("/api/requests", { method: "POST", json: { kind: "fx", description: `knock number ${i}`, duration_s: 1, policy: "generate" } })).status).toBe(202);
+    answer();
     await app.gen.whenIdle();
     const u = (await api("/api/usage")).body;
     expect(fake.calls.length).toBeLessThan(8);
@@ -623,6 +627,16 @@ describe("error answers", () => {
     expect(quota).toMatchObject({ quota: true, retry: false, maybeCharged: false });
     expect(quota.message).toMatch(/credits are used up/);
     expect(await failWith(401, JSON.stringify({ detail: { status: "invalid_api_key", message: "Invalid API key" } }))).toMatchObject({ quota: false });
+    // The documented form names it in "code"; "status" is the older one.
+    expect(await failWith(402, JSON.stringify({ detail: { type: "payment_required", code: "insufficient_credits", message: "Not enough" } }))).toMatchObject({ quota: true });
+    expect(await failWith(400, JSON.stringify({ detail: { code: "insufficient_credits", message: "Not enough" } }))).toMatchObject({ quota: true });
+    // Words alone say nothing about the account: these fail on their own, the rest of the queue goes on.
+    const noRight = await failWith(403, JSON.stringify({ detail: { type: "authorization_error", code: "insufficient_permissions", message: "You do not have the required permissions" } }));
+    expect(noRight).toMatchObject({ quota: false });
+    expect(noRight.message).toMatch(/may not use this feature/);
+    const refused = await failWith(400, JSON.stringify({ detail: { code: "invalid_parameters", message: "Cannot make: music for the end credits" } }));
+    expect(refused).toMatchObject({ quota: false });
+    expect(refused.message).toMatch(/Reword/);
     expect(retryAfter("Tue, 01 Dec 2026 10:00:30 GMT", Date.parse("2026-12-01T10:00:00Z"))).toBe(30_000);
     expect([retryAfter(null), retryAfter("soon"), retryAfter("0")]).toEqual([undefined, undefined, undefined]);
   });

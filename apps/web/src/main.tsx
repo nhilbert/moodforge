@@ -151,7 +151,7 @@ function App() {
       setSrv(serverHealth());
       force((n) => n + 1); // null for more than one reason
       // Changes that waited for the server go now.
-      if (serverState() === "ok" && was !== "ok") sync.request(500);
+      if (serverState() === "ok" && was !== "ok") sync.serverBack();
       was = serverState();
     });
   }, []);

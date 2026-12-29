@@ -140,8 +140,11 @@ export class ElevenLabs implements AudioGenerator {
 
 const MAY_BE_CHARGED = "It may have been made and charged anyway, so it is not retried on its own: check the usage at elevenlabs.io, then ask again if needed.";
 
-/** Used-up credits come as 401 as well as 400 or 402, so the words are looked at before the status. A 429 or 5xx is about something else. */
-const isQuota = (status: number, d: string) => status === 402 || (status < 500 && status !== 429 && /quota|credit|insufficient/i.test(d));
+/**
+ * Used-up credits come as 402, or as 400 or 401 with the provider's code for it, which `detail` puts first. Only
+ * the code counts: a message may speak of credits or permissions for other reasons. A 429 or 5xx is about something else.
+ */
+const isQuota = (status: number, d: string) => status === 402 || (status < 500 && status !== 429 && /^(quota_exceeded|insufficient_credits)\b/.test(d));
 
 /** Retry-After: seconds, or a date. */
 export function retryAfter(v: string | null, now = Date.now()): number | undefined {
@@ -168,8 +171,9 @@ function detail(text: string): string {
     const d = j.detail;
     if (typeof d === "string") return d;
     if (d && typeof d === "object") {
-      const o = d as { message?: string; status?: string };
-      return [o.status, o.message].filter(Boolean).join(": ") || JSON.stringify(d);
+      // "status" is what "code" was called before; answers may have either.
+      const o = d as { message?: string; code?: string; status?: string };
+      return [o.code ?? o.status, o.message].filter(Boolean).join(": ") || JSON.stringify(d);
     }
   } catch {
     /* not JSON */

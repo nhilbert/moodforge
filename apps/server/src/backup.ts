@@ -163,10 +163,12 @@ export class Backup {
     try {
       if (this.db.setting(OFF)) return false;
       const refused = await this.upload(!!o.takeOver, !o.unchanged);
+      const retried = this.failures > 0;
       this.failures = 0;
       this.state = { last_at: new Date().toISOString(), ...(refused ? { last_error: refused, refused: true } : {}) };
       this.remember(!this.dirtySince);
-      // A change that came in meanwhile set its own timer.
+      // A change that came in meanwhile set its own timer, but not while failures counted (see note).
+      if (retried && this.dirtySince && !this.closed) this.schedule(this.delayMs);
       return true;
     } catch (e) {
       this.dirtySince ||= since || Date.now();
