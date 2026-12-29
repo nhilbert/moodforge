@@ -400,6 +400,11 @@ export const HELP_PAGES: HelpPage[] = [
           <li><U>New adventures start with</U>: the setting new adventures get.</li>
           <li><U>Crossfades</U>: how long music overlaps from track to track, and on a state change. Stored in this browser.</li>
         </ul>
+        <h3>Adventures on the server</h3>
+        <ul>
+          <li><U>Earlier versions</U>: the last 20 versions of an adventure's scenes. <U>Go back to this</U> brings one back on every device; the scenes as they are now stay in the list.</li>
+          <li><U>Delete…</U>: removes the adventure with its text, plan and scenes from the server. Its sounds stay in the library; backups of the server hold the text until they expire.</li>
+        </ul>
         <h3>This browser</h3>
         <ul>
           <li><U>Stored here</U> and <U>Kept safe</U>: how much this browser holds, and whether it may delete files when the disk runs low. Installing the app or bookmarking it usually keeps them safe.</li>

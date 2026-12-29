@@ -2,7 +2,8 @@
 
 Generated audio is worth keeping: every reuse saves credits. With `STORAGE=s3` the library server writes every new
 file to a private S3 bucket in Frankfurt (`eu-central-1`). A minute after a change, and at least once a day, it also
-copies its index (the SQLite file with titles, tags, prompts, ratings) into that bucket as
+copies its index (the SQLite file with titles, tags, prompts, ratings, and **the full text of your adventures**, their
+plans and scenes) into that bucket as
 `backups/moodforge-latest.sqlite`, plus one copy per day. A machine without a local index (the VPS later, or a new
 laptop) restores it from there on first start: see [Restoring the index](#restoring-the-index).
 
@@ -17,6 +18,7 @@ stays private and needs no CORS rules.
 4. Leave **Object Ownership** at "ACLs disabled" and **Block all public access** switched on (both are the defaults).
 5. **Bucket Versioning**: Enable. An accidental overwrite then keeps the old version.
 6. Leave encryption at the default (SSE-S3). Click **Create bucket**.
+7. Let old backups expire: [How long backups are kept](#how-long-backups-are-kept). You can do this later.
 
 ## 2. Create a key that can only read and add files (about 5 minutes)
 
@@ -138,6 +140,37 @@ touches nothing else and is never backed up:
 When it stops, the server cuts off open calls, stores what is finished and backs up the index. That takes up to
 12 seconds, Docker kills after ten: set `stop_grace_period: 30s` for the service. Nothing is lost if it is killed all the
 same: the next start stores and backs up what is left.
+
+## How long backups are kept
+
+Without a rule, for ever: every daily copy, and with versioning every overwritten `latest`. Each holds the adventure
+texts as they were then. The server's key cannot delete, so the bucket itself does it. In the S3 console, open the bucket,
+tab **Management**, **Create lifecycle rule**, twice (put your `S3_PREFIX` in front of the prefixes if you use one):
+
+| Rule | Prefix | Actions |
+| --- | --- | --- |
+| `old-versions` | `backups/` | **Permanently delete noncurrent versions**: 30 days |
+| `daily-copies` | `backups/<id>/moodforge-2` | **Expire current versions**: 30 days; **Permanently delete noncurrent versions**: 1 day |
+
+`<id>` is the folder's name in `backups/`, the server's installation id; after a restore there is a new one that needs a
+rule of its own. The `2` is the start of the year: it takes in the daily copies and leaves `moodforge-latest` alone.
+Do **not** let current versions expire under `backups/` as a whole: a server that is switched off for a month would then lose its
+only backup. Never give a rule the prefix `audio/`.
+
+## Deleting an adventure
+
+**Settings**, **Adventures on the server**, **Delete** removes the text, the plan, the scenes and their earlier versions from
+the server's index, and the planner's kept answers that quote the text. The sounds made for it stay in the library,
+with the descriptions they were made from; so do the list of past orders and what they cost. What is left of the text elsewhere:
+
+- **Backups in the bucket**, until they expire (above): with both rules about a month. To be rid of them at once, delete the
+  daily copies and the old versions of `backups/moodforge-latest.sqlite` in the S3 console, after the next backup ran
+  (a minute later). Restoring an older copy brings the adventure back.
+- **Copies in the data folder** from before an update or a restore: `moodforge.sqlite.structure-N` and
+  `moodforge.sqlite.before-restore-…`. Delete them once you do not need the way back.
+- **Another device that has it open** keeps its scenes (not the text) until other scenes are opened there. It says that the adventure was
+  deleted and does not send them again.
+- **Anthropic**, if it was planned: the text was sent there, and their retention rules apply.
 
 ## Cleaning up
 

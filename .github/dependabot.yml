@@ -1,0 +1,28 @@
+# Updates once a month, in as few pull requests as possible. Security updates come on their own when they are due
+# (repository settings, "Dependabot security updates").
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 3
+    groups:
+      # Together, because the checks answer for all of them at once. A new major version comes alone.
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Types of the oldest Node the server runs on (engines in apps/server/package.json).
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: monthly }
+    ignore:
+      # Moves together with .nvmrc, by hand.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions: { patterns: ["*"] }

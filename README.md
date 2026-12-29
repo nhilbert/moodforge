@@ -92,7 +92,12 @@ An adventure can be renamed: the pencil next to its name on the **Adventure** ta
 minute later, or when the app comes to the front). Renamed without a connection, it is sent when the server is back.
 Planning again keeps the name.
 
-**Settings** holds the server address and token, shows which keys the server has, the monthly budget and the
+**Settings**, **Adventures on the server**, lists every adventure and hand-built set. The server keeps the last 20 versions of
+its scenes: **Earlier versions** goes back to one, on all devices (the present scenes stay in the list). **Delete…**
+removes the adventure with its text for good; its sounds stay in the library, and backups hold it until they expire
+([docs/s3-setup.md](docs/s3-setup.md#deleting-an-adventure)).
+
+**Settings** also holds the server address and token, shows which keys the server has, the monthly budget and the
 defaults for new adventures, and has the test-tone demo (three scenes rendered in the browser, about 20 MB):
 **Build test-tone demo**, then **Play**, **Start session**.
 
@@ -186,7 +191,13 @@ the button does not show.
   got through for a day; Settings says why. An update that changes the database's structure leaves a copy from before
   it (`moodforge.sqlite.structure-N`).
 
-API (JSON; `Authorization: Bearer $MOODFORGE_TOKEN` when a token is set):
+**Who may call.** With `MOODFORGE_TOKEN` set, whoever sends it, from any address or page. Without one the server only answers
+on its own computer: calls addressed to `localhost` (or 127.0.0.1), from no page or from one opened there. So a server that
+is reached over the network or through a reverse proxy needs a token. A short token works but is warned about at the start;
+calls with a wrong one are noted in the log. `/api/listen/<code>` (players) and `/api/health` need none.
+
+API (JSON; `Authorization: Bearer $MOODFORGE_TOKEN` when a token is set; the answers' types are in
+`packages/domain/src/api.ts`):
 
 | Call | Does |
 | --- | --- |
@@ -207,6 +218,7 @@ Prep view (adventures):
 | --- | --- |
 | `POST /api/adventures?filename=…` | Upload PDF or text (raw body); extracts pages, drops running headers |
 | `GET /api/adventures`, `GET/PATCH /api/adventures/:id` | List; plan with per-item credits, progress and assets; name and setting |
+| `DELETE /api/adventures/:id` | Delete it with its text, plan, scenes and their versions; the library's sounds stay. Refused while it is being planned |
 | `GET /api/adventures/:id/progress` | State of planning and of the ordered lines only: small, for polling |
 | `POST /api/adventures/:id/plan` | Start the planner (background; poll the adventure) |
 | `POST /api/adventures/:id/plan/cancel` | Stop a running planning; the plan there was stays |
@@ -242,8 +254,10 @@ apps/web/          browser app: Vite + Preact + TypeScript
                    labels, so a changed label or behaviour is changed there too
   e2e/smoke.mjs    headless browser check of the engine through bus meters, the tour and help
   e2e/live.mjs     what goes wrong in play: missing files, a paused device, hard stop, clipping, reload
+  e2e/served.mjs   the app on the real server: content policy, refusals, earlier versions, deleting
   e2e/online.mjs   online play end to end: the app goes online, players listen, through a real LiveKit
 apps/server/        library server: API, generation queue, ElevenLabs adapter, storage (local, S3), adventures
+  src/routes/      the API's calls, one table per area; src/http/: reading, answering, who may call
   src/planner/     LLM port: prompt + JSON schema, Anthropic adapter, recorded adapter
   src/store/       ObjectStore interface + local and S3 adapters
   test/            API tests against a fake generator (no network, no credits)
@@ -260,6 +274,10 @@ npx playwright install chromium   # once, for the browser tests
 npm run e2e          # after a build
 npm run e2e:online   # after a build; also needs Docker (starts its own LiveKit and server)
 ```
+
+`npm audit` lists findings in the build tools (through `@preact/preset-vite`); nothing of them runs in the app or on the
+server, and CI checks what does (`npm audit --omit=dev`). Do not run `npm audit fix --force`: it "fixes" them by going back to an
+old version of the preset. Dependabot proposes updates once a month.
 
 The S3 backend is tested against a small S3 server inside the tests. To use a real one (MinIO):
 `S3_TEST_ENDPOINT=http://127.0.0.1:9000 S3_TEST_KEY=... S3_TEST_SECRET=... npm test`.

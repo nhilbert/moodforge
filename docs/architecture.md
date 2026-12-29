@@ -117,7 +117,13 @@ flowchart LR
 ### Backend (VPS)
 
 One service, one process, TypeScript on Node so domain types are shared with the browser. Behind a reverse proxy with
-TLS (e.g. Caddy). Single user: a long random token or passkey, no user management.
+TLS (e.g. Caddy). Single user: a long random token or passkey, no user management. Without a token the server answers
+only its own computer (`Host` and `Origin` are checked, `apps/server/src/http/guard.ts`), because any page open in the
+browser there could call it.
+
+The pages carry a Content-Security-Policy, for now as `Report-Only`: breaches show in the browser's console and in
+`e2e/served.mjs`, nothing is blocked. Before it is enforced, `connect-src` has to allow for an app that is set to another
+server's address (Settings), which breaks it today.
 
 - **API**: CRUD for settings, scenes, slots, sessions, preferences; library search; manifest computation; presigned
   URLs; feedback and play-event sync.
@@ -244,7 +250,7 @@ flowchart LR
     LK --> P2["Player page …"]
     API["moodforge server"] -. "passes (JWT), DeleteRoom" .-> LK
     ENG -. "POST /api/live (token)" .-> API
-    P1 -. "GET /api/listen/code (no token)" .-> API
+    P1 -. "POST /api/listen/code (no token)" .-> API
 ```
 
 - **Through the VPS, not peer to peer.** The mix exists only in the GM's browser, so it leaves from there either way.
