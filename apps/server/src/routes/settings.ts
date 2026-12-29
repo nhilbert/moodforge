@@ -17,7 +17,7 @@ export const settingsRoutes: Route[] = [
     json(res, 200, {
       month, ...u, cap: d.settings.budgetCreditsMonth, left: d.settings.budgetCreditsMonth ? d.settings.budgetCreditsMonth - u.spent - u.reserved : null,
       // The planner's model is paid in dollars, separately from ElevenLabs credits; this month only.
-      planner: d.adventures.plannerUsage(),
+      planner: d.plannerBudget.usage(),
     });
   }],
 ];

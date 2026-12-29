@@ -8,6 +8,9 @@ import type { Db } from "../db";
 import type { GenerationService } from "../generation";
 import type { LibraryService } from "../library";
 import type { LiveService } from "../live";
+import type { MusicService } from "../music";
+import type { PlannerBudget } from "../planner/budget";
+import type { ScenesService } from "../scenes";
 import type { ServerSettings } from "../settings";
 
 export interface ApiDeps {
@@ -15,6 +18,9 @@ export interface ApiDeps {
   lib: LibraryService;
   gen: GenerationService;
   adventures: AdventureService;
+  scenes: ScenesService;
+  music: MusicService;
+  plannerBudget: PlannerBudget;
   settings: ServerSettings;
   live: LiveService;
   backup: Backup;

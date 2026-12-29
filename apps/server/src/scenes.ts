@@ -1,0 +1,51 @@
+// The scenes documents, one per adventure: saved on top of a version, with the last versions kept.
+
+import type { Asset } from "@moodforge/domain";
+import type { AdventureService } from "./adventures";
+import type { Db, ScenesDoc } from "./db";
+import { NotFound } from "./errors";
+
+export class ScenesService {
+  constructor(private readonly db: Db, private readonly adventures: Pick<AdventureService, "scenesSaved">) {}
+
+  /** The document as the devices get it, with the adventure's name and the library's files it uses. */
+  view(id: string) { return this.answer(id, this.db.scenes(id)); }
+
+  private answer(id: string, x: ScenesDoc | undefined) {
+    return { version: x?.version ?? 0, updated_at: x?.updated_at ?? null, name: this.db.adventure(id)?.name, scenes: x?.scenes ?? null, assets: x ? this.referencedAssets(x.scenes) : [] };
+  }
+
+  /** The library's files a scenes document refers to (every 64-digit hash in it), so a browser can list and fetch what it lacks. */
+  private referencedAssets(scenes: unknown): Asset[] {
+    const shas = new Set(JSON.stringify(scenes).match(/"[0-9a-f]{64}"/g)?.map((s) => s.slice(1, -1)) ?? []);
+    return [...shas].map((s) => this.db.assetBySha(s)).filter((a): a is Asset => !!a && a.status === "active");
+  }
+
+  /**
+   * Saves on top of version `base`; `conflict` is the current document when another device saved in
+   * between. Reads, compares and writes with no await: two saves that both build on one version must
+   * not both succeed.
+   */
+  save(id: string, base: number, scenes: unknown[]) {
+    const doc = this.db.scenes(id);
+    if ((doc?.version ?? 0) !== base) return { conflict: this.answer(id, doc) };
+    const next = this.db.putScenes(id, scenes);
+    this.adventures.scenesSaved(id, doc?.scenes, next.scenes);
+    return { saved: { version: next.version, updated_at: next.updated_at } };
+  }
+
+  versions(id: string) { return { current: this.db.scenes(id)?.version ?? 0, versions: this.db.sceneVersions(id) }; }
+
+  version(id: string, version: number): ScenesDoc {
+    const v = Number.isSafeInteger(version) ? this.db.sceneVersion(id, version) : undefined;
+    if (!v) throw new NotFound("not found");
+    return v;
+  }
+
+  /** Saves an old version's content as the newest, which the devices take over like any other change. */
+  restore(id: string, version: number) {
+    const old = this.version(id, version);
+    const next = this.db.putScenes(id, old.scenes);
+    return { version: next.version, updated_at: next.updated_at, restored: old.version };
+  }
+}

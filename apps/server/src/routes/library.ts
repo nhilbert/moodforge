@@ -60,27 +60,14 @@ export const libraryRoutes: Route[] = [
   ["PATCH", "/api/assets/:id", async ({ d, req, res }, id) => json(res, 200, { asset: need(d.lib.update(id, assetPatch(await readJson(req)))) })],
   ["GET", "/api/assets/:id/url", ({ d, res }, id) => json(res, 200, link(d, need(d.db.asset(id))))],
   // The planner's model turns a scene (a place) into a text-to-music prompt.
-  ["POST", "/api/music-prompt", async ({ d, req, res }) => json(res, 200, { prompt: await d.adventures.musicPrompt(parseMusicPrompt(await readJson(req))) })],
+  ["POST", "/api/music-prompt", async ({ d, req, res }) => json(res, 200, { prompt: await d.music.prompt(parseMusicPrompt(await readJson(req))) })],
   ["POST", "/api/library/tag-moods", async ({ d, req, res }) => {
-    // Music made before tracks carried a mood: the planner's model tags it from its prompt. Tracks
-    // with a mood keep it. "extra" are files only a browser has (own imports); their moods are
+    // "extra" are files only a browser has (own imports); their moods are
     // returned, not stored.
     const b = ((await readJson(req)) ?? {}) as { extra?: unknown };
     const extra = Array.isArray(b.extra) ? b.extra.slice(0, 2000).filter((x): x is { key: string; text: string } =>
       !!x && typeof x.key === "string" && typeof x.text === "string" && !!x.text.trim()) : [];
-    const untagged = d.db.assets().filter((a) => (a.kind === "music" || a.kind === "stinger") && a.status !== "rejected" && !a.moods?.length);
-    const items = [
-      ...untagged.map((a) => ({ key: `s:${a.id}`, text: a.description || a.title })),
-      ...extra.map((x) => ({ key: `x:${x.key}`, text: x.text.slice(0, 400) })),
-    ];
-    const { moods: got, problem } = await d.adventures.musicMoods(items);
-    let tagged = 0;
-    for (const a of untagged) {
-      const mood = got[`s:${a.id}`];
-      if (mood && d.lib.update(a.id, { moods: [mood] })) tagged++;
-    }
-    const extraMoods = Object.fromEntries(extra.flatMap((x) => (got[`x:${x.key}`] ? [[x.key, got[`x:${x.key}`]]] : [])));
-    json(res, 200, { tagged, untagged: untagged.length - tagged, extra: extraMoods, problem });
+    json(res, 200, await d.music.tagMoods(extra));
   }],
   ["POST", "/api/plays", async ({ d, req, res }) => {
     // The browser reports which files played in which session (by content hash).

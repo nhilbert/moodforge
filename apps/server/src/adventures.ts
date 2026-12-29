@@ -7,8 +7,11 @@ import {
 } from "@moodforge/domain";
 import type { AdventureRecord, Db } from "./db";
 import { BudgetError, CANCELLED, type GenerationService, type MatchContext } from "./generation";
+import { Conflict, NotFound } from "./errors";
+import { extractPages, InvalidUpload } from "./extract";
+import type { PlannerBudget } from "./planner/budget";
 import type { PlanCost } from "./planner/cost";
-import { PlannerError, type LlmPlanner, type MoodItem, type MoodResult, type MusicPromptInput } from "./planner/types";
+import { PlannerError, type LlmPlanner } from "./planner/types";
 
 export interface ItemProgress {
   /** Of the line's last order. "ready" also when takes of it failed but the line has files: see `error`. */
@@ -66,88 +69,20 @@ const PLAN_DEADLINE_MS = 60 * 60_000;
 class Stopped extends Error {}
 class ShuttingDown extends Error {}
 
-export class NotFound extends Error {}
-/** The planner's monthly dollar limit is reached: no new call to the model this month. */
-export class PlannerBudgetError extends Error {}
-export class Conflict extends Error {}
-/** The uploaded adventure cannot be used (not PDF or text, damaged, no text layer). */
-export class InvalidUpload extends Error {}
-
 const INTERRUPTED_PLAN = "Planning was interrupted by a server restart. Plan again.";
 const DONE = new Set(["matched", "ready", "failed", "proposed"]);
-const PAGE_CHARS = 3000;
-const usd = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
-
-/** PDF text per page; plain text split at form feeds, else into pages of about 3000 characters. */
-export async function extractPages(body: Buffer, filename: string): Promise<{ kind: "pdf" | "text"; pages: string[]; title?: string }> {
-  const isPdf = body.subarray(0, 5).toString("latin1") === "%PDF-" || /\.pdf$/i.test(filename);
-  if (isPdf) {
-    const { extractText, getDocumentProxy, getMeta } = await import("unpdf");
-    const pdf = await getDocumentProxy(new Uint8Array(body)).catch((e: Error) => {
-      throw new InvalidUpload(/password/i.test(e.message) ? "This PDF is password-protected. Remove the protection and upload it again." : "This PDF could not be read; it may be damaged. Try exporting it again, or paste the text.");
-    });
-    const { text } = await extractText(pdf, { mergePages: false });
-    const meta = await getMeta(pdf).catch(() => null);
-    const title = (meta?.info as { Title?: string } | undefined)?.Title?.trim();
-    return { kind: "pdf", pages: stripRunningLines(text.map((t) => t.replace(/\u0000/g, "").normalize("NFC").trim())), title: title || undefined };
-  }
-  if (looksBinary(body))
-    throw new InvalidUpload(/\.(docx?|odt|rtf|epub)$/i.test(filename)
-      ? "Word, OpenDocument and e-book files cannot be read. Save the adventure as PDF or plain text first."
-      : "This is not a PDF or text file. Use PDF, Markdown or plain text.");
-  const text = body.toString("utf8").replace(/\r\n/g, "\n").normalize("NFC");
-  if (text.includes("\f")) return { kind: "text", pages: text.split("\f").map((p) => p.trim()).filter(Boolean) };
-  const pages: string[] = [];
-  let cur = "";
-  for (const para of text.split(/\n{2,}/)) {
-    if (cur && cur.length + para.length > PAGE_CHARS) { pages.push(cur.trim()); cur = ""; }
-    cur += para + "\n\n";
-  }
-  if (cur.trim()) pages.push(cur.trim());
-  return { kind: "text", pages };
-}
-
-/** Zip containers (docx, odt, epub) and other binaries: NUL bytes or many control characters. */
-function looksBinary(b: Buffer): boolean {
-  const head = b.subarray(0, 4096);
-  if (head.subarray(0, 2).toString("latin1") === "PK") return true;
-  let ctrl = 0;
-  for (const c of head) { if (c === 0) return true; if (c < 9 || (c > 13 && c < 32)) ctrl++; }
-  return ctrl > head.length * 0.05;
-}
-
-/** Removes running headers and footers: lines (digits ignored) that repeat on at least half the pages. */
-export function stripRunningLines(pages: string[]): string[] {
-  if (pages.length < 4) return pages;
-  const key = (l: string) => l.replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
-  const count = new Map<string, number>();
-  // Only the first and last two lines of a page can be running lines.
-  const edge = (lines: string[]) => new Set([...lines.slice(0, 2), ...lines.slice(-2)]);
-  for (const p of pages) for (const k of new Set([...edge(p.split("\n"))].map(key).filter((k) => k.length > 3))) count.set(k, (count.get(k) ?? 0) + 1);
-  const limit = Math.ceil(pages.length / 2);
-  return pages.map((p) => {
-    const lines = p.split("\n");
-    const e = edge(lines);
-    return lines.filter((l) => !e.has(l) || (count.get(key(l)) ?? 0) < limit).join("\n").trim();
-  });
-}
 
 export class AdventureService {
   private readonly running = new Map<string, Run>();
-  /** The most the planner's calls now running can still cost, in US dollars. */
-  private reservedUsd = 0;
-  /** Ends the small calls to the planner's model (music prompts, moods) when the server stops. */
-  private readonly closing = new AbortController();
 
   constructor(
     private readonly db: Db,
     private readonly gen: GenerationService,
     private readonly planner: LlmPlanner | null,
+    private readonly budget: PlannerBudget,
     private readonly log: (m: string) => void = () => {},
     /** Setting a new adventure starts with (settings page). */
     private readonly defaults: () => AdventureSetting = () => DEFAULT_SETTING,
-    /** Monthly limit in US dollars for the planner's model; 0 = none (PLANNER_BUDGET_USD_MONTH). */
-    private readonly plannerBudgetUsd = 0,
     private readonly planDeadlineMs = PLAN_DEADLINE_MS,
   ) {
     try { this.recoverInterrupted(); } catch (e) {
@@ -167,68 +102,6 @@ export class AdventureService {
       r.planning = { status: "failed", error: INTERRUPTED_PLAN };
       this.save(r);
       this.log(`planning of ${r.name} was interrupted by a restart`);
-    }
-  }
-
-  /**
-   * Why no new call to the planner's model may be made, or undefined. A call must fit into what is
-   * left of the month's limit with the least it will probably cost, after what is spent and what
-   * the calls now running can still cost at most. So a single call can pass the limit only by what
-   * it writes beyond that, and calls side by side cannot pass it together.
-   */
-  private noBudget(least: number, own = 0): string | undefined {
-    const cap = this.plannerBudgetUsd;
-    if (!(cap > 0)) return undefined;
-    const spent = this.db.llmSpent(new Date().toISOString().slice(0, 7));
-    const held = Math.max(0, this.reservedUsd - own);
-    const where = "(PLANNER_BUDGET_USD_MONTH on the server)";
-    if (spent >= cap) return `The planner's budget for this month is used up: about ${usd(spent)} of ${usd(cap)} ${where}.`;
-    if (spent + held >= cap || (held && spent + held + least > cap)) return `Another planner call is still running and may need the rest of this month's budget of ${usd(cap)} ${where}. Try again when it is done.`;
-    if (spent + least > cap) return `This would cost about ${usd(least)} or more, and only ${usd(cap - spent)} of this month's planner budget of ${usd(cap)} is left ${where}.`;
-    return undefined;
-  }
-
-  /** Holds back what a call can cost at most until the returned function is called; its true cost is booked when the answer is there (logLlm). */
-  private reserve(least: number, most: number): () => void {
-    const no = this.noBudget(least);
-    if (no) throw new PlannerBudgetError(no);
-    this.reservedUsd += most;
-    let held = true;
-    return () => { if (held) { held = false; this.reservedUsd = Math.max(0, this.reservedUsd - most); } };
-  }
-
-  /** What the planner's model cost this month, and its limit (0 = none). */
-  plannerUsage() {
-    return { spent_usd: this.db.llmSpent(new Date().toISOString().slice(0, 7)), cap_usd: this.plannerBudgetUsd, reserved_usd: Math.round(this.reservedUsd * 1000) / 1000 };
-  }
-
-  /** A music prompt for a hand-built scene (Scenes tab), written by the planner's model. */
-  async musicPrompt(input: MusicPromptInput): Promise<string> {
-    if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
-    const release = this.reserve(0, this.planner.smallCallUsd ?? 0);
-    try {
-      return await this.planner.musicPrompt(input, AbortSignal.any([this.closing.signal, AbortSignal.timeout(60_000)]));
-    } catch (e) {
-      if (e instanceof PlannerError) throw new Conflict(e.message);
-      throw e;
-    } finally {
-      release();
-    }
-  }
-
-  /** Moods for tracks, judged by the planner's model (see LlmPlanner.musicMoods). */
-  async musicMoods(items: MoodItem[]): Promise<MoodResult> {
-    if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
-    if (!items.length) return { moods: {} };
-    const most = this.planner.smallCallUsd ?? 0;
-    const release = this.reserve(0, most);
-    try {
-      return await this.planner.musicMoods(items, AbortSignal.any([this.closing.signal, AbortSignal.timeout(5 * 60_000)]), () => this.noBudget(0, most));
-    } catch (e) {
-      if (e instanceof PlannerError) throw new Conflict(e.message);
-      throw e;
-    } finally {
-      release();
     }
   }
 
@@ -325,14 +198,14 @@ export class AdventureService {
     if (r.planning.status === "running" && this.running.has(id)) return this.view(id);
     if (this.stopping) throw new Conflict("The server is shutting down. Try again in a moment.");
     const cost = this.planner.estimate?.(r.source.chars, r.plan ?? undefined);
-    const release = this.reserve(cost?.low ?? 0, cost?.max ?? 0);
+    const release = this.budget.reserve(cost?.low ?? 0, cost?.max ?? 0);
     r.planning = { status: "running", started_at: new Date().toISOString(), chars: 0, places: 0 };
     this.save(r);
     const ac = new AbortController();
     const deadline = setTimeout(() => ac.abort(new PlannerError(`Planning took longer than ${Math.round(this.planDeadlineMs / 60_000)} minutes and was given up. Split the adventure into parts, or choose less thinking (PLANNER_EFFORT on the server).`)), this.planDeadlineMs);
     const call = this.planner.plan(
       { title: r.name, pages: r.source.pages, setting: r.setting, previous: r.plan ?? undefined },
-      this.noteProgress(id, ac.signal), ac.signal, () => this.noBudget(cost?.low ?? 0, cost?.max ?? 0),
+      this.noteProgress(id, ac.signal), ac.signal, () => this.budget.refusal(cost?.low ?? 0, cost?.max ?? 0),
     );
     const settled = call.then(release, release);
     const done = this.finishPlan(id, call, ac.signal).finally(() => { clearTimeout(deadline); this.running.delete(id); });
@@ -359,7 +232,6 @@ export class AdventureService {
   /** For the server's shutdown: ends all planner runs, waiting a moment so that their cost is booked before the database closes. */
   async stop(waitMs = 2000): Promise<void> {
     this.stopping = true;
-    this.closing.abort();
     const runs = [...this.running.values()];
     for (const { ac } of runs) ac.abort(new ShuttingDown());
     let t: NodeJS.Timeout | undefined;

@@ -7,7 +7,8 @@ import type { AddressInfo } from "node:net";
 import { TAKE_VARIATIONS, type RawPlan } from "@moodforge/domain";
 import { createApp, type App } from "../src/app";
 import { readConfig } from "../src/config";
-import { extractPages } from "../src/adventures";
+import { extractPages } from "../src/extract";
+import { PlannerBudget } from "../src/planner/budget";
 import { RecordedPlanner } from "../src/planner/recorded";
 import { userMessage } from "../src/planner/prompt";
 import { GenerationError } from "../src/elevenlabs";
@@ -384,7 +385,7 @@ describe("a planner run", () => {
 
   it("ends at the deadline with a reason", async () => {
     const { AdventureService } = await import("../src/adventures");
-    const s = new AdventureService(app.db, app.gen, byHand() as never, () => undefined, undefined, 0, 20);
+    const s = new AdventureService(app.db, app.gen, byHand() as never, new PlannerBudget(app.db), () => undefined, undefined, 20);
     const id = await upload();
     s.startPlanning(id);
     await s.whenPlanned(id);
@@ -406,7 +407,7 @@ describe("a planner run", () => {
     await app.adventures.whenPlanned(a);
     // Less left than a plan needs at least: refused before anything is paid.
     expect((await api(`/api/adventures/${b}/plan`, { json: {} })).body.error).toMatch(/about \$0.50 or more/);
-    expect(app.adventures.plannerUsage()).toMatchObject({ spent_usd: 2.9, reserved_usd: 0 });
+    expect(app.plannerBudget.usage()).toMatchObject({ spent_usd: 2.9, reserved_usd: 0 });
   });
 });
 
@@ -541,7 +542,7 @@ describe("mood tags", () => {
 
 describe("pdf text", () => {
   it("drops running headers and footers", async () => {
-    const { stripRunningLines } = await import("../src/adventures");
+    const { stripRunningLines } = await import("../src/extract");
     const body = ["The mill.", "The cellar.", "The river.", "The road."];
     const pages = body.map((b, n) => `${n + 1}Guide · Draft 3\n${b}\nSection 1 of 4 continues\nFooter line`);
     // Repeating edge lines go, digits ignored; the body stays.
