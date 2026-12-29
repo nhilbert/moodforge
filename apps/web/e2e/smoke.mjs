@@ -25,6 +25,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
 const page = await browser.newPage({ viewport: { width: 1366, height: 700 } });
 page.on("pageerror", (e) => console.log("pageerror:", e.message));
+page.on("dialog", (d) => void d.accept()); // a reload while a session sounds is asked about
 try {
   await page.goto(`http://localhost:${PORT}/`);
   // The first start shows the guided tour; skipping it marks it seen.

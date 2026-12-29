@@ -12,6 +12,7 @@
     "test": "vitest run",
     "typecheck": "tsc -p packages/domain && tsc -p apps/web --noEmit && tsc -p apps/server",
     "e2e": "node apps/web/e2e/smoke.mjs",
+    "e2e:live": "node apps/web/e2e/live.mjs",
     "e2e:online": "node apps/web/e2e/online.mjs",
     "server": "npm run dev -w @moodforge/server",
     "check": "npm run typecheck && npm test && npm run build"
