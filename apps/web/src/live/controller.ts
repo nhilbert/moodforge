@@ -7,7 +7,7 @@ import {
   type AmbienceElement, type Asset, type FxPad, type GameState, type History, type Scene, type SessionEvent,
   type Soundscape, type Verdict, type Weights,
 } from "@moodforge/domain";
-import { AudioEngine } from "../audio/engine";
+import { AudioEngine, type AssetSource, type Part } from "../audio/engine";
 import * as db from "../store/db";
 import type { Library } from "../store/library";
 
@@ -27,11 +27,23 @@ export interface LiveState {
   soundscapeId: string | null;
   /** Scene whose soundscape is playing; differs from sceneId after a manual switch to another place's bed. */
   scapeSceneId: string | null;
-  elOn: Record<string, boolean>;
-  elLevel: Record<string, number>;
+  /** Switches and levels of ambience parts changed in this session (see `PartChange`). */
+  parts: Record<string, PartChange>;
+  /** When the session last had sound (epoch ms): tells a reload from a new session. */
+  activeAt?: number;
   extra: AmbienceElement[];
   rated: Record<string, 1 | -1>;
 }
+
+/**
+ * What the GM changed live on an ambience part, with the scene's value it was changed from. It belongs
+ * to the session: a reload keeps it, a new session (SESSION_GAP_MS) starts with the scene's values.
+ * Once the scene's own value is edited (Scenes tab, another device), that one counts.
+ */
+export interface PartChange { on?: boolean; level?: number; onFrom: boolean; levelFrom: number }
+
+/** A session without sound for this long is over: the next Start or Resume begins a new one. */
+export const SESSION_GAP_MS = 12 * 3600_000;
 
 export interface Transient {
   started: boolean;
@@ -44,7 +56,9 @@ export interface Transient {
   hold: boolean;
   silenced: 0 | 1 | 2;
   transition: { text: string; until: number } | null;
-  toast: { text: string; at: number } | null;
+  toast: { text: string; until: number } | null;
+  /** The last thing that went wrong: stays longer, does not make way for ordinary messages, and can be closed. */
+  error: { text: string; until: number } | null;
   pinged: Record<string, number>; // element id -> epoch ms of last spot
   flash: { key: number; at: number } | null;
   /** Progress of a new music take being generated from the live screen. */
@@ -60,13 +74,41 @@ export const PAD_KEYS = 8;
 
 const LS_KEY = "moodforge.live.v1";
 
+/** What the screen says when something is chosen while everything is stopped. */
+export const STOPPED_HINT = "Stopped: Resume to hear";
+
+/** How long a message shows: longer texts take longer to read, and an error must be seen by a GM who looks at the table. */
+export const toastMs = (text: string, error = false): number =>
+  error ? Math.max(8000, text.length * 90) : Math.min(6000, Math.max(1800, 900 + text.length * 45));
+
+/** After a few tracks in a row that could not play, the next try waits this long. */
+const TRY_NEXT_MS = 400;
+
+/** What the controller uses of the engine; tests put a fake in its place. */
+export type LiveEngine = Pick<AudioEngine,
+  | "on" | "resume" | "recover" | "preload" | "setPads" | "setLayerGains" | "setMaster" | "streamTrack" | "setStreamLevel"
+  | "nowPlaying" | "playMusic" | "seekMusic" | "bridge" | "soundscape" | "setSoundscape" | "syncSoundscape" | "setElement" | "setElementLevel"
+  | "partMissing" | "spotNextAt" | "playFx" | "fadeAll" | "unfade" | "hardStop" | "rms">;
+
+/** What the controller takes from the browser: replaced in tests. */
+export interface LiveDeps {
+  engine: (source: AssetSource) => LiveEngine;
+  storage: Pick<Storage, "getItem" | "setItem">;
+  now: () => number;
+}
+const browser: LiveDeps = {
+  engine: (source) => new AudioEngine(source),
+  storage: { getItem: (k) => localStorage.getItem(k), setItem: (k, v) => localStorage.setItem(k, v) },
+  now: () => Date.now(),
+};
+
 export const FADE_DEFAULTS = { track: 8, state: T.stateCrossfade };
 export const FADE_RANGE = { track: [1, 20], state: [0.5, 10] } as const;
 
 const DEFAULT: LiveState = {
   sceneId: null, state: "normal", mood: "Mystery",
   weights: [0.36, 0.44, 0.2], mode: "tri", xf: 0.45, fxFixed: 0.8, main: 0.7,
-  soundscapeId: null, scapeSceneId: null, elOn: {}, elLevel: {}, extra: [], rated: {},
+  soundscapeId: null, scapeSceneId: null, parts: {}, extra: [], rated: {},
 };
 
 /** The scene, state and background something was asked for in (results that arrive later go there). */
@@ -76,11 +118,11 @@ export class LiveController {
   s: LiveState;
   t: Transient = {
     started: false, startedAt: null, nowPlaying: null, position: 0, duration: 0, returnAt: null, hold: false,
-    silenced: 0, transition: null, toast: null, pinged: {}, flash: null,
+    silenced: 0, transition: null, toast: null, error: null, pinged: {}, flash: null,
   };
   scenes: Scene[] = [];
   readonly sessionId = newId();
-  private engine: AudioEngine | null = null;
+  private engine: LiveEngine | null = null;
   private listeners = new Set<() => void>();
   private history: History = emptyHistory();
   private errorStreak = 0;
@@ -88,11 +130,23 @@ export class LiveController {
   /** Fight opener waiting to play as the first track of the fight. */
   private pendingOpener: string | null = null;
   private playingOpener = false;
+  /** The track plays from the success music: its end takes the scene back to Normal. */
+  private playingStinger = false;
+  /** When Success began (ms), for the return without a stinger. */
+  private successAt = 0;
+  private readonly deps: LiveDeps;
+  private readonly now: () => number;
 
-  constructor(readonly lib: Library) {
-    let saved: Partial<LiveState> = {};
-    try { saved = JSON.parse(localStorage.getItem(LS_KEY) || "{}"); } catch { /* fresh start */ }
-    this.s = { ...DEFAULT, ...saved };
+  constructor(readonly lib: Library, deps: Partial<LiveDeps> = {}) {
+    this.deps = { ...browser, ...deps };
+    this.now = this.deps.now;
+    let saved: Partial<LiveState> & { elOn?: unknown; elLevel?: unknown } = {};
+    try { saved = JSON.parse(this.deps.storage.getItem(LS_KEY) || "{}"); } catch { /* fresh start */ }
+    // Until 2026-12 live switches were kept here for good, without the session they belonged to.
+    delete saved.elOn;
+    delete saved.elLevel;
+    this.s = { ...DEFAULT, ...saved, parts: { ...saved.parts } };
+    this.endOldSession();
     // A track that could not play because its file was not here becomes playable when the file has arrived.
     lib.onChange(() => {
       let arrived = false;
@@ -113,7 +167,7 @@ export class LiveController {
   private playable(id: string) {
     const m = this.unplayable.get(id);
     if (!m) return true;
-    if (m.waiting && Date.now() - m.at > 120_000) { this.unplayable.delete(id); return true; }
+    if (m.waiting && this.now() - m.at > 120_000) { this.unplayable.delete(id); return true; }
     return false;
   }
 
@@ -121,12 +175,37 @@ export class LiveController {
 
   subscribe(f: () => void) { this.listeners.add(f); return () => { this.listeners.delete(f); }; }
   private changed(persist = true) {
-    if (persist) { try { localStorage.setItem(LS_KEY, JSON.stringify(this.s)); } catch { /* storage full or blocked */ } }
+    if (persist) {
+      if (this.sounding) this.s.activeAt = this.now();
+      try { this.deps.storage.setItem(LS_KEY, JSON.stringify(this.s)); } catch { /* storage full or blocked */ }
+    }
     for (const f of this.listeners) f();
   }
-  toast(text: string) { this.t.toast = { text, at: Date.now() }; this.changed(false); }
+  /** A message on the live screen; an error stays longer and shows on the other tabs too. */
+  toast(text: string, kind: "info" | "error" = "info") {
+    const ms = toastMs(text, kind === "error");
+    this.t[kind === "error" ? "error" : "toast"] = { text, until: this.now() + ms };
+    this.changed(false);
+    // Without a running session nothing else redraws the screen when the time is up.
+    setTimeout(() => this.changed(false), ms + 20);
+  }
+  dismissError() { this.t.error = null; this.changed(false); }
+  /** A message about a change; while everything is stopped it says that the change waits for Resume. */
+  private say(text: string) { this.toast(this.stopped ? `${text}. ${STOPPED_HINT}` : text); }
+
+  /** After a hard stop nothing may sound until Resume: changes only set what plays then. */
+  private get stopped() { return this.t.silenced === 2; }
+  /** A session runs and was not stopped. */
+  get sounding() { return this.t.started && !this.stopped; }
+
+  /** A session that ended long ago leaves no switches behind for the next one. */
+  private endOldSession() {
+    if (this.now() - (this.s.activeAt ?? 0) <= SESSION_GAP_MS) return;
+    this.s.parts = {};
+    this.s.activeAt = this.now();
+  }
   private log(event: SessionEvent) {
-    void db.events.add({ id: newId(), session_id: this.sessionId, at: Date.now(), event }).catch(() => undefined);
+    void db.events.add({ id: newId(), session_id: this.sessionId, at: this.now(), event }).catch(() => undefined);
   }
 
   get engineRef() { return this.engine; }
@@ -143,6 +222,17 @@ export class LiveController {
     // The background that played belonged to a scene that is gone (other scenes were loaded):
     // the current scene's takes its place. Kept, it named a scene nothing could be saved to.
     if (this.s.scapeSceneId && !this.scene(this.s.scapeSceneId)) { this.s.scapeSceneId = this.s.sceneId; this.s.soundscapeId = null; }
+    // A part whose own value was edited follows the scene again.
+    for (const el of scenes.flatMap((s) => s.soundscapes.flatMap((x) => x.elements))) {
+      const p = this.s.parts[el.id];
+      if (!p) continue;
+      if (p.onFrom !== el.default_on) delete p.on;
+      if (p.levelFrom !== el.level) delete p.level;
+      Object.assign(p, { onFrom: el.default_on, levelFrom: el.level });
+      if (p.on === undefined && p.level === undefined) delete this.s.parts[el.id];
+    }
+    // The background that plays follows the edit, so the screen and the sound say the same.
+    if (this.sounding && this.engine?.soundscape?.scape.id === this.soundscape()?.id) void this.reloadAmbience();
     this.changed();
   }
 
@@ -154,8 +244,31 @@ export class LiveController {
     return { ...base, elements: [...base.elements, ...this.s.extra] };
   }
 
-  elementOn(el: AmbienceElement) { return this.s.elOn[el.id] ?? el.default_on; }
-  elementLevel(el: AmbienceElement) { return this.s.elLevel[el.id] ?? el.level; }
+  elementOn(el: AmbienceElement) { return this.s.parts[el.id]?.on ?? el.default_on; }
+  elementLevel(el: AmbienceElement) { return this.s.parts[el.id]?.level ?? el.level; }
+
+  /** Remembers a live change for this session; back at the scene's value there is nothing to remember. */
+  private keepPart(el: AmbienceElement, to: { on?: boolean; level?: number }) {
+    const p: PartChange = { ...this.s.parts[el.id], ...to, onFrom: el.default_on, levelFrom: el.level };
+    if (p.on === el.default_on) delete p.on;
+    if (p.level === el.level) delete p.level;
+    if (p.on === undefined && p.level === undefined) delete this.s.parts[el.id];
+    else this.s.parts[el.id] = p;
+  }
+
+  /** Parts of the running background play other than the scene says. */
+  get partsChanged() { return !!this.soundscape()?.elements.some((e) => this.s.parts[e.id]); }
+  /** Any part does, in any scene: kept from the session before a reload. */
+  get sessionChanges() { return Object.keys(this.s.parts).length > 0; }
+  /** The running background's parts back to the scene's values. */
+  resetParts() {
+    for (const e of this.soundscape()?.elements ?? []) delete this.s.parts[e.id];
+    this.toast("Ambience as the scene has it");
+    this.changed();
+    void this.reloadAmbience();
+  }
+  /** Ends the session kept from before the reload: every scene starts with its own values. */
+  forgetSession() { this.s.parts = {}; this.changed(); }
 
   layerLevels(): Weights {
     if (this.s.mode === "tri") return levels(this.s.weights);
@@ -173,34 +286,48 @@ export class LiveController {
   /** Must run from a user gesture (autoplay policy). */
   async start() {
     if (!this.engine) {
-      this.engine = new AudioEngine({ blob: (id) => this.lib.blob(id), trim: (id) => this.lib.trim(id), end: (id) => this.lib.end(id) });
+      this.engine = this.deps.engine({ blob: (id) => this.lib.blob(id), trim: (id) => this.lib.trim(id), end: (id) => this.lib.end(id) });
       this.engine.on((e) => {
         if (e.type === "track-ending") void this.onTrackEnding(e.assetId);
         else if (e.type === "track-ended") void this.onTrackEnding(e.assetId, true);
-        else if (e.type === "track-error") void this.onTrackError(e.assetId);
-        else if (e.type === "spot") { this.t.pinged[e.elementId] = Date.now(); this.changed(false); }
-        else if (e.type === "interrupted" && this.t.started && !this.t.interrupted) {
+        else if (e.type === "track-error") void this.onTrackError(e.assetId, e.reason);
+        else if (e.type === "spot") { this.t.pinged[e.elementId] = this.now(); this.changed(false); }
+        // After a hard stop nothing sounds that could be paused; Resume wakes the device's sound too.
+        else if (e.type === "interrupted" && this.sounding && !this.t.interrupted) {
           this.t.interrupted = true;
+          this.playback("paused");
           this.toast("The device paused the sound. Tap to continue.");
-          this.changed(false);
+        }
+        else if (e.type === "recovered" && this.t.interrupted) {
+          this.t.interrupted = false;
+          this.playback("playing");
+          this.toast("Sound is back");
         }
         else if (e.type === "tick") this.onTick();
       });
     }
     await this.engine.resume();
     this.t.interrupted = false;
+    this.endOldSession();
     // Media keys and the lock screen control: pause = Silence (fade), play = resume.
     try {
-      navigator.mediaSession?.setActionHandler("pause", () => { if (this.t.silenced === 0) this.silence(); });
+      navigator.mediaSession?.setActionHandler("pause", () => { if (this.t.silenced === 0) this.silence(); else this.playback("paused"); });
       navigator.mediaSession?.setActionHandler("play", () => { void this.resumeFromSilence(); });
     } catch { /* not supported */ }
     this.applyLevels();
     this.engine.setMaster(this.s.main);
     this.t.started = true;
-    this.t.startedAt ??= Date.now();
+    this.t.startedAt ??= this.now();
     this.t.silenced = 0;
+    this.successAt = this.now();
+    this.playback("playing");
     this.engine.unfade(0.3);
     await this.startSceneAudio(T.sceneMusicFadeIn, T.sceneAmbienceCrossfade / 2);
+  }
+
+  /** Tells the device whether sound plays: the media key sends "play" only to a page that is paused. */
+  private playback(state: "playing" | "paused") {
+    try { if (navigator.mediaSession) navigator.mediaSession.playbackState = state; } catch { /* not supported */ }
   }
 
   private async startSceneAudio(musicIn: number, ambIn: number) {
@@ -214,17 +341,20 @@ export class LiveController {
   }
 
   private preloadPads(sc: Scene) {
-    void this.engine?.preload(sc.pads.map((p) => p.asset_id).filter((x): x is string => !!x));
+    this.engine?.setPads(sc.pads.map((p) => p.asset_id).filter((x): x is string => !!x));
   }
 
-  private async applySoundscape(secs: number) {
+  /** `sync`: only what differs from what plays changes, else the background crossfades in. */
+  private async applySoundscape(secs: number, sync = false) {
     const sc = this.soundscape();
-    if (!this.engine) return;
+    if (!this.engine || this.stopped) return;
     if (sc) { this.s.soundscapeId = sc.id; this.s.scapeSceneId ??= this.s.sceneId; }
-    const on: Record<string, boolean> = {};
-    const lv: Record<string, number> = {};
-    for (const el of sc?.elements ?? []) { on[el.id] = this.elementOn(el); lv[el.id] = this.elementLevel(el); }
-    await this.engine.setSoundscape(sc, secs, on, lv);
+    // Asked when the files are here: a part switched while they were loading starts as it was switched.
+    const parts = (): Part[] => {
+      const now = this.soundscape();
+      return ((now && now.id === sc?.id ? now : sc)?.elements ?? []).map((el) => ({ el, on: this.elementOn(el), level: this.elementLevel(el) }));
+    };
+    await this.engine[sync ? "syncSoundscape" : "setSoundscape"](sc, secs, parts);
   }
 
   // ---------------------------------------------------------------- music selection
@@ -279,23 +409,21 @@ export class LiveController {
     if (!this.candidates().ids.includes(assetId) || assetId === this.t.nowPlaying) return;
     this.forcedNext = assetId;
     if (!this.t.started) { await this.start(); return; }
+    if (this.stopped) { this.say(this.lib.get(assetId)?.title ?? "This track"); return; }
     await this.playNext({ fadeOut: this.fade("track"), fadeIn: this.fade("track") });
   }
 
-  private choose(): Asset | undefined {
+  private choose(): { next?: Asset; opener?: boolean; stinger?: boolean } {
+    const c = this.candidates();
+    const stinger = this.s.state === "success" && c.state === "success";
     if (this.forcedNext) {
       const f = this.lib.get(this.forcedNext);
       this.forcedNext = null;
-      if (f?.status === "active") { this.playingOpener = false; return f; }
+      if (f?.status === "active") return { next: f, stinger };
     }
     const op = this.pendingOpener;
     this.pendingOpener = null;
-    this.playingOpener = false;
-    if (op && this.s.state === "fight" && this.lib.get(op)?.status === "active") {
-      this.playingOpener = true;
-      return this.lib.get(op);
-    }
-    const c = this.candidates();
+    if (op && this.s.state === "fight" && this.lib.get(op)?.status === "active" && this.playable(op)) return { next: this.lib.get(op), opener: true };
     const h: History = { ...this.history, excluded: this.asideOf(c.state) };
     const cur = this.t.nowPlaying ?? undefined;
     // Strict: only the tracks tagged with the mood, while there are any (Norman, 2026-12-04).
@@ -308,46 +436,47 @@ export class LiveController {
     const ids = here.length ? here : fit;
     const id = c.mode === "sequence"
       ? nextInSequence(c.ids, h, cur, new Set(ids))
-      : pickNext(ids.map((id) => ({ id, moods: this.lib.get(id)?.moods })), this.s.mood, h, Date.now(), cur)?.id;
-    return this.lib.get(id);
+      : pickNext(ids.map((id) => ({ id, moods: this.lib.get(id)?.moods })), this.s.mood, h, this.now(), cur)?.id;
+    return { next: this.lib.get(id), stinger };
   }
 
-  /** Counts track changes: a change still waiting for its file is superseded by a later one. */
+  /** Counts track changes: a try after a failed track is dropped when another change came first. */
   private playSeq = 0;
 
   private async playNext(o: { fadeOut: number; fadeIn: number; delay?: number }, label?: string) {
-    if (!this.engine) return;
-    const seq = ++this.playSeq;
-    const next = this.choose();
-    const opts = { ...o, leadOut: this.playingOpener ? T.openerHandover : this.fade("track") };
-    const commit = (withTransition: boolean) => {
+    this.changed(); // what was chosen shows at once
+    if (!this.engine || this.stopped) return;
+    this.playSeq++;
+    const { next, opener = false, stinger = false } = this.choose();
+    // Only when the file is here and the change happens: until then the music that plays goes on
+    // and stays named, and a track that never came does not count as played.
+    const commit = () => {
       this.logPlayed();
       const prev = this.lib.get(this.t.nowPlaying)?.title;
       this.t.nowPlaying = next?.id ?? null;
+      this.playingOpener = opener;
+      this.playingStinger = stinger;
       this.t.position = 0;
       this.t.duration = (next?.duration_ms ?? 0) / 1000;
-      this.playStart = Date.now();
-      if (next) this.history.played.push({ id: next.id, at: Date.now() });
-      if (withTransition && prev && next) this.transition(label ?? `Music crossfading over the ambience from "${prev}"`, (o.delay ?? 0) + o.fadeIn);
+      this.playStart = this.now();
+      if (next) this.history.played.push({ id: next.id, at: this.now() });
+      if (prev && next) this.transition(label ?? `Music crossfading over the ambience from "${prev}"`, (o.delay ?? 0) + o.fadeIn);
+      this.countDown();
       this.changed();
     };
-    if (next?.remote) {
-      // Not in this browser yet: the music that plays goes on and stays named until the file is here.
+    if (!next) { commit(); await this.engine.playMusic(null, o); return; }
+    if (next.remote) {
       this.transition(`Fetching “${next.title}”; the music plays on`, 9);
       this.changed(false);
-      await this.engine.playMusic(next.id, opts);
-      if (seq === this.playSeq && this.engine.nowPlaying?.assetId === next.id) commit(false);
-      return;
     }
-    commit(true);
     // The next track starts as long before this one's sound ends as the crossfade lasts, so they overlap fully.
-    await this.engine.playMusic(next?.id ?? null, opts);
+    await this.engine.playMusic(next.id, { ...o, leadOut: opener ? T.openerHandover : this.fade("track"), onTaken: commit });
   }
 
   private logPlayed() {
     const id = this.t.nowPlaying;
     if (!id || !this.s.sceneId) return;
-    const played_ms = Date.now() - this.playStart;
+    const played_ms = this.now() - this.playStart;
     const st = this.history.stats.get(id) ?? { ups: 0, downs: 0, skips: 0, plays: 0 };
     st.plays++;
     this.history.stats.set(id, st);
@@ -355,7 +484,7 @@ export class LiveController {
   }
 
   private transition(text: string, secs: number) {
-    this.t.transition = { text, until: Date.now() + secs * 1000 };
+    this.t.transition = { text, until: this.now() + secs * 1000 };
   }
 
   private async onTrackEnding(assetId: string, ended = false) {
@@ -365,35 +494,46 @@ export class LiveController {
     // from where its sound ends (not the file, which may run on in silence). Without a measured
     // end the "ending" event comes the same time before the end of the file.
     if (this.playingOpener) return this.playNext({ fadeOut: T.openerHandover, fadeIn: T.openerHandover });
-    // A success stinger plays to its end, then music returns to normal.
-    if (this.s.state === "success") {
-      if (!ended) return;
-      if (!this.t.hold) return this.leaveSuccess();
-    }
+    // Success returns to Normal when the sound of its stinger has ended (onTick), or here at the end of the file.
+    if (this.s.state === "success" && !this.t.hold) { if (ended) await this.leaveSuccess(); return; }
     await this.playNext(ended ? { fadeOut: 0.2, fadeIn: 2 } : { fadeOut: this.fade("track"), fadeIn: this.fade("track") });
   }
 
-  private async onTrackError(assetId: string) {
+  private async onTrackError(assetId: string, reason: "missing" | "broken") {
     const a = this.lib.get(assetId);
-    this.unplayable.set(assetId, { at: Date.now(), waiting: !!a?.remote });
-    if (++this.errorStreak > 3) {
+    this.unplayable.set(assetId, { at: this.now(), waiting: !!a?.remote });
+    // It had taken the last track's place before it turned out broken: it was not played.
+    if (this.t.nowPlaying === assetId) {
+      this.t.nowPlaying = null;
+      if (this.history.played.at(-1)?.id === assetId) this.history.played.pop();
+    }
+    if (!this.engine || this.stopped) return;
+    // What still plays goes on until another track can take over; the search ends only when none is left.
+    const playing = this.engine.nowPlaying?.assetId ?? null;
+    const c = this.candidates(), aside = this.asideOf(c.state);
+    if (!c.ids.some((id) => id !== playing && !aside.has(id))) {
       this.errorStreak = 0;
-      if (this.t.nowPlaying === assetId) this.t.nowPlaying = null;
+      this.t.nowPlaying = playing;
       const coming = [...this.unplayable.values()].some((m) => m.waiting);
-      this.toast(coming ? "No music here is in this browser yet: it starts when the first file has arrived" : "No music here can play right now");
-      this.changed(false);
+      this.toast(playing ? "No other track here can play right now: this one goes on"
+        : coming ? "No music here is in this browser yet: it starts when the first file has arrived"
+        : "No music here can play right now", "error");
       return;
     }
-    this.toast(`Cannot play "${a?.title ?? assetId}" now; playing another`);
-    await this.playNext({ fadeOut: 0.2, fadeIn: 2 });
+    const title = a?.title ?? assetId;
+    if (a?.remote) this.toast(`“${title}” has not arrived yet; playing another`);
+    else this.toast(`Cannot play “${title}” (${reason === "broken" ? "the file is damaged" : "the file is missing in this browser"}); playing another`, "error");
+    const seq = this.playSeq;
+    if (++this.errorStreak > 3) await new Promise((r) => setTimeout(r, TRY_NEXT_MS));
+    if (seq === this.playSeq) await this.playNext({ fadeOut: 0.2, fadeIn: 2 });
   }
 
   /** Brings sound back after the device paused it (from a tap or key). */
   async recover() {
     if (!this.engine) return;
     const ok = await this.engine.recover();
+    if (ok && this.t.interrupted) { this.playback("playing"); this.toast("Sound is back"); }
     this.t.interrupted = !ok;
-    if (ok) this.toast("Sound is back");
     this.changed(false);
   }
 
@@ -403,9 +543,23 @@ export class LiveController {
       this.t.position = np.position;
       if (np.duration) this.t.duration = np.duration;
     }
-    if (this.t.returnAt && !this.t.hold && Date.now() >= this.t.returnAt) void this.leaveSuccess();
-    if (this.t.transition && Date.now() > this.t.transition.until) this.t.transition = null;
-    this.changed(false);
+    this.countDown();
+    if (this.t.returnAt && this.now() >= this.t.returnAt) void this.leaveSuccess();
+    if (this.t.transition && this.now() > this.t.transition.until) this.t.transition = null;
+    // Kept once a minute while it sounds, so a reload late in the evening still belongs to this session.
+    this.changed(this.sounding && this.now() - (this.s.activeAt ?? 0) > 60_000);
+  }
+
+  /**
+   * Success lasts as long as the sound of its stinger (T.successReturn seconds without one). Counted
+   * from the playing position, so a jump or a pause by the device moves the return along.
+   */
+  private countDown() {
+    if (this.s.state !== "success" || this.t.hold || this.stopped) { this.t.returnAt = null; return; }
+    const id = this.playingStinger ? this.t.nowPlaying : null;
+    const file = this.t.duration, sound = this.lib.end(id ?? "");
+    const end = sound && (!file || sound < file) ? sound : file;
+    this.t.returnAt = id && end ? this.now() + (end - this.t.position) * 1000 : this.successAt + T.successReturn * 1000;
   }
 
   // ---------------------------------------------------------------- actions
@@ -420,13 +574,15 @@ export class LiveController {
     this.t.moodGap = null;
     this.t.returnAt = null;
     this.t.hold = false;
+    this.pendingOpener = null;
+    this.forcedNext = null;
     this.log({ type: "scene", scene_id: id });
     // The new scene's ambience always takes over, also after a manual switch (Norman, 2026-12-01).
     this.s.soundscapeId = sc.soundscapes[0]?.id ?? null;
     this.s.scapeSceneId = id;
     this.s.extra = [];
-    this.toast(`Scene: ${sc.name}`);
-    if (!this.engine || !this.t.started) { this.changed(); return; }
+    this.say(`Scene: ${sc.name}`);
+    if (!this.engine || !this.sounding) { this.changed(); return; }
     this.preloadPads(sc);
     await Promise.all([
       this.playNext({ fadeOut: T.sceneMusicFadeOut, delay: T.sceneMusicFadeOut, fadeIn: T.sceneMusicFadeIn }, "Scene change: music fades out, ambience carries over"),
@@ -445,8 +601,12 @@ export class LiveController {
     const from = this.s.state;
     this.s.state = st;
     this.t.hold = false;
-    this.t.returnAt = st === "success" ? Date.now() + T.successReturn * 1000 : null;
+    this.pendingOpener = null;
+    this.playingStinger = false;
+    this.successAt = this.now();
+    this.countDown();
     this.log({ type: "state", state: st });
+    if (this.stopped) this.say(st[0].toUpperCase() + st.slice(1));
     if (from === "success" && st === "normal") { await this.playNext({ fadeOut: this.fade("state"), fadeIn: this.fade("state") }); return; }
     const opener = st === "fight" ? this.current?.slots.find((x) => x.state === "fight")?.opener : null;
     if (opener && this.lib.get(opener)?.status === "active") {
@@ -483,7 +643,7 @@ export class LiveController {
       this.changed();
       return;
     }
-    this.toast(fits ? `${m} music next` : `No ${m} music here: the other music plays`);
+    this.say(fits ? `${m} music next` : `No ${m} music here: the other music plays`);
     await this.playNext({ fadeOut: T.moodCrossfade, fadeIn: T.moodCrossfade });
   }
 
@@ -501,6 +661,7 @@ export class LiveController {
 
   async skip(silent = false) {
     if (!this.engine || !this.t.started) return;
+    if (this.stopped) { if (!silent) this.toast(STOPPED_HINT); return; }
     this.feedback("skip");
     if (this.s.state === "success") { this.s.state = "normal"; this.t.returnAt = null; }
     const gap = T.skipGap[0] + Math.random() * (T.skipGap[1] - T.skipGap[0]);
@@ -547,17 +708,20 @@ export class LiveController {
   // ---- ambience
 
   async toggleElement(id: string) {
-    const el = this.soundscape()?.elements.find((e) => e.id === id);
-    if (!el) return;
+    const scape = this.soundscape();
+    const el = scape?.elements.find((e) => e.id === id);
+    if (!scape || !el) return;
     const on = !this.elementOn(el);
-    this.s.elOn[id] = on;
-    this.toast(`${el.label} ${on ? "fading in" : "fading out"}`);
+    this.keepPart(el, { on });
+    this.toast(this.stopped ? `${el.label} ${on ? "on" : "off"}. ${STOPPED_HINT}` : `${el.label} ${on ? "fading in" : "fading out"}`);
     this.changed();
-    await this.engine?.setElement({ ...el, level: this.elementLevel(el) }, on);
+    await this.engine?.setElement(scape.id, el, on, this.elementLevel(el));
   }
 
   setElementLevel(id: string, v: number) {
-    this.s.elLevel[id] = v;
+    const el = this.soundscape()?.elements.find((e) => e.id === id);
+    if (!el) return;
+    this.keepPart(el, { level: v });
     this.engine?.setElementLevel(id, v);
     this.changed();
   }
@@ -571,7 +735,7 @@ export class LiveController {
     this.s.scapeSceneId = sceneId;
     this.s.extra = [];
     this.log({ type: "soundscape", soundscape_id: scapeId });
-    this.toast(`Ambience crossfading to "${scape.name}"`);
+    this.say(`Ambience crossfading to "${scape.name}"`);
     this.changed();
     await this.applySoundscape(T.soundscapeCrossfade);
   }
@@ -623,10 +787,12 @@ export class LiveController {
         if (sp && !sp.elements.some((e) => e.id === part.id)) sp.elements.push(part);
       });
     } else this.s.extra = [...this.s.extra, part];
-    this.s.elOn[part.id] = true;
-    this.toast(`${part.label} added, fading in`);
+    this.toast(this.stopped ? `${part.label} added. ${STOPPED_HINT}` : `${part.label} added, fading in`);
     this.changed();
-    await this.engine?.setElement(part, true);
+    // A place without a background had none running: the new part starts one.
+    const running = this.soundscape();
+    if (this.engine && this.sounding && running && !this.engine.soundscape) await this.applySoundscape(T.elementFade, true);
+    else await this.engine?.setElement(running?.id ?? "", part, true);
   }
 
   /** Called after the controller saved the scene setup itself (a pad assignment); the app reloads its copy. */
@@ -669,7 +835,7 @@ export class LiveController {
       return pads;
     }, sc);
     if (elsewhere) { this.toast(`${label} added to the sounds of ${sc.name}`); return pos; }
-    void this.engine?.preload([assetId]);
+    this.preloadPads(sc);
     this.toast(pos <= PAD_KEYS ? `${label} on key ${pos}` : `${label} added (no key: click to play)`);
     return pos;
   }
@@ -796,13 +962,16 @@ export class LiveController {
   async fx(assetId: string | null, key?: number) {
     if (!assetId) return;
     if (!this.t.started) await this.start();
-    if (key) { this.t.flash = { key, at: Date.now() }; this.changed(false); }
+    // Silence holds until Resume, for a single sound too.
+    if (this.t.silenced) { this.toast(this.stopped ? STOPPED_HINT : "Silence is on: Resume to hear"); return; }
+    if (key) { this.t.flash = { key, at: this.now() }; this.changed(false); }
     // A file that is here only has to be read and decoded the first time, which takes a moment, not
     // a download: it gets that moment. One still on its way from the server does not hold the key.
     const here = !!this.lib.get(assetId) && !this.lib.get(assetId)!.remote;
     const r = await this.engine?.playFx(assetId, here);
     if (r === "loading") this.toast(here ? "This sound is still being prepared; press again in a moment" : "This sound is still downloading; press again in a moment");
-    else if (r === "missing") this.toast("Sound not available here (not downloaded yet, and no connection?)");
+    else if (r === "missing") this.toast("Sound not available here (not downloaded yet, and no connection?)", "error");
+    else if (r === "held") this.toast("The device holds the sound: press Continue, then the sound again");
   }
 
   async pad(key: number) {
@@ -833,7 +1002,7 @@ export class LiveController {
   /** First press: fade all over 2 s. Second press: hard stop. */
   silence() {
     if (!this.engine) return;
-    if (this.t.silenced === 0) { this.engine.fadeAll(T.silenceFade); this.t.silenced = 1; this.toast("Silence: fading out. Press again to stop."); }
+    if (this.t.silenced === 0) { this.engine.fadeAll(T.silenceFade); this.t.silenced = 1; this.playback("paused"); this.toast("Silence: fading out. Press again to stop."); }
     else if (this.t.silenced === 1) { this.stopNow(); return; }
     this.changed(false);
   }
@@ -844,20 +1013,34 @@ export class LiveController {
     this.engine.hardStop();
     this.t.silenced = 2;
     this.t.nowPlaying = null;
+    this.t.position = this.t.duration = 0;
+    this.t.interrupted = false;
+    this.t.transition = null;
+    // The moment of a success has passed with its music: Resume plays the scene's normal music.
+    if (this.s.state === "success" && !this.t.hold) this.s.state = "normal";
+    this.countDown();
+    this.playback("paused");
     this.toast("Stopped");
     this.changed(false);
   }
 
   async resumeFromSilence() {
     if (!this.engine) return;
-    if (this.t.interrupted) await this.recover();
     const was = this.t.silenced;
     this.t.silenced = 0;
+    // The device may have paused the sound in the meantime; this tap wakes it.
+    this.t.interrupted = !(await this.engine.recover());
+    if (this.t.silenced) return; // silenced again meanwhile
+    this.playback("playing");
     this.engine.unfade(was === 2 ? 0.3 : T.silenceFade);
-    if (was === 2) await this.startSceneAudio(T.sceneMusicFadeIn, T.sceneAmbienceCrossfade / 2);
+    if (was === 2) {
+      this.endOldSession();
+      this.successAt = this.now();
+      await this.startSceneAudio(T.sceneMusicFadeIn, T.sceneAmbienceCrossfade / 2);
+    }
     this.changed(false);
   }
 
-  /** Re-read scene data after edits in setup; keeps playing what plays. */
-  async reloadAmbience() { if (this.t.started) await this.applySoundscape(1); }
+  /** After edits in the scenes, and on the way back to the live screen: what plays goes on, only what was changed changes. */
+  async reloadAmbience() { if (this.sounding) await this.applySoundscape(1, true); }
 }

@@ -395,3 +395,11 @@ div.danger{display:flex;gap:12px;align-items:center;flex-wrap:wrap;border-top:1p
   .help-page{padding:16px 16px 20px;border-radius:16px}
   .help-page h2{font-size:1.6rem}
 }
+
+/* ---- live messages (ui/LiveToast.tsx) and the lost stream (ui/Online.tsx): on every tab ---- */
+.live-toasts .toast{width:max-content;max-width:min(92vw,640px);top:64px;bottom:auto;z-index:65;transition:none}
+.live-toasts .toast.err{top:104px;display:flex;align-items:center;gap:10px;border-radius:14px}
+.live-toasts .toast.err.on{pointer-events:auto;opacity:1;box-shadow:inset 0 0 0 2px #c2412d,var(--shadow)}
+.live-toasts .toast.err button{border:0;background:none;color:inherit;font:inherit;cursor:pointer;min-width:32px;min-height:32px;flex:none}
+.ic.online.st-lost{color:#e2654f;border-color:#e2654f}
+.update-note.online-lost{top:auto;bottom:84px;border-color:#c2412d}

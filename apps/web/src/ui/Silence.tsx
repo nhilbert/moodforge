@@ -12,6 +12,9 @@ export function SilenceControl({ c, onlyWhenStarted = false }: { c: LiveControll
   const [, force] = useState(0);
   useEffect(() => c.subscribe(() => force((n) => n + 1)), [c]);
   if (onlyWhenStarted && !c.t.started) return null;
+  // On the live screen the pause covers the screen with its own Continue.
+  if (onlyWhenStarted && c.t.interrupted)
+    return <button class="pill silence on btn" onClick={() => void c.recover()} title="The device paused the sound: bring it back">Paused · Continue</button>;
   if (c.t.silenced === 1)
     return (
       // The bar is right-aligned: "Stop now" comes last so it takes the Silence button's place.

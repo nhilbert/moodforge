@@ -21,6 +21,7 @@ export function AmbienceCard({ c, adventureId, searchId }: { c: LiveController; 
           </button>
           {picker && <BackgroundMenu c={c} sc={sc} close={() => setPicker(false)} />}
         </div>
+        {c.partsChanged && <button class="lnk" onClick={() => c.resetParts()} title="Switches and levels back to what the scene says (yours last for this session)">Reset</button>}
         <span class="amb-count">{scape ? `${scape.elements.filter((e) => c.elementOn(e)).length} of ${scape.elements.length} on` : ""}</span>
       </div>
 
@@ -40,13 +41,13 @@ function PartRow({ c, e }: { c: LiveController; e: AmbienceElement }) {
   const now = Date.now();
   const next = c.engineRef?.spotNextAt(e.id) ?? 0;
   const pinged = now - (c.t.pinged[e.id] ?? 0) < 700;
-  const kd = e.type === "continuous" ? "continuous"
+  const kd = on && c.engineRef?.partMissing(e.id) ? "file missing" : e.type === "continuous" ? "continuous"
     : `${everyText(e.interval_s ?? [8, 20])}${on && next > now ? ` · next ${Math.ceil((next - now) / 1000)} s` : ""}`;
   return (
     <div class={`el ${on ? "" : "off"} ${pinged ? "ping" : ""}`}>
       <button class={`sw ${on ? "on" : ""}`} onClick={() => void c.toggleElement(e.id)} aria-label={`${on ? "Switch off" : "Switch on"} ${e.label}`} />
       <span class="nm">{e.label}</span>
-      <span class="kd">{kd}</span>
+      <span class="kd" title={kd === "file missing" ? "No file of this part can be played in this browser. It is tried again on its own." : undefined}>{kd}</span>
       <input type="range" min="0" max="100" value={Math.round(c.elementLevel(e) * 100)} aria-label={`${e.label} level`}
         onInput={(ev) => c.setElementLevel(e.id, +(ev.target as HTMLInputElement).value / 100)} />
     </div>

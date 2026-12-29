@@ -4,7 +4,7 @@ import {
   DEFAULT_MOODS, PRESETS, gainToDisplay, TRIANGLE, moodsInRow, toPoint, toWeights,
   type GameState, type Weights,
 } from "@moodforge/domain";
-import { PAD_KEYS, type LiveController } from "../live/controller";
+import { PAD_KEYS, STOPPED_HINT, type LiveController } from "../live/controller";
 import { padIcon } from "./icons";
 import { AmbienceCard } from "./AmbienceCard";
 import { Meter } from "./Meter";
@@ -52,15 +52,6 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
     const el = pagesRef.current;
     if (el && el.scrollWidth > el.clientWidth + 4) el.scrollLeft = el.clientWidth; // start on balance
   }, [c.current?.id]);
-  // Keep the screen on during a session: a locked phone stops the browser's audio.
-  useEffect(() => {
-    if (!c.t.started || !("wakeLock" in navigator)) return;
-    let lock: WakeLockSentinel | null = null;
-    const take = () => { if (document.visibilityState === "visible") navigator.wakeLock.request("screen").then((l) => { lock = l; }, () => undefined); };
-    take();
-    document.addEventListener("visibilitychange", take);
-    return () => { document.removeEventListener("visibilitychange", take); void lock?.release(); };
-  }, [c.t.started]);
   useEffect(() => c.subscribe(() => force((n) => n + 1)), [c]);
 
   // Keyboard: 1-8 pads, N/F/S state, K skip, A add an ambience part, Space next scene, Esc silence.
@@ -143,7 +134,7 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
             <MoodGap c={c} adventureId={adventureId} />
             <div class="layer" style={{ "--lc": "var(--c-music)" }}>
               <span class="tag">Music</span>
-              <button class="t tbtn" data-testid="now-playing" onClick={() => setListOpen(true)} aria-haspopup="dialog" title="Open the playlist">{np ? np.title : t.started ? "No music in this slot" : "Not started"}</button>
+              <button class="t tbtn" data-testid="now-playing" onClick={() => setListOpen(true)} aria-haspopup="dialog" title="Open the playlist">{t.silenced === 2 ? STOPPED_HINT : np ? np.title : t.started ? "No music in this slot" : "Not started"}</button>
               <div class="ctr">
                 <button class="ib" onClick={() => void c.skip()} title="Skip (K): fades out, ambience bridges the gap" aria-label="Skip">{I.skip}</button>
                 <NewTakeButton c={c} adventureId={adventureId} />
@@ -218,10 +209,12 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
           <h3>{sc.name}</h3>
           <p>The browser plays sound only after a click. Starting fades in the scene's music and ambience.</p>
           <button class="big" data-testid="start" onClick={() => void c.start()}>Start session</button>
+          {c.sessionChanges && (
+            <p class="keys">Ambience parts you switched earlier in this session stay as you left them. <button class="lnk" onClick={() => c.forgetSession()}>New session: as the scenes have it</button></p>
+          )}
           <p class="keys">Keys: <kbd>1</kbd>–<kbd>8</kbd> sounds · <kbd>N</kbd> <kbd>F</kbd> <kbd>S</kbd> state · <kbd>K</kbd> skip · <kbd>A</kbd> add ambience · <kbd>Space</kbd> next scene · <kbd>Esc</kbd> silence</p>
         </div></div>
       )}
-      <div class={`toast ${t.toast && now - t.toast.at < 1800 ? "on" : ""}`}>{t.toast?.text}</div>
     </div>
   );
 }
