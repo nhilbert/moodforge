@@ -69,6 +69,8 @@ const settingText = (s: AdventureSetting) =>
 
 function previousKeys(p: AdventurePlan): string {
   const lines: string[] = [];
+  // Places the GM took out: under the same key they are recognised and stay out.
+  for (const pl of p.places.filter((x) => x.removed_by_gm)) lines.push(`${pl.key}: ${pl.name} (place taken out by the game master; if the text has it, plan it under this key)`);
   for (const pl of p.places.filter((x) => !x.removed)) {
     lines.push(`${pl.key}: ${pl.name}`);
     for (const s of pl.soundscapes) lines.push(`  soundscape ${s.key}: ${s.name}`);
@@ -80,13 +82,18 @@ function previousKeys(p: AdventurePlan): string {
   return lines.join("\n");
 }
 
-export function userMessage(input: PlannerInput): string {
+/**
+ * The message in two parts: the adventure's text, the same for every plan of it and therefore
+ * cached, and what differs from run to run (setting, keys of the previous plan).
+ */
+export function userParts(input: PlannerInput): [text: string, ask: string] {
   const doc = input.pages.map((t, i) => `<page number="${i + 1}">\n${t}\n</page>`).join("\n");
-  return [
-    `<adventure title="${input.title.replace(/"/g, "'")}" pages="${input.pages.length}">\n${doc}\n</adventure>`,
+  return [`<adventure title="${input.title.replace(/"/g, "'")}" pages="${input.pages.length}">\n${doc}\n</adventure>`, [
     `<setting>\n${settingText(input.setting)}\n</setting>`,
     input.previous ? `<previous_plan_keys>\n${previousKeys(input.previous)}\n</previous_plan_keys>` : "",
     `Moods to choose from: ${MOODS.join(", ")}.`,
     "Plan the sound for this adventure. Answer with the JSON plan only.",
-  ].filter(Boolean).join("\n\n");
+  ].filter(Boolean).join("\n\n")];
 }
+
+export const userMessage = (input: PlannerInput): string => userParts(input).join("\n\n");

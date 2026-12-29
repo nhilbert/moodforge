@@ -202,6 +202,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
       if ((doc?.version ?? 0) !== b.base) return json(res, 409, { error: "The scenes changed on another device.", code: "conflict", ...view(doc) });
       const next: ScenesDoc = { version: b.base + 1, updated_at: new Date().toISOString(), scenes: b.scenes };
       d.db.putSetting(key, next);
+      d.adventures.scenesSaved(id, doc?.scenes, next.scenes);
       d.lib.onChange(); // the index copy in the backup carries the scenes too
       return json(res, 200, { version: next.version, updated_at: next.updated_at });
     }
@@ -242,6 +243,12 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
   if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/plan$/))) {
     return json(res, 202, { adventure: d.adventures.startPlanning(p[1]) });
   }
+  if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/plan\/cancel$/))) {
+    return json(res, 200, { adventure: await d.adventures.cancelPlanning(p[1]) });
+  }
+  if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/plan\/undo$/))) {
+    return json(res, 200, { adventure: d.adventures.undoPlan(p[1]) });
+  }
   if (m === "POST" && (p = path.match(/^\/api\/adventures\/([\w-]+)\/cancel$/))) {
     return json(res, 200, d.adventures.cancel(p[1]));
   }
@@ -261,6 +268,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
         prompt: typeof b?.prompt === "string" ? b.prompt : undefined,
         label: typeof b?.label === "string" ? b.label : undefined,
         removed: typeof b?.removed === "boolean" ? b.removed : undefined,
+        checked: b?.checked === true || undefined,
         category: typeof b?.category === "string" ? b.category : undefined,
         mood: typeof b?.mood === "string" ? b.mood : undefined,
       }),
@@ -274,6 +282,7 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
     const b = (await readJson(req)) as Record<string, unknown>;
     return json(res, 200, { adventure: d.adventures.patchPlace(p[1], p[2], {
       mood: typeof b?.mood === "string" ? b.mood : undefined, name: typeof b?.name === "string" ? b.name : undefined, music: parsePlaylist(b?.music),
+      removed: typeof b?.removed === "boolean" ? b.removed : undefined,
     }) });
   }
 
@@ -313,14 +322,14 @@ async function route(d: ApiDeps, m: string, path: string, url: URL, req: Incomin
       ...untagged.map((a) => ({ key: `s:${a.id}`, text: a.description || a.title })),
       ...extra.map((x) => ({ key: `x:${x.key}`, text: x.text.slice(0, 400) })),
     ];
-    const got = await d.adventures.musicMoods(items);
+    const { moods: got, problem } = await d.adventures.musicMoods(items);
     let tagged = 0;
     for (const a of untagged) {
       const mood = got[`s:${a.id}`];
       if (mood && d.lib.update(a.id, { moods: [mood] })) tagged++;
     }
     const extraMoods = Object.fromEntries(extra.flatMap((x) => (got[`x:${x.key}`] ? [[x.key, got[`x:${x.key}`]]] : [])));
-    return json(res, 200, { tagged, untagged: untagged.length - tagged, extra: extraMoods });
+    return json(res, 200, { tagged, untagged: untagged.length - tagged, extra: extraMoods, problem });
   }
   if (m === "POST" && path === "/api/match") {
     const b = await readJson(req);

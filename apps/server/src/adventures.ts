@@ -2,12 +2,13 @@
 // The plan's items become library requests (match before generate) when the GM generates.
 
 import {
-  buildPlan, changePlaylist, itemRequest, isMusicMood, isSoundCategory, neededItems, newId, DEFAULT_SETTING,
-  type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanItem, type PlanPlace, type PlanStatus, type Vocals,
+  bringBackPlace, buildPlan, changePlaylist, itemRequest, isMusicMood, isSoundCategory, neededItems, newId, noteRemovedPlaces, planChanges, restorePlan, DEFAULT_SETTING,
+  type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanChanges, type PlanItem, type PlanPlace, type PlanStatus, type Vocals,
 } from "@moodforge/domain";
 import type { AdventureRecord, Db } from "./db";
 import { BudgetError, CANCELLED, type GenerationService } from "./generation";
-import { PlannerError, type LlmPlanner, type MoodItem, type MusicPromptInput } from "./planner/types";
+import type { PlanCost } from "./planner/cost";
+import { PlannerError, type LlmPlanner, type MoodItem, type MoodResult, type MusicPromptInput } from "./planner/types";
 
 export interface ItemProgress {
   /** Of the line's last order. "ready" also when takes of it failed but the line has files: see `error`. */
@@ -40,10 +41,28 @@ export interface PlaylistPatch {
   mode?: "shuffle" | "sequence";
 }
 
-export interface AdventureView extends AdventureRecord {
+export interface AdventureView extends Omit<AdventureRecord, "previous_plan"> {
   extras: Record<string, ItemExtra>;
   planner_ready: boolean;
+  /** What planning would cost now, in US dollars; absent when the model's price is not known. */
+  plan_cost?: PlanCost;
+  /** The other plan the GM can go to: the one before the last planning, or (`newer`) the one undone. */
+  other_plan?: { at: string; model: string; newer: boolean; changes: PlanChanges };
 }
+
+/** One planner run in this process. */
+interface Run {
+  ac: AbortController;
+  /** Resolves when the run has ended and its result is stored. */
+  done: Promise<void>;
+  /** Resolves when the planner itself is through, its cost booked. */
+  settled: Promise<unknown>;
+}
+
+/** A plan of 128,000 tokens can take half an hour and more, and there may be a second attempt. */
+const PLAN_DEADLINE_MS = 60 * 60_000;
+class Stopped extends Error {}
+class ShuttingDown extends Error {}
 
 export class NotFound extends Error {}
 /** The planner's monthly dollar limit is reached: no new call to the model this month. */
@@ -54,6 +73,8 @@ export class InvalidUpload extends Error {}
 
 const DONE = new Set(["matched", "ready", "failed", "proposed"]);
 const PAGE_CHARS = 3000;
+const INTERRUPTED = "Planning was interrupted by a server restart. Plan again.";
+const usd = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
 /** PDF text per page; plain text split at form feeds, else into pages of about 3000 characters. */
 export async function extractPages(body: Buffer, filename: string): Promise<{ kind: "pdf" | "text"; pages: string[]; title?: string }> {
@@ -66,13 +87,13 @@ export async function extractPages(body: Buffer, filename: string): Promise<{ ki
     const { text } = await extractText(pdf, { mergePages: false });
     const meta = await getMeta(pdf).catch(() => null);
     const title = (meta?.info as { Title?: string } | undefined)?.Title?.trim();
-    return { kind: "pdf", pages: stripRunningLines(text.map((t) => t.replace(/\u0000/g, "").trim())), title: title || undefined };
+    return { kind: "pdf", pages: stripRunningLines(text.map((t) => t.replace(/\u0000/g, "").normalize("NFC").trim())), title: title || undefined };
   }
   if (looksBinary(body))
     throw new InvalidUpload(/\.(docx?|odt|rtf|epub)$/i.test(filename)
       ? "Word, OpenDocument and e-book files cannot be read. Save the adventure as PDF or plain text first."
       : "This is not a PDF or text file. Use PDF, Markdown or plain text.");
-  const text = body.toString("utf8").replace(/\r\n/g, "\n");
+  const text = body.toString("utf8").replace(/\r\n/g, "\n").normalize("NFC");
   if (text.includes("\f")) return { kind: "text", pages: text.split("\f").map((p) => p.trim()).filter(Boolean) };
   const pages: string[] = [];
   let cur = "";
@@ -110,7 +131,9 @@ export function stripRunningLines(pages: string[]): string[] {
 }
 
 export class AdventureService {
-  private readonly running = new Map<string, AbortController>();
+  private readonly running = new Map<string, Run>();
+  /** The most the planner's calls now running can still cost, in US dollars. */
+  private reservedUsd = 0;
 
   constructor(
     private readonly db: Db,
@@ -121,6 +144,7 @@ export class AdventureService {
     private readonly defaults: () => AdventureSetting = () => DEFAULT_SETTING,
     /** Monthly limit in US dollars for the planner's model; 0 = none (PLANNER_BUDGET_USD_MONTH). */
     private readonly plannerBudgetUsd = 0,
+    private readonly planDeadlineMs = PLAN_DEADLINE_MS,
   ) {
     this.recoverInterrupted();
   }
@@ -133,50 +157,71 @@ export class AdventureService {
   private recoverInterrupted() {
     for (const r of this.db.adventures()) {
       if (r.planning.status !== "running") continue;
-      r.planning = { status: "failed", error: "Planning was interrupted by a server restart. Plan again." };
+      r.planning = { status: "failed", error: INTERRUPTED };
       this.save(r);
       this.log(`planning of ${r.name} was interrupted by a restart`);
     }
   }
 
   /**
-   * Refuses a new call to the planner's model when this month's answers already cost the limit.
-   * Checked before a call, so one call can still pass it by its own cost.
+   * Why no new call to the planner's model may be made, or undefined. A call must fit into what is
+   * left of the month's limit with the least it will probably cost, after what is spent and what
+   * the calls now running can still cost at most. So a single call can pass the limit only by what
+   * it writes beyond that, and calls side by side cannot pass it together.
    */
-  private checkPlannerBudget() {
+  private noBudget(least: number, own = 0): string | undefined {
     const cap = this.plannerBudgetUsd;
-    if (!(cap > 0)) return;
+    if (!(cap > 0)) return undefined;
     const spent = this.db.llmSpent(new Date().toISOString().slice(0, 7));
-    if (spent >= cap) throw new PlannerBudgetError(`The planner's budget for this month is used up: about $${spent} of $${cap} (PLANNER_BUDGET_USD_MONTH on the server).`);
+    const held = Math.max(0, this.reservedUsd - own);
+    const where = "(PLANNER_BUDGET_USD_MONTH on the server)";
+    if (spent >= cap) return `The planner's budget for this month is used up: about ${usd(spent)} of ${usd(cap)} ${where}.`;
+    if (spent + held >= cap || (held && spent + held + least > cap)) return `Another planner call is still running and may need the rest of this month's budget of ${usd(cap)} ${where}. Try again when it is done.`;
+    if (spent + least > cap) return `This would cost about ${usd(least)} or more, and only ${usd(cap - spent)} of this month's planner budget of ${usd(cap)} is left ${where}.`;
+    return undefined;
+  }
+
+  /** Holds back what a call can cost at most until the returned function is called; its true cost is booked when the answer is there (logLlm). */
+  private reserve(least: number, most: number): () => void {
+    const no = this.noBudget(least);
+    if (no) throw new PlannerBudgetError(no);
+    this.reservedUsd += most;
+    let held = true;
+    return () => { if (held) { held = false; this.reservedUsd = Math.max(0, this.reservedUsd - most); } };
   }
 
   /** What the planner's model cost this month, and its limit (0 = none). */
   plannerUsage() {
-    return { spent_usd: this.db.llmSpent(new Date().toISOString().slice(0, 7)), cap_usd: this.plannerBudgetUsd };
+    return { spent_usd: this.db.llmSpent(new Date().toISOString().slice(0, 7)), cap_usd: this.plannerBudgetUsd, reserved_usd: Math.round(this.reservedUsd * 1000) / 1000 };
   }
 
   /** A music prompt for a hand-built scene (Scenes tab), written by the planner's model. */
   async musicPrompt(input: MusicPromptInput): Promise<string> {
     if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
-    this.checkPlannerBudget();
+    const release = this.reserve(0, this.planner.smallCallUsd ?? 0);
     try {
       return await this.planner.musicPrompt(input, AbortSignal.timeout(60_000));
     } catch (e) {
       if (e instanceof PlannerError) throw new Conflict(e.message);
       throw e;
+    } finally {
+      release();
     }
   }
 
   /** Moods for tracks, judged by the planner's model (see LlmPlanner.musicMoods). */
-  async musicMoods(items: MoodItem[]): Promise<Record<string, string>> {
+  async musicMoods(items: MoodItem[]): Promise<MoodResult> {
     if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
-    if (!items.length) return {};
-    this.checkPlannerBudget();
+    if (!items.length) return { moods: {} };
+    const most = this.planner.smallCallUsd ?? 0;
+    const release = this.reserve(0, most);
     try {
-      return await this.planner.musicMoods(items, AbortSignal.timeout(5 * 60_000));
+      return await this.planner.musicMoods(items, AbortSignal.timeout(5 * 60_000), () => this.noBudget(0, most));
     } catch (e) {
       if (e instanceof PlannerError) throw new Conflict(e.message);
       throw e;
+    } finally {
+      release();
     }
   }
 
@@ -271,58 +316,133 @@ export class AdventureService {
     if (r.source.kind === "hand") throw new Conflict("These scenes were built by hand: there is no adventure text to plan.");
     // Already running in this process: nothing to do. A stored mark without a live run is stale.
     if (r.planning.status === "running" && this.running.has(id)) return this.view(id);
-    this.checkPlannerBudget();
+    if (this.stopping) throw new Conflict("The server is shutting down. Try again in a moment.");
+    const cost = this.planner.estimate?.(r.source.chars, r.plan ?? undefined);
+    const release = this.reserve(cost?.low ?? 0, cost?.max ?? 0);
     r.planning = { status: "running", started_at: new Date().toISOString(), chars: 0, places: 0 };
     this.save(r);
     const ac = new AbortController();
-    this.running.set(id, ac);
-    void this.runPlanner(id, ac.signal).finally(() => this.running.delete(id));
+    const deadline = setTimeout(() => ac.abort(new PlannerError(`Planning took longer than ${Math.round(this.planDeadlineMs / 60_000)} minutes and was given up. Split the adventure into parts, or choose less thinking (PLANNER_EFFORT on the server).`)), this.planDeadlineMs);
+    const call = this.planner.plan(
+      { title: r.name, pages: r.source.pages, setting: r.setting, previous: r.plan ?? undefined },
+      this.progress(id, ac.signal), ac.signal, () => this.noBudget(cost?.low ?? 0, cost?.max ?? 0),
+    );
+    const settled = call.then(release, release);
+    const done = this.finishPlan(id, call, ac.signal).finally(() => { clearTimeout(deadline); this.running.delete(id); });
+    this.running.set(id, { ac, done, settled });
     return this.view(id);
+  }
+
+  /** Stops a running planning. The plan there was stays; what the model wrote until now is charged. */
+  async cancelPlanning(id: string): Promise<AdventureView> {
+    const r = this.get(id);
+    const run = this.running.get(id);
+    if (run) {
+      run.ac.abort(new Stopped());
+      await run.done;
+    } else if (r.planning.status === "running") {
+      r.planning = { status: "idle", stopped: true };
+      this.save(r);
+    }
+    return this.view(id);
+  }
+
+  private stopping = false;
+
+  /** For the server's shutdown: ends all planner runs, waiting a moment so that their cost is booked before the database closes. */
+  async stop(waitMs = 2000): Promise<void> {
+    this.stopping = true;
+    const runs = [...this.running.values()];
+    for (const { ac } of runs) ac.abort(new ShuttingDown());
+    let t: NodeJS.Timeout | undefined;
+    await Promise.all(runs.map((x) => x.done));
+    await Promise.race([Promise.all(runs.map((x) => x.settled)), new Promise<void>((r) => { t = setTimeout(r, waitMs); })]);
+    clearTimeout(t);
   }
 
   /** Resolves when no planner run is active (tests). */
   async whenPlanned(id: string) {
-    for (let i = 0; i < 2000 && this.running.has(id); i++) await new Promise((r) => setTimeout(r, 10));
+    await this.running.get(id)?.done;
   }
 
-  private async runPlanner(id: string, signal: AbortSignal) {
-    const r0 = this.get(id);
-    const planner = this.planner!;
+  /** Notes how far the answer is, once a second. */
+  private progress(id: string, signal: AbortSignal) {
     let lastSave = 0;
+    return (p: { chars: number; places: number }) => {
+      if (signal.aborted || Date.now() - lastSave < 1000) return;
+      lastSave = Date.now();
+      const r = this.db.adventure(id);
+      if (r?.planning.status !== "running") return;
+      r.planning = { ...r.planning, chars: p.chars, places: p.places };
+      this.save(r);
+    };
+  }
+
+  /** Waits for the planner, or for the run to be stopped, and stores what came of it. */
+  private async finishPlan(id: string, call: ReturnType<LlmPlanner["plan"]>, signal: AbortSignal) {
+    const planner = this.planner!;
     try {
-      const res = await planner.plan(
-        { title: r0.name, pages: r0.source.pages, setting: r0.setting, previous: r0.plan ?? undefined },
-        (p) => {
-          if (Date.now() - lastSave < 1000) return;
-          lastSave = Date.now();
-          const r = this.get(id);
-          r.planning = { ...r.planning, chars: p.chars, places: p.places };
-          this.save(r);
-        },
-        signal,
-      );
+      const stopped = new Promise<never>((_, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }));
+      const res = await Promise.race([call, stopped]);
       const r = this.get(id);
+      const before = r.plan;
       r.plan = buildPlan(res.raw, {
         pages: r.source.pages, setting: r.setting, newId: () => newId(),
-        provider: planner.provider, model: planner.model, usage: res.usage,
-      }, r.plan ?? undefined);
+        provider: planner.provider, model: planner.model, usage: res.usage, notes: res.warnings,
+      }, before ?? undefined);
+      if (before) r.previous_plan = before;
       if (r.setting.reuse_library) this.matchLibrary(r);
       r.planning = { status: "idle" };
       this.save(r);
       this.log(`planned ${r.name}: ${r.plan.places.length} places${res.usage?.usd != null ? `, about $${res.usage.usd}` : ""}`);
-    } catch (e) {
-      const r = this.get(id);
-      const msg = e instanceof PlannerError ? e.message : "The planner failed unexpectedly. See the server log.";
-      if (!(e instanceof PlannerError)) console.error(e);
-      r.planning = { status: "failed", error: msg };
+    } catch (err) {
+      const r = this.db.adventure(id);
+      if (!r) return;
+      // A stopped planner fails in its own words, maybe before the stop is noticed here: the reason counts.
+      const e: unknown = signal.aborted ? signal.reason : err;
+      if (e instanceof Stopped) r.planning = { status: "idle", stopped: true };
+      else if (e instanceof ShuttingDown) r.planning = { status: "failed", error: INTERRUPTED };
+      else {
+        if (!(e instanceof PlannerError)) console.error(e);
+        r.planning = { status: "failed", error: e instanceof PlannerError ? e.message : "The planner failed unexpectedly. See the server log." };
+      }
       this.save(r);
     }
+  }
+
+  /** Goes back to the plan before the last planning, or forward again: the two change places. */
+  undoPlan(id: string): AdventureView {
+    const r = this.get(id);
+    if (this.running.has(id)) throw new Conflict("The adventure is being planned at the moment. Wait for it, or stop it first.");
+    if (!r.plan || !r.previous_plan) throw new Conflict("There is no other plan to go back to.");
+    this.sync(r);
+    const plan = restorePlan(r.previous_plan, r.plan);
+    r.previous_plan = r.plan;
+    r.plan = plan;
+    this.save(r);
+    return this.view(id);
+  }
+
+  /**
+   * The scenes of an adventure were saved by a device: a place whose scene is gone was taken out by
+   * the GM, and stays out of the plan until its scene is back or the GM puts the place back.
+   */
+  scenesSaved(id: string, before: unknown[] | undefined, now: unknown[]) {
+    const r = this.db.adventure(id);
+    if (!r?.plan) return;
+    const ids = (l: unknown[] | undefined) => (l ?? []).map((s) => (s as { id?: unknown } | null)?.id).filter((x): x is string => typeof x === "string");
+    if (!noteRemovedPlaces(r.plan, ids(before), ids(now))) return;
+    // Like a removed line: what of the place still waits in the queue is not made.
+    this.gen.cancel(r.plan.places.filter((p) => p.removed_by_gm).flatMap((p) => p.items.map((i) => i.request_group)).filter((g): g is string => !!g));
+    this.save(r);
   }
 
   /** Items whose every part is already in the library become "library". */
   private matchLibrary(r: AdventureRecord) {
     for (const { item, place } of this.items(r)) {
       if (item.removed || item.edited || item.asset_ids.length) continue;
+      // Kept on demand because its passage is not in the text ("only what the text describes"): the GM decides.
+      if (r.setting.literal_only && item.layer !== "music" && item.status === "on_demand" && item.source?.quote && !item.source.verified) continue;
       const pre = this.gen.preview(itemRequest(item, place, r.setting));
       if (pre.specs.every((s) => s.plan.generate === 0 && s.plan.reuse.length > 0)) {
         item.status = "library";
@@ -345,7 +465,7 @@ export class AdventureService {
     return hit;
   }
 
-  patchItem(id: string, itemId: string, patch: { status?: PlanStatus; prompt?: string; removed?: boolean; label?: string; category?: string; mood?: string }): AdventureView {
+  patchItem(id: string, itemId: string, patch: { status?: PlanStatus; prompt?: string; removed?: boolean; label?: string; category?: string; mood?: string; checked?: boolean }): AdventureView {
     const r = this.get(id);
     const { item, place } = this.find(r, itemId);
     // Music added by hand has no description to generate from: it can only leave the plan, with its tracks.
@@ -373,6 +493,8 @@ export class AdventureService {
       item.edited = true;
       if (item.status === "library") { item.status = "generate"; item.asset_ids = []; }
     }
+    // The GM listened: the files fit the new description. Or there are none left to doubt.
+    if (patch.checked || !item.asset_ids.length) delete item.file_check;
     if (typeof patch.label === "string" && patch.label.trim()) { item.label = patch.label.trim().slice(0, 120); item.label_by_gm = true; }
     if (typeof patch.removed === "boolean") {
       item.removed = patch.removed;
@@ -385,12 +507,14 @@ export class AdventureService {
     return this.view(id);
   }
 
-  patchPlace(id: string, placeId: string, patch: { mood?: string; name?: string; music?: PlaylistPatch }): AdventureView {
+  patchPlace(id: string, placeId: string, patch: { mood?: string; name?: string; music?: PlaylistPatch; removed?: boolean }): AdventureView {
     const r = this.get(id);
     const p = r.plan?.places.find((x) => x.id === placeId);
     if (!p) throw new NotFound("place not found");
     if (patch.mood) { p.mood = patch.mood; p.mood_by_gm = true; }
     if (patch.name?.trim()) { p.name = patch.name.trim(); p.name_by_gm = true; }
+    // Only putting back: a place is taken out by removing its scene (scenesSaved).
+    if (patch.removed === false) bringBackPlace(p);
     if (patch.music) this.changeMusic(r.plan!, p, patch.music);
     this.save(r);
     return this.view(id);
@@ -514,8 +638,19 @@ export class AdventureService {
       const credits = assets.length ? 0 : this.gen.preview(itemRequest(item, place, r.setting)).estimated_credits;
       extras[item.id] = { credits, take_credits: item.manual ? 0 : this.gen.takeCredits(itemRequest(item, place, r.setting)), progress, assets };
     }
-    return { ...r, extras, planner_ready: !!this.planner };
+    const { previous_plan: other, ...rest } = r;
+    const cost = r.source.kind === "hand" ? undefined : this.planner?.estimate?.(r.source.chars, r.plan ?? undefined);
+    return {
+      ...rest, extras, planner_ready: !!this.planner,
+      ...(cost?.known ? { plan_cost: { low: cost.low, high: cost.high, max: cost.max } } : {}),
+      ...(other && r.plan ? { other_plan: otherPlan(other, r.plan) } : {}),
+    };
   }
+}
+
+function otherPlan(other: AdventurePlan, plan: AdventurePlan): NonNullable<AdventureView["other_plan"]> {
+  const newer = other.planner.at > plan.planner.at;
+  return { at: other.planner.at, model: other.planner.model, newer, changes: newer ? planChanges(plan, other) : planChanges(other, plan) };
 }
 
 export type { AdventurePlan };

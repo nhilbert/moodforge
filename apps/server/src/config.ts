@@ -136,6 +136,6 @@ function plannerConfig(env: NodeJS.ProcessEnv, num: (k: string, d: number) => nu
     effort,
     baseUrl: env.PLANNER_BASE_URL || undefined,
     recording: env.PLANNER_RECORDING ? resolve(env.PLANNER_RECORDING) : undefined,
-    maxTokens: num("PLANNER_MAX_TOKENS", 64000),
+    maxTokens: num("PLANNER_MAX_TOKENS", 128_000),
   };
 }
