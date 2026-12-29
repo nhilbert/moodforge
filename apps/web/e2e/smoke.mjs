@@ -2,22 +2,17 @@
 // through its bus meters (RMS in dBFS). Run after `npm run build`:  npm run e2e
 // Writes screenshots to apps/web/e2e/out/ (git-ignored).
 import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { offlineStart } from "./offline.mjs";
+import { serve } from "./serve.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, "out");
 mkdirSync(out, { recursive: true });
-const PORT = 4179;
-const server = spawn("npx", ["vite", "preview", "--port", String(PORT), "--strictPort"], { cwd: path.join(here, ".."), stdio: "pipe", detached: true,
-  // No library server here: a dead port, so a development server that happens to run is not touched.
-  env: { ...process.env, MOODFORGE_SERVER: "http://127.0.0.1:9" } });
-server.stderr.on("data", (d) => process.stderr.write(d));
-await new Promise((r) => server.stdout.on("data", (d) => String(d).includes(String(PORT)) && r()));
+const server = await serve();
+const PORT = server.port;
 
 const results = [];
 const check = (name, ok, detail = "") => { results.push({ name, ok, detail }); console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  · " + detail : ""}`); };
@@ -260,12 +255,11 @@ try {
   check("the tour ends where it started", (await page.locator(".help-page").count()) === 1);
   await page.getByRole("button", { name: "← Back to Play" }).click();
   check("Back to Play returns to the live screen", (await page.getByTestId("start").count()) + (await page.locator('[data-tour="play"]').count()) > 0);
-  await offlineStart({ browser, check, target: PORT, port: PORT + 1 });
 } catch (e) {
   check("no exception", false, String(e));
 } finally {
   await browser.close();
-  try { process.kill(-server.pid); } catch { /* already gone */ }
+  server.close();
 }
 const failed = results.filter((x) => !x.ok).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

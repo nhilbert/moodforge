@@ -1,9 +1,13 @@
-// Starting the app when the network is gone, slow or in the way (part of smoke.mjs). A small proxy in
+// Starting the app when the network is gone, slow or in the way. A small proxy in
 // front of the built app plays the network: 502 from a gateway, an address that never answers, a
 // sign-in page, and new versions of the app.
 import http from "node:http";
+import { createRequire } from "node:module";
+import { serve } from "./serve.mjs";
 
-export async function offlineStart({ browser, check, target, port }) {
+const { chromium } = createRequire(import.meta.url)("playwright");
+
+async function offlineStart({ browser, check, target }) {
   let mode = "ok", version = "";
   const open = new Set();
   const proxy = http.createServer((q, s) => {
@@ -20,7 +24,8 @@ export async function offlineStart({ browser, check, target, port }) {
     q.pipe(r);
   });
   proxy.on("connection", (c) => { open.add(c); c.on("close", () => open.delete(c)); });
-  await new Promise((r) => proxy.listen(port, "localhost", r));
+  await new Promise((r) => proxy.listen(0, "localhost", r));
+  const port = proxy.address().port;
   const url = `http://localhost:${port}/`;
   const ctx = await browser.newContext({ viewport: { width: 1366, height: 700 } });
   try {
@@ -92,3 +97,18 @@ export async function offlineStart({ browser, check, target, port }) {
     proxy.close(); for (const c of open) c.destroy();
   }
 }
+
+const results = [];
+const check = (name, ok, detail = "") => { results.push(ok); console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  · " + detail : ""}`); };
+const server = await serve();
+const browser = await chromium.launch();
+try {
+  await offlineStart({ browser, check, target: server.port });
+} catch (e) {
+  check("no exception", false, String(e));
+} finally {
+  await browser.close();
+  server.close();
+}
+console.log(`\n${results.filter(Boolean).length}/${results.length} passed`);
+process.exit(results.every(Boolean) ? 0 : 1);

@@ -258,7 +258,6 @@ packages/domain/   shared types, balance triangle, selection scoring, transition
 npm run check        # typecheck, unit tests (no network, no credits) and build: what CI runs on every push
 npx playwright install chromium   # once, for the browser tests
 npm run e2e          # after a build
-npm run e2e:live     # after a build
 npm run e2e:online   # after a build; also needs Docker (starts its own LiveKit and server)
 ```
 

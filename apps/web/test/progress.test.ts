@@ -26,7 +26,7 @@ describe("news about an adventure", () => {
     const asked: string[] = [];
     let progress: () => Response = () => Response.json(answer({ i1: { ...running, files: 0 } }));
     vi.stubGlobal("fetch", async (url: string) => {
-      asked.push(url);
+      if (url.startsWith("/api/adventures")) asked.push(url); // the client also asks how the server is
       return url.endsWith("/progress") ? progress() : Response.json({ adventure: view({ ...running, done: 1 }) });
     });
     expect(await adventures.news(view(running))).toBeUndefined();

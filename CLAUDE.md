@@ -6,8 +6,7 @@ the listen page. README.md says how it is used, docs/architecture.md why it is b
 ## Commands
 
 - `npm run check`: typecheck, unit tests, build. **Done means this is green.** Vite does not check types, so a build alone proves little.
-- `npm run e2e` (after a build): the real app in headless Chromium; `npx playwright install chromium` once.
-- `npm run e2e:live`: failure cases in play (missing files, paused device, hard stop, clipping); run it after changes in `audio/` or `live/`.
+- `npm run e2e` (after a build): the real app in headless Chromium, three suites side by side: `smoke`, `live` (failures in play: missing files, paused device, hard stop, clipping), `offline`. One alone: `node apps/web/e2e/live.mjs`. `npx playwright install chromium` once.
 - `npm run e2e:online`: online play through a real LiveKit; needs Docker.
 - `npm run dry-run -w @moodforge/server`: the server with a fake generator (sine tones), its own data folder.
 

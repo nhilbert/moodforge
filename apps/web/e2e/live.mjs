@@ -1,18 +1,12 @@
 // What can go wrong during a session, in a real browser: missing and broken files, the device holding the
 // sound, switches while files load, a hard stop, clipping, leaving the page. Run after `npm run build`:
-//   npm run e2e:live        (E2E_PORT sets another port)
+//   npm run e2e, or this file alone
 import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
+import { serve } from "./serve.mjs";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
-const here = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.E2E_PORT ?? 4183);
-const server = spawn("npx", ["vite", "preview", "--port", String(PORT), "--strictPort"], { cwd: path.join(here, ".."), stdio: "pipe", detached: true,
-  env: { ...process.env, MOODFORGE_SERVER: "http://127.0.0.1:9" } }); // no library server here
-server.stderr.on("data", (d) => { if (!/ECONNREFUSED|http proxy error|^\s+at /.test(String(d))) process.stderr.write(d); }); // calls to the absent server
-await new Promise((r) => server.stdout.on("data", (d) => String(d).includes(String(PORT)) && r()));
+const server = await serve();
+const PORT = server.port;
 
 const results = [];
 const check = (name, ok, detail = "") => { results.push(ok); console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail === "" ? "" : "  · " + (typeof detail === "string" ? detail : JSON.stringify(detail))}`); };
@@ -244,7 +238,7 @@ try {
   });
 } finally {
   await browser.close();
-  try { process.kill(-server.pid); } catch { /* already gone */ }
+  server.close();
 }
 const failed = results.filter((x) => !x).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);
