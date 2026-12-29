@@ -61,6 +61,10 @@ flowchart LR
 - **Two modes** (foundations report section 2): Prep mode holds all editing, generation and approval. Live mode shows
   only scene, state, mood, ambience panel, fx pads (keys 1 to 8), the balance triangle and master volume, skip, thumbs, per-kind suggestions, and Silence. No file pickers live.
 - **Audio engine** on the Web Audio API. One gain bus per layer (music, ambience, fx) into a master bus.
+  - `audio/engine.ts` is what the rest of the app uses; it puts together `output.ts` (buses, levels, Silence, limiters,
+    stream), `music.ts` (tracks), `ambience.ts` with `ambiencePart.ts` (backgrounds and their parts), `effects.ts`
+    (single sounds) and `sounds.ts` (decoded files), and notices when the device pauses the sound. Each player ends
+    its own sounds in its `hardStop`.
   - Before the speakers and before the players' stream stands a limiter (`audio/limiter.ts`): normal level passes
     unchanged, peaks never leave above full scale. The stream keeps about 2 dB free for the encoder. The normalisation
     turns a sound up only until its loudest sample reaches full scale.
@@ -78,6 +82,10 @@ flowchart LR
   - Library choice: Tone.js was recommended in the foundations report for scheduling and crossfades. Plain Web Audio
     covers gain ramps and buffer playback with less to learn; Tone.js earns its place only if the ambience scheduler
     gets complex. Decide at implementation.
+- **Live session** (`live/controller.ts`): what the screens call and draw. It starts the session, changes the scene and
+  answers for Silence, the hard stop and interruptions. Its parts know it only as `LiveHost` (`live/host.ts`), so none
+  imports it back: `music.ts` (changes of track, states) with `selection.ts` (what plays next), `ambience.ts`, `pads.ts`,
+  `sceneMusic.ts` (thumbs, order, takes), `sceneSaves.ts` (storing changes) and `session.ts` (what a reload keeps).
 - **Local store**: IndexedDB for metadata, LiveState and offline-queued feedback and play events; OPFS (Origin Private
   File System) for audio files of prepared sessions. `navigator.storage.persist()` on first start, result visible in
   settings.
