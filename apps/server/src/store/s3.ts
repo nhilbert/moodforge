@@ -10,8 +10,15 @@ import { storageError, type ObjectStore } from "./types";
 export class S3Store implements ObjectStore {
   readonly name = "s3";
   private readonly s3: S3Client;
-  constructor(private readonly bucket: string, region: string, endpoint?: string, private readonly prefix = "") {
-    this.s3 = new S3Client({ region, endpoint, forcePathStyle: !!endpoint });
+  /**
+   * `idleMs`: a call on which nothing moves for this long has failed (the SDK's own default is to
+   * wait for ever). Silence is timed, not the whole call: a large file on a slow line may take minutes.
+   */
+  constructor(private readonly bucket: string, region: string, endpoint?: string, private readonly prefix = "", idleMs = 15_000) {
+    this.s3 = new S3Client({
+      region, endpoint, forcePathStyle: !!endpoint,
+      requestHandler: { connectionTimeout: Math.min(5000, idleMs), socketTimeout: idleMs },
+    });
   }
 
   /** Every S3 call: failures become StorageError with a message the GM can act on. */

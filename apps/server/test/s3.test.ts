@@ -10,6 +10,8 @@ import { LATEST } from "../src/backup";
 import { readConfig, type Config } from "../src/config";
 import { copyObjects } from "../src/migrate";
 import { LocalStore } from "../src/store/local";
+import { S3Store } from "../src/store/s3";
+import { StorageError } from "../src/store/types";
 import { fakeS3, type FakeS3 } from "./fake-s3";
 import { FakeGenerator, wav } from "./helpers";
 
@@ -94,6 +96,43 @@ describe("S3 storage", () => {
       rmSync(dir2, { recursive: true, force: true });
     }
   });
+
+  it("gives up on a server that takes the connection and never answers", async () => {
+    const { createServer } = await import("node:net");
+    const open: import("node:net").Socket[] = [];
+    const silent = createServer((c) => { open.push(c); c.on("error", () => undefined); c.resume(); });
+    await new Promise<void>((r) => silent.listen(0, "127.0.0.1", r));
+    try {
+      const store = new S3Store("b", "eu-central-1", `http://127.0.0.1:${(silent.address() as AddressInfo).port}`, "", 100);
+      const t0 = Date.now();
+      await expect(store.put("audio/x.wav", Buffer.from("abc"), "audio/wav")).rejects.toThrow(StorageError);
+      expect(Date.now() - t0).toBeLessThan(5000);
+    } finally {
+      for (const c of open) c.destroy();
+      silent.close();
+    }
+  }, 10_000);
+
+  it("keeps finished takes while the bucket refuses files, then stores them", async () => {
+    if (!fake) return; // a real server is not asked to fail
+    fake.refuse = (m, key) => m === "PUT" && key.includes("audio/");
+    const cfg = readConfig(env());
+    const gen = new FakeGenerator();
+    const app = await createApp(cfg, { generator: gen, log: () => undefined, generation: { probeMs: 20 } });
+    apps.push(app);
+    await new Promise<void>((r) => app.server.listen(0, "127.0.0.1", r));
+    try {
+      app.gen.submit({ kind: "fx", description: "a heavy bell", policy: "generate" });
+      await expect.poll(() => app.gen.status().problems.length).toBe(1);
+      expect(app.gen.status().unstored).toBe(1);
+      app.gen.submit({ kind: "fx", description: "a wooden wheel", policy: "generate" });
+      // The small test write gets through, the take does not: nothing new is bought all the same.
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(gen.calls).toHaveLength(1);
+    } finally { fake.refuse = undefined; }
+    await expect.poll(() => app.db.jobs("done").length, { timeout: 15_000 }).toBe(2);
+    expect(gen.calls).toHaveLength(2);
+  }, 20_000);
 
   it("migrates local files to S3 and verifies them", async () => {
     const local = await createApp(readConfig({ DATA_DIR: dir }), { generator: new FakeGenerator(), log: () => undefined });

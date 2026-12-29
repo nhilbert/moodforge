@@ -1,6 +1,9 @@
 // Object storage port (docs/architecture.md, "Object storage"). Keys look like
 // audio/<sha256>.<ext>. Adapters: local filesystem (laptop) and S3-compatible (AWS, MinIO, Hetzner).
 
+/** A small object written to find out whether storage works again. */
+export const PROBE_KEY = "check/moodforge-write-probe.txt";
+
 export interface ObjectStore {
   readonly name: string;
   put(key: string, body: Buffer, contentType: string): Promise<void>;

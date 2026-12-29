@@ -154,6 +154,20 @@ export function SettingsScreen({ lib, save, persisted, onServer, ctrl, leave }: 
               : <>Off: no <code>ANTHROPIC_API_KEY</code>. Scenes can still be built by hand.</>}</dd>
             <dt>Library storage</dt>
             <dd><Dot ok />{s.storage.kind === "s3" ? `Amazon S3 · ${s.storage.where}` : "Files on the server's disk"}</dd>
+            {s.backup && (
+              <>
+                <dt>Library backup</dt>
+                <dd><Dot ok={!s.backup.late && !s.backup.last_error} />{s.backup.off ? "Off: this index was restored only to try it out"
+                  : s.backup.last_at ? `Last copy of the index ${new Date(s.backup.last_at).toLocaleString()}` : "No copy of the index yet"}
+                  {s.backup.last_error && <span class="err-text"> · {s.backup.last_error}</span>}</dd>
+              </>
+            )}
+            {s.queue && (s.queue.problems.length > 0 || s.queue.unstored > 0) && (
+              <>
+                <dt>Generation waits</dt>
+                <dd><Dot ok={false} />{s.queue.problems.join(" ")}{s.queue.unstored ? ` ${s.queue.unstored} finished take${s.queue.unstored === 1 ? " is" : "s are"} kept on the server until ${s.queue.unstored === 1 ? "it" : "they"} can be stored.` : ""}</dd>
+              </>
+            )}
             <dt>Cost estimate</dt>
             <dd>{fmt(s.rates.music_per_min)} credits per minute of music (estimate), {s.rates.sfx_per_s} per second of sound</dd>
           </dl>
@@ -170,6 +184,7 @@ export function SettingsScreen({ lib, save, persisted, onServer, ctrl, leave }: 
             <div class="mbar"><i style={{ width: `${usage.cap ? Math.min(100, (100 * (usage.spent + usage.reserved)) / usage.cap) : 0}%` }} /></div>
             <span><b>{fmt(usage.spent)}</b> credits used in {usage.month}{usage.reserved ? `, ${fmt(usage.reserved)} reserved for running jobs` : ""}
               {left !== null ? <> · <b>{fmt(left)}</b> left</> : " · no cap"}</span>
+            {!!usage.unclear && <span class="hint">{fmt(usage.unclear)} of them for {usage.unclear_jobs} take{usage.unclear_jobs === 1 ? "" : "s"} that never arrived: ElevenLabs may have charged them, so they count.</span>}
           </div>
           <dl class="form">
             <dt><label for="cap">Monthly cap</label></dt>

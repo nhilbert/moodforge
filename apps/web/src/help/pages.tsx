@@ -384,7 +384,7 @@ export const HELP_PAGES: HelpPage[] = [
         <ul>
           <li><U>Address</U>: leave it empty when the server also serves this app (as on moodforge.nhilbert.de). <U>Token</U>: the server's <code>MOODFORGE_TOKEN</code>, stored in this browser only. <U>Save and check</U> tests both.</li>
           <li>The dot in the top bar shows whether the server answers; click it to come here.</li>
-          <li><U>On the server</U> shows which services are set up: sound generation (ElevenLabs), the adventure planner (Claude), where files are stored.</li>
+          <li><U>On the server</U> shows which services are set up: sound generation (ElevenLabs), the adventure planner (Claude), where files are stored, when the library index was last backed up, and why generation waits if it does.</li>
         </ul>
         <h3>What applies to everything</h3>
         <ul>
@@ -454,6 +454,7 @@ export const HELP_PAGES: HelpPage[] = [
           <li><U>Server offline</U> in the top bar: playing goes on; check the address and token in <Go to="settings">Settings</Go>.</li>
           <li>“The server refuses this token”: enter the right token in Settings.</li>
           <li>Generation buttons missing or off: the server has no ElevenLabs key; planning off: no Anthropic key. <U>On the server</U> in Settings shows which.</li>
+          <li>Generation waits: the server cannot store new sounds at the moment. It goes on by itself; finished takes are kept. <U>On the server</U> in Settings says what is wrong.</li>
           <li>A request refused for the budget: raise or wait for the <U>Monthly cap</U>.</li>
         </ul>
         <h3>Files</h3>

@@ -12,6 +12,8 @@
     "live-check": "node --disable-warning=ExperimentalWarning --import tsx scripts/live-check.ts",
     "dry-run": "node --disable-warning=ExperimentalWarning --import tsx scripts/dry-run.ts",
     "migrate-to-s3": "node --disable-warning=ExperimentalWarning --import tsx scripts/migrate-to-s3.ts",
+    "restore": "node --disable-warning=ExperimentalWarning --import tsx scripts/restore.ts",
+    "backup": "node --disable-warning=ExperimentalWarning --import tsx scripts/backup.ts",
     "s3-check": "node --disable-warning=ExperimentalWarning --import tsx scripts/s3-check.ts"
   },
   "dependencies": {

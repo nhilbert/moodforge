@@ -35,7 +35,7 @@ export interface Config {
     maxTokens: number;
   };
   rates: CreditRates;
-  /** Monthly credit cap for generation; 0 = no cap. */
+  /** Monthly credit cap for generation; 0 = no cap (a deliberate choice; warned about at the start). */
   budgetCreditsMonth: number;
   /** Monthly limit in US dollars for the planner's model (plans, music prompts, moods); 0 = none. Environment only. */
   plannerBudgetUsdMonth: number;
@@ -105,6 +105,17 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
     webDist: webDist && existsSync(webDist) ? webDist : undefined,
     livekit: livekitConfig(env),
   };
+}
+
+/**
+ * What to say at the start about limits that are missing: without one, a mistake or a leaked token
+ * can spend whatever the account holds. `creditCap` is the cap in force, which the app may have set.
+ */
+export function budgetWarnings(cfg: Pick<Config, "elevenlabs" | "planner" | "plannerBudgetUsdMonth">, creditCap: number): string[] {
+  const out: string[] = [];
+  if (cfg.elevenlabs.apiKey && !(creditCap > 0)) out.push("no monthly limit on ElevenLabs credits. Set BUDGET_CREDITS_MONTH in .env (60000 is a start).");
+  if (cfg.planner.kind === "anthropic" && !(cfg.plannerBudgetUsdMonth > 0)) out.push("no monthly limit on what the planner's model costs. Set PLANNER_BUDGET_USD_MONTH in .env (20 is a start).");
+  return out;
 }
 
 /** Online play needs both LIVEKIT_URL and LIVEKIT_KEYS; with neither it is off, with one of them it is a mistake. */

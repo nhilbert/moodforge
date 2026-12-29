@@ -11,8 +11,8 @@ import { contentTypeOf, type ObjectStore } from "./store/types";
 export type IngestMeta = Omit<Partial<Asset>, "id" | "file" | "format" | "bytes" | "sha256" | "object_key"> & Pick<Asset, "kind" | "title" | "source">;
 
 export class LibraryService {
-  /** Called after the index changed (backups). */
-  onChange: () => void = () => undefined;
+  /** Files being taken in, by content: the same file sent twice at once is stored and indexed once. */
+  private readonly incoming = new Map<string, Promise<Asset>>();
 
   constructor(private readonly db: Db, readonly store: ObjectStore, readonly signer: UrlSigner) {}
 
@@ -21,10 +21,16 @@ export class LibraryService {
     const sha256 = createHash("sha256").update(body).digest("hex");
     const existing = this.db.assetBySha(sha256);
     if (existing) return { asset: existing, duplicate: true };
+    const twin = this.incoming.get(sha256);
+    if (twin) return { asset: await twin, duplicate: true };
+    const run = this.takeIn(body, ext, sha256, meta).finally(() => this.incoming.delete(sha256));
+    this.incoming.set(sha256, run);
+    return { asset: await run, duplicate: false };
+  }
 
+  private async takeIn(body: Buffer, ext: string, sha256: string, meta: IngestMeta): Promise<Asset> {
     const object_key = `audio/${sha256}.${ext}`;
     if (!(await this.store.exists(object_key))) await this.store.put(object_key, body, contentTypeOf(ext));
-    const m = await analyse(body);
     const asset: Asset = {
       status: "active",
       created_at: new Date().toISOString(),
@@ -36,13 +42,16 @@ export class LibraryService {
       bytes: body.length,
       sha256,
       object_key,
-      duration_ms: m?.duration_ms ?? meta.duration_ms,
-      loudness_lufs: m?.loudness_lufs ?? meta.loudness_lufs,
     };
     if (asset.kind !== "music" && asset.kind !== "stinger" && !asset.category) asset.category = guessCategory(asset.description ?? asset.title, asset.kind);
+    // Indexed before it is measured: whatever happens while measuring, the file is in the library
+    // and is not sent again. The browser measures a file that has no loudness yet.
     this.db.putAsset(asset);
-    this.onChange();
-    return { asset, duplicate: false };
+    const m = await analyse(body);
+    if (!m) return asset;
+    const now = { ...(this.db.asset(asset.id) ?? asset), duration_ms: m.duration_ms, ...(m.loudness_lufs !== undefined ? { loudness_lufs: m.loudness_lufs } : {}) };
+    try { this.db.putAsset(now); } catch { return asset; /* in the library all the same, without its loudness */ }
+    return now;
   }
 
   /** Remembers a request text the GM accepted this asset for (at most 12, newest last). */
@@ -51,7 +60,6 @@ export class LibraryService {
     const t = text.trim();
     if (!a || !t || t === a.description || a.aliases?.includes(t)) return;
     this.db.putAsset({ ...a, aliases: [...(a.aliases ?? []), t].slice(-12) });
-    this.onChange();
   }
 
   /**
@@ -82,8 +90,7 @@ export class LibraryService {
       this.db.putAsset({ ...a, category: guessCategory(a.description ?? a.title, a.kind) });
       n++;
     }
-    if (doors) this.db.putSetting(DOORS_DONE, true);
-    if (n) this.onChange();
+    if (doors) this.db.putSetting(DOORS_DONE, true, { quiet: true });
     return n;
   }
 
@@ -100,7 +107,6 @@ export class LibraryService {
     if (!music && !next.category) next.category = guessCategory(next.description ?? next.title, next.kind);
     if (music && !next.vocals) next.vocals = "none";
     this.db.putAsset(next);
-    this.onChange();
     return next;
   }
 

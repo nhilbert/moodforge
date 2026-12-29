@@ -76,7 +76,7 @@ flowchart LR
 - **Scenes in step across devices** (2026-12-01): each browser keeps and edits its own copy of the scenes, so play
   never waits for the network; the server keeps one scenes document per adventure (`GET`/`PUT /api/scenes/:adventure`,
   files named by content hash, a save names the version it builds on and is refused with 409 when another device saved
-  in between). A sync (`apps/web/src/store/sceneSync.ts`) merges three-way against what browser and server last agreed
+  in between; the last 20 versions are kept and can be brought back). A sync (`apps/web/src/store/sceneSync.ts`) merges three-way against what browser and server last agreed
   on (`packages/domain/src/sync.ts`): what one side changed is taken from it; where both changed the same part, added
   items stay from both and single values take this device's; with no common base nothing is deleted. Files a browser
   lacks are listed at once (`Asset.remote`) and fetched in the background or the moment they are needed. It runs after
@@ -109,7 +109,8 @@ TLS (e.g. Caddy). Single user: a long random token or passkey, no user managemen
   insert Asset, link to the AssetRequest, record usage. Jobs survive a closed laptop, which matters for long prep
   batches.
 - **Budget guard**: rejects or pauses jobs that would exceed the per-session or per-month cap from Preferences.
-- **Backups**: nightly copy of the SQLite file to object storage.
+- **Backups**: copy of the SQLite file to object storage after changes and daily. Each installation has an id and only
+  the owner writes the shared copy (`apps/server/src/backup.ts`, [s3-setup.md](s3-setup.md#restoring-the-index)).
 
 ### Object storage
 
@@ -256,6 +257,7 @@ flowchart LR
 | No network at the table | Live play works from local files. Generation, proposals and sync wait. Slots reuse least recently played candidates |
 | Prepared file missing (evicted) | Session screen shows red count before start; "Prepare session" again. If `persist()` is denied or eviction happens in practice, wrap the same app in Tauri (foundations report section 9) |
 | Generation fails or is slow | Pad or slot stays "pending" with retry; play continues with what exists |
+| Storage, database or disk of the server fails | No new paid calls; finished takes stay in `DATA_DIR/spool` and are stored once it works again; the library stays readable |
 | Budget cap reached | Generation buttons disabled with a note; library-only play continues |
 | Backend down | Same as no network |
 

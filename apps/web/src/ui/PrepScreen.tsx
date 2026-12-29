@@ -134,9 +134,12 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
   const running = !!adv && (adv.planning.status === "running" || Object.values(adv.extras).some((x) => x.progress && (x.progress.state === "queued" || x.progress.state === "generating")));
   useEffect(() => {
     if (!running || !adv) return;
+    let last = adv;
     const t = window.setInterval(async () => {
       try {
-        const a = await api.get(adv.id);
+        const a = await api.news(last);
+        if (!a) return setLost(0);
+        last = a;
         if (a.id !== shown.current) return;
         const wasPlanning = adv.planning.status === "running";
         setAdv(a);
@@ -253,8 +256,8 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
     setWaiting(true);
     stopped.current = 0;
     try {
-      const get = () => poll(() => api.get(adv.id), setBusy);
-      let a = await get();
+      let a = await poll(() => api.get(adv.id), setBusy);
+      const get = async () => (await poll(() => api.news(a), setBusy)) ?? a;
       for (;;) {
         // Another adventure was opened meanwhile: its generation goes on on the server; stop following it here.
         if (a.id !== shown.current) return;
@@ -484,7 +487,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
             onRemove={(i) => void act(null, () => api.item(adv.id, i.id, { removed: true })).then(() => { setSel(null); toast("Removed from the plan"); })}
             onChecked={(i) => void act(null, () => api.item(adv.id, i.id, { checked: true }))}
             onGenerate={async (i) => {
-              const c = extra(i)?.credits ?? 0;
+              const c = extra(i)?.credits || extra(i)?.opener_credits || 0;
               if (c && !(await ask({ title: `Generate “${i.label}” now?`, body: [`About ${fmt(c)} ElevenLabs credits (estimate).`], ok: "Generate" }))) return;
               void act(null, () => api.generate(adv.id, [i.id]));
             }}
@@ -900,6 +903,7 @@ function Row({ i, sel, pill, isLocal, adv, onSel, onCycle, onPrompt, onFilter, o
                 <button onClick={() => onListen(i)}>▶ Listen</button>
                 <button disabled={busy || p === "run"} onClick={() => onTake(i)}>Other take</button>
                 {i.file_check && <button title="The last plan describes this line differently from what its files were made for" onClick={() => onChecked(i)}>The files fit</button>}
+                {!!x.opener_credits && p !== "run" && <button disabled={busy} title="The crescendo the fight starts with is missing: its take failed" onClick={() => onGenerate(i)}>Make the missing opener · ~{fmt(x.opener_credits)} credits</button>}
               </>
             ) : p !== "run" ? <button disabled={busy} onClick={() => onGenerate(i)}>Generate this now{x?.credits ? ` · ~${fmt(x.credits)} credits` : ""}</button> : null}
             <button onClick={() => onRemove(i)}>Remove</button>

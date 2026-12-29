@@ -7,6 +7,8 @@ import { createHash } from "node:crypto";
 export interface FakeS3 {
   endpoint: string;
   objects: Map<string, Buffer>;
+  /** Answers 403 to the requests it says yes to. */
+  refuse?: (method: string, key: string) => boolean;
   close(): Promise<void>;
 }
 
@@ -38,6 +40,10 @@ export async function fakeS3(bucket: string): Promise<FakeS3> {
         res.end(req.method === "HEAD" ? undefined : `<?xml version="1.0"?><Error><Code>${code}</Code><Message>${code}</Message></Error>`);
       };
       if (!decodeURIComponent(url.pathname).startsWith(`/${bucket}`)) return missing("NoSuchBucket");
+      if (fake.refuse?.(req.method ?? "", key)) {
+        res.writeHead(403, { "content-type": "application/xml" });
+        return res.end(`<?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>AccessDenied</Message></Error>`);
+      }
       if (!key) {
         const prefix = url.searchParams.get("prefix") ?? "";
         const keys = [...objects.keys()].filter((k) => k.startsWith(prefix)).sort();
@@ -60,9 +66,10 @@ export async function fakeS3(bucket: string): Promise<FakeS3> {
     });
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  return {
+  const fake: FakeS3 = {
     endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     objects,
     close: () => new Promise((r) => { server.closeAllConnections(); server.close(() => r()); }),
   };
+  return fake;
 }

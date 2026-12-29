@@ -6,7 +6,7 @@ import {
   type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanChanges, type PlanItem, type PlanPlace, type PlanStatus, type Vocals,
 } from "@moodforge/domain";
 import type { AdventureRecord, Db } from "./db";
-import { BudgetError, CANCELLED, type GenerationService } from "./generation";
+import { BudgetError, CANCELLED, type GenerationService, type MatchContext } from "./generation";
 import type { PlanCost } from "./planner/cost";
 import { PlannerError, type LlmPlanner, type MoodItem, type MoodResult, type MusicPromptInput } from "./planner/types";
 
@@ -26,6 +26,8 @@ export interface ItemExtra {
   credits: number;
   /** Credits of one more take ("Other take"), at today's lengths. */
   take_credits: number;
+  /** Fight music that has its long takes but no opener (its take failed): credits to make the opener alone, with generate. */
+  opener_credits?: number;
   progress?: ItemProgress;
   assets: Asset[];
 }
@@ -71,9 +73,9 @@ export class Conflict extends Error {}
 /** The uploaded adventure cannot be used (not PDF or text, damaged, no text layer). */
 export class InvalidUpload extends Error {}
 
+const INTERRUPTED_PLAN = "Planning was interrupted by a server restart. Plan again.";
 const DONE = new Set(["matched", "ready", "failed", "proposed"]);
 const PAGE_CHARS = 3000;
-const INTERRUPTED = "Planning was interrupted by a server restart. Plan again.";
 const usd = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
 
 /** PDF text per page; plain text split at form feeds, else into pages of about 3000 characters. */
@@ -134,6 +136,8 @@ export class AdventureService {
   private readonly running = new Map<string, Run>();
   /** The most the planner's calls now running can still cost, in US dollars. */
   private reservedUsd = 0;
+  /** Ends the small calls to the planner's model (music prompts, moods) when the server stops. */
+  private readonly closing = new AbortController();
 
   constructor(
     private readonly db: Db,
@@ -146,7 +150,10 @@ export class AdventureService {
     private readonly plannerBudgetUsd = 0,
     private readonly planDeadlineMs = PLAN_DEADLINE_MS,
   ) {
-    this.recoverInterrupted();
+    try { this.recoverInterrupted(); } catch (e) {
+      // A full disk: the server still starts. startPlanning does not trust a mark without a live run.
+      this.log(`interrupted plannings were not marked: ${(e as Error).message}`);
+    }
   }
 
   /**
@@ -157,7 +164,7 @@ export class AdventureService {
   private recoverInterrupted() {
     for (const r of this.db.adventures()) {
       if (r.planning.status !== "running") continue;
-      r.planning = { status: "failed", error: INTERRUPTED };
+      r.planning = { status: "failed", error: INTERRUPTED_PLAN };
       this.save(r);
       this.log(`planning of ${r.name} was interrupted by a restart`);
     }
@@ -200,7 +207,7 @@ export class AdventureService {
     if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
     const release = this.reserve(0, this.planner.smallCallUsd ?? 0);
     try {
-      return await this.planner.musicPrompt(input, AbortSignal.timeout(60_000));
+      return await this.planner.musicPrompt(input, AbortSignal.any([this.closing.signal, AbortSignal.timeout(60_000)]));
     } catch (e) {
       if (e instanceof PlannerError) throw new Conflict(e.message);
       throw e;
@@ -216,7 +223,7 @@ export class AdventureService {
     const most = this.planner.smallCallUsd ?? 0;
     const release = this.reserve(0, most);
     try {
-      return await this.planner.musicMoods(items, AbortSignal.timeout(5 * 60_000), () => this.noBudget(0, most));
+      return await this.planner.musicMoods(items, AbortSignal.any([this.closing.signal, AbortSignal.timeout(5 * 60_000)]), () => this.noBudget(0, most));
     } catch (e) {
       if (e instanceof PlannerError) throw new Conflict(e.message);
       throw e;
@@ -325,7 +332,7 @@ export class AdventureService {
     const deadline = setTimeout(() => ac.abort(new PlannerError(`Planning took longer than ${Math.round(this.planDeadlineMs / 60_000)} minutes and was given up. Split the adventure into parts, or choose less thinking (PLANNER_EFFORT on the server).`)), this.planDeadlineMs);
     const call = this.planner.plan(
       { title: r.name, pages: r.source.pages, setting: r.setting, previous: r.plan ?? undefined },
-      this.progress(id, ac.signal), ac.signal, () => this.noBudget(cost?.low ?? 0, cost?.max ?? 0),
+      this.noteProgress(id, ac.signal), ac.signal, () => this.noBudget(cost?.low ?? 0, cost?.max ?? 0),
     );
     const settled = call.then(release, release);
     const done = this.finishPlan(id, call, ac.signal).finally(() => { clearTimeout(deadline); this.running.delete(id); });
@@ -352,6 +359,7 @@ export class AdventureService {
   /** For the server's shutdown: ends all planner runs, waiting a moment so that their cost is booked before the database closes. */
   async stop(waitMs = 2000): Promise<void> {
     this.stopping = true;
+    this.closing.abort();
     const runs = [...this.running.values()];
     for (const { ac } of runs) ac.abort(new ShuttingDown());
     let t: NodeJS.Timeout | undefined;
@@ -366,7 +374,7 @@ export class AdventureService {
   }
 
   /** Notes how far the answer is, once a second. */
-  private progress(id: string, signal: AbortSignal) {
+  private noteProgress(id: string, signal: AbortSignal) {
     let lastSave = 0;
     return (p: { chars: number; places: number }) => {
       if (signal.aborted || Date.now() - lastSave < 1000) return;
@@ -401,7 +409,7 @@ export class AdventureService {
       // A stopped planner fails in its own words, maybe before the stop is noticed here: the reason counts.
       const e: unknown = signal.aborted ? signal.reason : err;
       if (e instanceof Stopped) r.planning = { status: "idle", stopped: true };
-      else if (e instanceof ShuttingDown) r.planning = { status: "failed", error: INTERRUPTED };
+      else if (e instanceof ShuttingDown) r.planning = { status: "failed", error: INTERRUPTED_PLAN };
       else {
         if (!(e instanceof PlannerError)) console.error(e);
         r.planning = { status: "failed", error: e instanceof PlannerError ? e.message : "The planner failed unexpectedly. See the server log." };
@@ -439,11 +447,12 @@ export class AdventureService {
 
   /** Items whose every part is already in the library become "library". */
   private matchLibrary(r: AdventureRecord) {
+    const ctx = this.gen.context();
     for (const { item, place } of this.items(r)) {
       if (item.removed || item.edited || item.asset_ids.length) continue;
       // Kept on demand because its passage is not in the text ("only what the text describes"): the GM decides.
       if (r.setting.literal_only && item.layer !== "music" && item.status === "on_demand" && item.source?.quote && !item.source.verified) continue;
-      const pre = this.gen.preview(itemRequest(item, place, r.setting));
+      const pre = this.gen.preview(itemRequest(item, place, r.setting), undefined, {}, ctx);
       if (pre.specs.every((s) => s.plan.generate === 0 && s.plan.reuse.length > 0)) {
         item.status = "library";
         item.asset_ids = [...new Set(pre.specs.flatMap((s) => s.plan.reuse))];
@@ -479,8 +488,9 @@ export class AdventureService {
       item.status = patch.status;
       item.edited = true;
     }
-    if (typeof patch.prompt === "string" && patch.prompt.trim() && patch.prompt.trim() !== item.prompt) {
-      item.prompt = patch.prompt.trim().slice(0, 1000);
+    const reworded = typeof patch.prompt === "string" && !!patch.prompt.trim() && patch.prompt.trim() !== item.prompt;
+    if (reworded) {
+      item.prompt = patch.prompt!.trim().slice(0, 1000);
       item.edited = true;
       // A new description no longer matches what was reused from the library.
       if (item.status === "library") { item.status = "generate"; item.asset_ids = []; }
@@ -503,7 +513,11 @@ export class AdventureService {
       // A removed line is not generated any more: what of it waits in the queue is cancelled.
       if (patch.removed && item.request_group) this.gen.cancel([item.request_group]);
     }
-    this.save(r);
+    this.db.tx(() => {
+      // Takes of the line that still wait are made from what it says now.
+      if ((reworded || filter) && item.request_group) this.gen.rewrite(item.request_group, itemRequest(item, place, r.setting));
+      this.save(r);
+    });
     return this.view(id);
   }
 
@@ -540,28 +554,37 @@ export class AdventureService {
   /**
    * Generates the given items, or every needed item without assets. Matches in the library
    * are reused by the request (policy auto). Checks the whole batch against the budget first.
+   * A line asked for by name that has its fight music but lost the opener gets the opener alone.
+   * All orders and the plan that points to them are written together, once per request key.
    */
-  generate(id: string, itemIds?: string[], budgetCap = 0): AdventureView {
+  generate(id: string, itemIds?: string[], budgetCap = 0, key?: string): AdventureView {
+    this.db.once(key, `generate:${id}`, () => (this.order(id, itemIds, budgetCap), id));
+    return this.view(id);
+  }
+
+  private order(id: string, itemIds: string[] | undefined, budgetCap: number) {
     const r = this.get(id);
     this.sync(r);
     const wanted = itemIds?.length
       ? itemIds.map((i) => this.find(r, i))
       : this.items(r).filter(({ item }) => neededItems(r.plan!).includes(item));
-    const todo = wanted.filter(({ item }) => !item.removed && !item.asset_ids.length && !this.isRunning(item));
+    const files = new Map(wanted.map(({ item }) => [item.id, this.files(item)]));
+    const lost = (item: PlanItem) => !!itemIds?.length && openerMissing(item, files.get(item.id)!);
+    const todo = wanted.filter(({ item }) => !item.removed && (!item.asset_ids.length || lost(item)) && !this.isRunning(item));
     const inputs = todo.map(({ item, place }) => itemRequest(item, place, r.setting));
     if (budgetCap > 0) {
-      const total = inputs.reduce((s, i) => s + this.gen.preview(i).estimated_credits, 0);
-      const b = this.gen.preview({ kind: "fx", description: "budget" }).budget;
+      const ctx = this.gen.context();
+      const total = inputs.reduce((s, i, k) => s + this.gen.preview(i, undefined, lost(todo[k].item) ? { only: "opener" } : {}, ctx).estimated_credits, 0);
+      const b = ctx.budget;
       const left = budgetCap - b.spent - b.reserved;
       if (total > left) throw new BudgetError(total, left);
     }
     todo.forEach(({ item }, k) => {
-      const sub = this.gen.submit(inputs[k]);
+      const sub = this.gen.submit(inputs[k], undefined, lost(item) ? { only: "opener", family_id: files.get(item.id)!.find((a) => a.family_id)?.family_id } : {});
       item.request_group = sub.group_id;
       if (item.status === "on_demand") item.status = "generate";
     });
     this.save(r);
-    return this.view(id);
   }
 
   /** Cancels everything of this adventure still waiting in the queue; returns how many takes. */
@@ -575,9 +598,15 @@ export class AdventureService {
   /**
    * One more take for an item that already has assets. It is made from the line as it is now
    * (description, mood or category, today's music length), not from the request that made the
-   * first takes. Refused while a take of the line is still being made, so a second click cannot buy a second take.
+   * first takes. Refused while a take of the line is still being made, so a second click cannot buy a second take;
+   * asked again with the same request key, it is the same take.
    */
-  anotherTake(id: string, itemId: string): AdventureView {
+  anotherTake(id: string, itemId: string, key?: string): AdventureView {
+    this.db.once(key, `take:${id}/${itemId}`, () => (this.orderTake(id, itemId), id));
+    return this.view(id);
+  }
+
+  private orderTake(id: string, itemId: string) {
     const r = this.get(id);
     const { item, place } = this.find(r, itemId);
     if (item.manual) throw new Conflict("This line holds music added by hand: there is nothing to generate another take from.");
@@ -585,14 +614,17 @@ export class AdventureService {
     if (this.isRunning(item)) throw new Conflict("A take of this line is already being made. Wait for it before asking for another.");
     // Numbered after the takes the line has and in their family: a request of its own would be
     // "take 1" again, with the first take's title and without the prompt line that makes takes differ.
-    const have = item.asset_ids.map((a) => this.db.asset(a)).filter((a): a is Asset => !!a);
+    const have = this.files(item);
     const sub = this.gen.submit({ ...itemRequest(item, place, r.setting), takes: 1, policy: "generate" }, undefined, {
-      withoutOpener: true, firstTake: have.filter((a) => a.role !== "opener").length, family_id: have.find((a) => a.family_id)?.family_id,
+      only: "no-opener", firstTake: have.filter((a) => a.role !== "opener").length, family_id: have.find((a) => a.family_id)?.family_id,
     });
     item.request_group = sub.group_id;
     if (item.status === "library") item.status = "generate";
     this.save(r);
-    return this.view(id);
+  }
+
+  private files(item: PlanItem): Asset[] {
+    return item.asset_ids.map((a) => this.db.asset(a)).filter((a): a is Asset => !!a);
   }
 
   private isRunning(item: PlanItem) {
@@ -617,26 +649,17 @@ export class AdventureService {
     const r = this.get(id);
     if (this.sync(r)) this.save(r);
     const extras: Record<string, ItemExtra> = {};
+    // Read once for all lines, and only if a line needs it: this answer is asked for while things are made.
+    let ctx: MatchContext | undefined;
     for (const { item, place } of this.items(r)) {
       if (item.removed) continue;
-      const assets = item.asset_ids.map((a) => this.db.asset(a)).filter((a): a is Asset => !!a);
-      let progress: ItemProgress | undefined;
-      if (item.request_group) {
-        const reqs = this.gen.group(item.request_group);
-        const jobs = reqs.flatMap((q) => q.jobs);
-        const failed = reqs.find((q) => q.status === "failed");
-        const running = reqs.some((q) => !DONE.has(q.status));
-        const lost = jobs.filter((j) => j.status === "failed");
-        progress = {
-          state: running ? (jobs.some((j) => j.status === "running") ? "generating" : "queued") : failed && !assets.length ? "failed" : "ready",
-          done: jobs.filter((j) => j.status === "done").length,
-          total: jobs.length,
-          error: failed?.error ?? jobs.find((j) => j.error)?.error,
-          cancelled: (lost.length > 0 && lost.every((j) => j.error === CANCELLED)) || undefined,
-        };
-      }
-      const credits = assets.length ? 0 : this.gen.preview(itemRequest(item, place, r.setting)).estimated_credits;
-      extras[item.id] = { credits, take_credits: item.manual ? 0 : this.gen.takeCredits(itemRequest(item, place, r.setting)), progress, assets };
+      const assets = this.files(item);
+      const input = itemRequest(item, place, r.setting);
+      const credits = assets.length ? 0 : this.gen.preview(input, undefined, {}, (ctx ??= this.gen.context())).estimated_credits;
+      extras[item.id] = {
+        credits, take_credits: item.manual ? 0 : this.gen.takeCredits(input), progress: this.progressOf(item, !!assets.length), assets,
+        ...(openerMissing(item, assets) ? { opener_credits: this.gen.openerCredits(input) } : {}),
+      };
     }
     const { previous_plan: other, ...rest } = r;
     const cost = r.source.kind === "hand" ? undefined : this.planner?.estimate?.(r.source.chars, r.plan ?? undefined);
@@ -646,11 +669,49 @@ export class AdventureService {
       ...(other && r.plan ? { other_plan: otherPlan(other, r.plan) } : {}),
     };
   }
+
+  /**
+   * What changes while a plan is made or generated, without the text, the plan and the files: small
+   * enough to be asked for every second. `files` counts a line's files; when it or a state changes,
+   * the whole view has news.
+   */
+  progress(id: string): { planning: AdventureRecord["planning"]; items: Record<string, ItemProgress & { files: number }> } {
+    const r = this.get(id);
+    if (this.sync(r)) this.save(r);
+    const items: Record<string, ItemProgress & { files: number }> = {};
+    for (const { item } of this.items(r)) {
+      if (item.removed) continue;
+      const p = this.progressOf(item, !!item.asset_ids.length);
+      if (p) items[item.id] = { ...p, files: item.asset_ids.length };
+    }
+    return { planning: r.planning, items };
+  }
+
+  /** How the line's last order stands. */
+  private progressOf(item: PlanItem, hasFiles: boolean): ItemProgress | undefined {
+    if (!item.request_group) return undefined;
+    const reqs = this.gen.group(item.request_group);
+    const jobs = reqs.flatMap((q) => q.jobs);
+    const failed = reqs.find((q) => q.status === "failed");
+    const running = reqs.some((q) => !DONE.has(q.status));
+    const lost = jobs.filter((j) => j.status === "failed");
+    return {
+      state: running ? (jobs.some((j) => j.status === "running" || j.status === "storing") ? "generating" : "queued") : failed && !hasFiles ? "failed" : "ready",
+      done: jobs.filter((j) => j.status === "done").length,
+      total: jobs.length,
+      error: failed?.error ?? jobs.find((j) => j.error)?.error,
+      cancelled: (lost.length > 0 && lost.every((j) => j.error === CANCELLED)) || undefined,
+    };
+  }
 }
 
 function otherPlan(other: AdventurePlan, plan: AdventurePlan): NonNullable<AdventureView["other_plan"]> {
   const newer = other.planner.at > plan.planner.at;
   return { at: other.planner.at, model: other.planner.model, newer, changes: newer ? planChanges(plan, other) : planChanges(other, plan) };
 }
+
+/** Fight music with its long takes but without the opener that starts it: the opener's take failed. */
+const openerMissing = (item: PlanItem, files: Asset[]) =>
+  item.layer === "music" && item.state === "fight" && !item.manual && files.some((a) => a.role === "bed") && !files.some((a) => a.role === "opener");
 
 export type { AdventurePlan };

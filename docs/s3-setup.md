@@ -1,9 +1,10 @@
 # Storing the library in AWS S3
 
 Generated audio is worth keeping: every reuse saves credits. With `STORAGE=s3` the library server writes every new
-file to a private S3 bucket in Frankfurt (`eu-central-1`). After every change it also copies its index (the SQLite
-file with titles, tags, prompts, ratings) into that bucket as `backups/moodforge-latest.sqlite`, plus one copy per day.
-A machine without a local index (the VPS later, or a new laptop) restores it from there on first start.
+file to a private S3 bucket in Frankfurt (`eu-central-1`). A minute after a change, and at least once a day, it also
+copies its index (the SQLite file with titles, tags, prompts, ratings) into that bucket as
+`backups/moodforge-latest.sqlite`, plus one copy per day. A machine without a local index (the VPS later, or a new
+laptop) restores it from there on first start: see [Restoring the index](#restoring-the-index).
 
 The browser never talks to S3 directly. It downloads through the server with short-lived signed links, so the bucket
 stays private and needs no CORS rules.
@@ -19,7 +20,7 @@ stays private and needs no CORS rules.
 
 ## 2. Create a key that can only read and add files (about 5 minutes)
 
-The server needs to list, read and write in this one bucket, nothing else. It never deletes, so the key gets no
+The server needs to list, read and write in this one bucket, nothing else. It never has to delete, so the key gets no
 delete right: a leaked key or a bug cannot destroy the library.
 
 1. Open **IAM**, then **Policies**, then **Create policy**. Switch to **JSON** and paste, replacing
@@ -81,8 +82,66 @@ copies stay; delete `apps/server/data/objects` yourself once you are satisfied.
 Keep `apps/server/data/` (index and signing key) on the laptop: the server works from the local index and only
 restores from the bucket when it has none.
 
+## One bucket, one library
+
+Two servers with the same bucket and prefix are two copies of one library, and only one of them can be right. Give a
+test server a prefix of its own (`S3_PREFIX=test/`), or let it use `STORAGE=local`.
+
+Every index has an installation id, and `backups/moodforge-latest.json` names the installation that writes the shared
+copy. Another server never overwrites it: it keeps its copies in `backups/<its id>/` and says so in Settings, in its log
+and with `backup_late` in `GET /api/health`. If that server is the right one, run on it:
+
+```sh
+npm run backup -w @moodforge/server -- --take-over
+```
+
+The first backup after updating from a version without ids claims the shared copy only if the server knows every file
+and adventure in it. Daily copies from before (`backups/moodforge-<day>.sqlite`) stay where they are and can be restored.
+
+## Restoring the index
+
+**To a new machine.** Start the server there with the same `.env`: without an index it takes the latest copy; should
+that be damaged, the newest daily one that is sound. If it cannot reach the storage it stops instead of starting empty.
+
+**To an earlier day, or over a damaged index.** Stop the server, then:
+
+```sh
+npm run restore -w @moodforge/server -- --list             # which copies there are
+npm run restore -w @moodforge/server -- --day=2026-12-24   # without --day: the latest
+npm run server
+```
+
+The copy is checked before it is used. The index that was there is moved aside
+(`moodforge.sqlite.before-restore-<time>`), not deleted; to go back, stop the server and give it its old name, together
+with the files ending in `-wal` and `-shm` if there are any. In a container: stop the service, then run
+`npm run restore -- --day=…` in a one-off container with the same volume and settings.
+
+What to know afterwards:
+
+- **The restored server is a new installation and takes the shared backup over.** This is how the library moves, say
+  from the laptop to the VPS. Stop the server it came from. If it still runs, it finds out with its next backup, leaves
+  the shared copy alone and reports it.
+- **Takes that waited in the queue are not made on their own**: they may have been made after the copy. They show as
+  failed with that reason; look in the library, and generate again what is missing.
+- Audio files made after the copy are still in the bucket but not in the index.
+
+**Practise it once**, and again after bigger changes. A drill puts a copy in the folder `drill/` of the data folder,
+touches nothing else and is never backed up:
+
+1. `npm run restore -w @moodforge/server -- --drill` says how many files and adventures the copy holds. Compare with
+   the library.
+2. Start a second server on it with the command it prints, open it and play a few sounds. Do not generate there.
+3. Stop it and delete the folder.
+
+## Stopping and updating
+
+When it stops, the server cuts off open calls, stores what is finished and backs up the index. That takes up to
+12 seconds, Docker kills after ten: set `stop_grace_period: 30s` for the service. Nothing is lost if it is killed all the
+same: the next start stores and backs up what is left.
+
 ## Cleaning up
 
-The key cannot delete. Remove test objects (`check/`) or old daily index copies in the S3 console if they bother you.
+The key cannot delete. Remove test objects (`check/`), old daily index copies or `unsaved/` (takes a full disk could not
+hold; they are in the library after the next start) in the S3 console if they bother you.
 Storage for a library of a few GB costs cents per month (see the S3 pricing page for Frankfurt); downloads to the
 laptop count as data transfer out.
