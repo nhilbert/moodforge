@@ -7,9 +7,12 @@ import type { AdventureSetting } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import { Problem } from "./Problem";
 import type { Setup } from "../store/db";
+import { mb } from "../store/errors";
+import { EMPTY, setupStore } from "../store/setupStore";
+import { dropOldTones, freeUnused, unusedHere } from "../store/space";
 import type { Leave } from "./types";
 import { buildDemo } from "../store/demo";
-import { ApiError, health, serverUrl, tagMusicMoods, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
+import { ApiError, checkServer, health, serverUrl, tagMusicMoods, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
 import { ask } from "./Confirm";
 import { DraftInput, DraftTextarea } from "./Draft";
 import { Fragment } from "preact";
@@ -17,10 +20,10 @@ import { FADE_DEFAULTS, FADE_RANGE, type LiveController } from "../live/controll
 
 interface Props {
   lib: Library;
-  save: (s: Setup) => Promise<void>;
+  setup: Setup;
   persisted: boolean | null;
-  /** Re-check the server after the address or token changed. */
-  onServer: (h: Health | null) => void;
+  /** Ends a running sync before everything here is deleted. */
+  stopSync: () => void;
   /** The live screen's controller: playback settings of this browser (crossfades). */
   ctrl: LiveController;
   /** Sends the scenes on the live screen to the server before others replace them; false when the GM keeps them. */
@@ -28,11 +31,10 @@ interface Props {
 }
 
 const fmt = (n: number) => n.toLocaleString("en-US");
-const mb = (b: number) => `${(b / 1024 / 1024).toFixed(b > 100 * 1024 * 1024 ? 0 : 1)} MB`;
 
 type Conn = { state: "idle" | "checking" | "ok" | "offline" | "auth" | "error"; h?: Health; msg?: string };
 
-export function SettingsScreen({ lib, save, persisted, onServer, ctrl, leave }: Props) {
+export function SettingsScreen({ lib, setup, persisted, stopSync, ctrl, leave }: Props) {
   const [url, setUrl] = useState(serverUrl());
   const [tok, setTok] = useState(token());
   const [showTok, setShowTok] = useState(false);
@@ -43,6 +45,7 @@ export function SettingsScreen({ lib, save, persisted, onServer, ctrl, leave }: 
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [estimate, setEstimate] = useState<{ usage?: number; quota?: number } | null>(null);
+  const [freed, setFreed] = useState<string | null>(null);
   const [, force] = useState(0);
   useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
 
@@ -50,7 +53,7 @@ export function SettingsScreen({ lib, save, persisted, onServer, ctrl, leave }: 
     setConn({ state: "checking" });
     setErr(null);
     const h = await health();
-    onServer(h);
+    void checkServer(); // the state in the top bar
     if (!h) {
       setCfg(null);
       setConn({ state: "offline", msg: url ? `Nothing answers at ${url}.` : "Nothing answers at this page's address." });
@@ -69,8 +72,9 @@ export function SettingsScreen({ lib, save, persisted, onServer, ctrl, leave }: 
   };
   useEffect(() => {
     void check();
-    void navigator.storage?.estimate?.().then(setEstimate).catch(() => undefined);
   }, []);
+  // Asked again when files came or went.
+  useEffect(() => { void navigator.storage?.estimate?.().then(setEstimate).catch(() => undefined); }, [lib.size, setup, freed]);
 
   const applyServer = () => { setServerUrl(url); setToken(tok); void check(); };
   const run = async (f: () => Promise<void>) => { setErr(null); try { await f(); } catch (e) { setErr(e); } };
@@ -83,20 +87,37 @@ export function SettingsScreen({ lib, save, persisted, onServer, ctrl, leave }: 
   });
   const saveDefaults = (p: Partial<AdventureSetting>) => run(async () => setCfg(await api.update({ defaults: p })));
 
-  const demo = async () => {
+  const demo = () => run(async () => {
     if (!(await leave("the test-tone demo", setBusy))) return;
     setBusy("Rendering test tones… 0%");
     try {
       const d = await buildDemo(lib, (done, total) => setBusy(`Rendering test tones… ${Math.round((100 * done) / total)}%`));
-      await save(d);
+      await setupStore.replace(d);
+      if (ctrl.t.started) ctrl.stopNow(); // what plays may be the tones of an earlier demo
+      await dropOldTones(lib, d.scenes);
     } finally { setBusy(null); }
-  };
-  const clear = async () => {
+  });
+  const unused = unusedHere(lib, setup.scenes);
+  const free = () => run(async () => {
+    if (!(await ask({
+      title: `Free ${mb(unused.bytes)}?`,
+      body: [`${unused.files.length} sound file${unused.files.length === 1 ? "" : "s"} that the scenes open now do not use ${unused.files.length === 1 ? "is" : "are"} removed from this device. The server library keeps them, and they are fetched again when they are needed.`, "Before a session without network, open its adventure first and wait until its sounds are here."],
+      ok: "Free the space",
+    }))) return;
+    setFreed(null);
+    setBusy("Freeing space…");
+    try {
+      const r = await freeUnused(lib, setup.scenes);
+      setFreed(`${mb(r.bytes)} freed.${r.kept ? ` ${r.kept} file${r.kept === 1 ? "" : "s"} stayed: the server library has no copy.` : ""}`);
+    } finally { setBusy(null); }
+  });
+  const clear = () => run(async () => {
     if (!(await ask({ title: "Delete everything stored in this browser?", body: ["All scenes and all sound files in this browser are removed. The library on the server is not touched.", "This cannot be undone."], ok: "Delete all", danger: true }))) return;
     ctrl.stopNow(); // nothing keeps sounding from files that are about to be deleted
+    stopSync();
     await lib.clear();
-    await save({ id: "current", name: "My adventure", scenes: [] });
-  };
+    await setupStore.replace(EMPTY);
+  });
 
   const s = cfg?.server;
   const d = cfg?.defaults;
@@ -277,6 +298,11 @@ export function SettingsScreen({ lib, save, persisted, onServer, ctrl, leave }: 
         <dl class="form status">
           <dt>Stored here</dt>
           <dd>{lib.size} sound files{estimate?.usage !== undefined ? ` · ${mb(estimate.usage)} used` : ""}{estimate?.quota ? ` of ${mb(estimate.quota)} available` : ""}</dd>
+          {unused.bytes > 0 && (<>
+            <dt>Not needed now</dt>
+            <dd class="inl"><button class="btn" onClick={() => void free()} disabled={!!busy}>Free {mb(unused.bytes)}</button><span class="hint">Files the scenes open now do not use. The server library keeps them.</span></dd>
+          </>)}
+          {freed && <><dt /><dd><span class="hint" role="status">{freed}</span></dd></>}
           <dt>Kept safe</dt>
           <dd><Dot ok={!!persisted} warn={!persisted} />{persisted === null ? "unknown" : persisted ? "yes, the browser will not delete these files on its own" : "no: the browser may delete files when the disk runs low. Bookmarking or installing the app usually helps."}</dd>
           <dt>Test material</dt>

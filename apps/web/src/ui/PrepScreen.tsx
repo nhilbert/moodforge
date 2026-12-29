@@ -9,21 +9,20 @@ import {
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
-import * as db from "../store/db";
+import { setupStore } from "../store/setupStore";
+import { playBlob } from "./playBlob";
 import type { Leave, NavSlot } from "./types";
 import { Problem } from "./Problem";
 import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health } from "../store/server";
 import { ask } from "./Confirm";
 import { DraftInput, DraftTextarea } from "./Draft";
 import { EditableTitle } from "./EditableTitle";
-import { mutateStored } from "./ScenesScreen";
 import { planMusic } from "../store/planMusic";
 import { nameTracksAfterPlan } from "../store/planNames";
 
 interface Props {
   lib: Library;
   setup: Setup;
-  save: (s: Setup) => Promise<void>;
   /** Opens the live screen, optionally at a scene (a place id). */
   onLive: (sceneId?: string) => void;
   onManual: () => void;
@@ -49,7 +48,7 @@ const DEFAULTS = "defaults";
 type Pill = "lib" | "gen" | "dem" | "run" | "rdy" | "fail";
 const PILL: Record<Pill, string> = { lib: "From library", gen: "To generate", dem: "On demand", run: "Generating…", rdy: "Ready", fail: "Failed" };
 
-export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, leave }: Props) {
+export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }: Props) {
   const [srv, setSrv] = useState<Health | null | undefined>(undefined);
   const [list, setList] = useState<AdventureSummary[]>([]);
   const [adv, setAdv] = useState<AdventureView | null>(null);
@@ -189,7 +188,7 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
   const rename = (name: string) => adv && act(null, async () => {
     const a = await api.update(adv.id, { name });
     setList((l) => l.map((x) => (x.id === a.id ? { ...x, name: a.name } : x)));
-    if (setup.adventure_id === a.id) await mutateStored(setup, save, (s) => { if (s.adventure_id === a.id) { s.name = a.name; delete s.name_unsent; } });
+    if (setup.adventure_id === a.id) await setupStore.update((s) => { if (s.adventure_id !== a.id) return false; s.name = a.name; delete s.name_unsent; });
     return a;
   });
   // A sync brought the name another device gave the adventure on screen (or sent the one given here).
@@ -305,9 +304,9 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
       // 1. This browser's scenes of this adventure, in step with the other devices. A browser that
       //    has none yet gets them here, with everything that was changed by hand elsewhere.
       setBusy("Getting the scenes in step with your other devices…");
-      if (other) await save({ id: "current", name: adv.name, scenes: [], adventure_id: adv.id });
+      if (other) await setupStore.replace({ id: "current", name: adv.name, scenes: [], adventure_id: adv.id });
       await syncNow();
-      let here = (await db.setup.get()) ?? { id: "current" as const, name: adv.name, scenes: [], adventure_id: adv.id };
+      const here = (await setupStore.get()) ?? { id: "current" as const, name: adv.name, scenes: [], adventure_id: adv.id };
 
       // The sync may have told the server of scenes that were removed: their places are out of the
       // plan, so it is asked for again. Without an answer nothing new is added, else a scene removed
@@ -347,13 +346,20 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
       };
       // Files still named after their prompt take the name of their plan line (store/planNames.ts).
       try { await nameTracksAfterPlan(lib, fresh, cur.extras, local); } catch { /* the old names stay */ }
-      here = (await db.setup.get()) ?? here;
-      const mine = here.adventure_id === adv.id ? here.scenes : [];
       const built = buildScenes(fresh, local);
-      const scenes = mergeBuiltScenes(mine, current || !mine.length ? built : built.filter((b) => mine.some((s) => s.id === b.id)));
-      opened = new Set(scenes.map((s) => s.id));
-      // The name stays what the sync above left here (the server's, or one typed here that is still to be sent).
-      await save(here.adventure_id === adv.id ? { ...here, scenes } : { id: "current", name: cur.name, scenes, adventure_id: adv.id });
+      await setupStore.update((s) => {
+        const ours = s.adventure_id === adv.id;
+        const mine = ours ? s.scenes : [];
+        const scenes = mergeBuiltScenes(mine, current || !mine.length ? built : built.filter((b) => mine.some((x) => x.id === b.id)));
+        opened = new Set(scenes.map((x) => x.id));
+        // The name stays what the sync above left here (the server's, or one typed here that is still to be sent).
+        if (ours) { s.scenes = scenes; return; }
+        for (const k of ["by_hand", "name_unsent", "emptied_by_gm"] as const) delete s[k];
+        Object.assign(s, { name: cur.name, scenes, adventure_id: adv.id });
+      });
+    } catch (e) {
+      setErr(e, () => void openLive());
+      return; // stay here: the live screen would show other scenes
     } finally { setBusy(null); }
     // Start at the place on screen if it is ready, else at the first ready place.
     const ready = (p: PlanPlace) => { const s = scopeItems(p); return s.length > 0 && s.every(isLocal); };
@@ -368,12 +374,14 @@ export function PrepScreen({ lib, setup, save, onLive, onManual, nav, syncNow, l
     if (!pick) return;
     audio.current?.pause();
     const local = pick.sha256 ? localBySha.get(pick.sha256) : undefined;
-    let src: string;
-    if (local) { const b = await lib.blob(local.id); if (!b) return; src = URL.createObjectURL(b); }
-    else src = await assetUrl(pick.id);
-    const el = new Audio(src);
+    let el: HTMLAudioElement;
+    if (local) {
+      const b = await lib.blob(local.id);
+      if (!b) throw new Error(lib.why(local.id)?.text ?? `“${local.title}” is missing from this browser's storage.`);
+      el = playBlob(b);
+    } else el = new Audio(await assetUrl(pick.id));
     audio.current = el;
-    void el.play();
+    await el.play();
     toast(`▶ ${i.label}${x.length > 1 ? ` (take ${x.indexOf(pick) + 1} of ${x.length})` : ""}`);
   };
   const stop = () => { audio.current?.pause(); audio.current = null; };

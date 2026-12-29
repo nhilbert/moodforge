@@ -86,7 +86,10 @@ flowchart LR
   files named by content hash, a save names the version it builds on and is refused with 409 when another device saved
   in between; the last 20 versions are kept and can be brought back). A sync (`apps/web/src/store/sceneSync.ts`) merges three-way against what browser and server last agreed
   on (`packages/domain/src/sync.ts`): what one side changed is taken from it; where both changed the same part, added
-  items stay from both and single values take this device's; with no common base nothing is deleted. Files a browser
+  items stay from both and single values take this device's; with no common base nothing is deleted. A file this browser
+  has no entry for is never sent as a deletion. Own files go to the server beside the sync, not in it (2026-12-29): the
+  scenes are sent without the ones the server lacks (`store/portable.ts`), keep them here, and name them with the sync
+  after the upload; one that cannot be sent is shown with ways out and holds up nothing else. Files a browser
   lacks are listed at once (`Asset.remote`) and fetched in the background or the moment they are needed. It runs after
   every change, when the app comes to the front, and once a minute. "Open live screen" no longer rebuilds scenes that
   exist: it syncs, then adds only what is new in the plan (`mergeBuiltScenes`, `Scene.plan_seen`). A scene
@@ -99,6 +102,13 @@ flowchart LR
   rename goes to the server at once; made without a connection it is marked in the stored setup (`Setup.name_unsent`)
   and the next sync sends it before it takes the server's name. A name that only differs from the server's is never
   sent: it may be the old one on a device that has not synced since another renamed.
+- **One writer** (2026-12-29): the stored scenes are changed only through `apps/web/src/store/setupStore.ts`, which reads,
+  changes and writes in one IndexedDB transaction and tells every listener, other tabs too (`store/tabs.ts`). Of several
+  tabs one syncs at a time (Web Locks). A new database version gets its own step in `migrate` (`store/db.ts`).
+- **Downloads** (`store/transfer.ts`): one function for all, ended when nothing arrives for 20 s, checked by content hash.
+  The reason of a failure (offline, full, not found, damaged, sign-in) is kept per file and shown.
+- **Orders that cost credits** carry a `request_key` per click (`store/server.ts`). Without an answer the key is kept for
+  an hour and sent again with the same order, so the server can tell the repeat.
 - **Prepare session**: downloads the SessionManifest's files via presigned URLs and shows "42/42 files local".
   Precache, not runtime cache, because media byte-range requests bypass runtime caching (foundations report
   section 9).
@@ -270,12 +280,15 @@ flowchart LR
 
 | Situation | Behaviour |
 | --- | --- |
-| No network at the table | Live play works from local files. Generation, proposals and sync wait. Slots reuse least recently played candidates |
-| Prepared file missing (evicted) | Session screen shows red count before start; "Prepare session" again. If `persist()` is denied or eviction happens in practice, wrap the same app in Tauri (foundations report section 9) |
+| No network at the table | The app starts from its kept copy (`sw.js`), also when a gateway answers 5xx or nothing comes for 3 s; a sign-in goes through. Live play works from local files. Generation, proposals and sync wait. Slots reuse least recently played candidates |
+| Prepared file missing (evicted) | Above "Start session" stands how many sounds are on the device, with a button that fetches the others. The sync also fetches them again. If `persist()` is denied or eviction happens in practice, wrap the same app in Tauri (foundations report section 9) |
 | Generation fails or is slow | Pad or slot stays "pending" with retry; play continues with what exists |
 | Storage, database or disk of the server fails | No new paid calls; finished takes stay in `DATA_DIR/spool` and are stored once it works again; the library stays readable |
 | Budget cap reached | Generation buttons disabled with a note; library-only play continues |
 | Backend down | Same as no network |
+| Sign-in expired, wrong token | States of their own in the top bar; changes wait in the browser |
+| Browser storage full | Said as such; no download is tried again until there is room. Settings can free what the open scenes do not use |
+| Stored data cannot be opened, a screen fails to draw | A page that says so, with ways out; what plays goes on and Silence stays within reach |
 
 ## Extension: adventure guidance
 

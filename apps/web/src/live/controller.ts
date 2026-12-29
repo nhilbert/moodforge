@@ -9,6 +9,7 @@ import {
 } from "@moodforge/domain";
 import { AudioEngine, type AssetSource, type Part } from "../audio/engine";
 import * as db from "../store/db";
+import { setupStore } from "../store/setupStore";
 import type { Library } from "../store/library";
 
 export interface LiveState {
@@ -211,6 +212,21 @@ export class LiveController {
   get engineRef() { return this.engine; }
   scene(id = this.s.sceneId) { return this.scenes.find((s) => s.id === id) ?? null; }
   get current() { return this.scene(); }
+
+  /** Saves of its own that are still on their way: until they are through, the scenes here are ahead of the stored ones. */
+  private saving = 0;
+  private stored: Scene[] | null = null;
+  /** The stored scenes changed (a screen, a sync, another tab, or this controller): plays on with them. */
+  takeScenes(scenes: Scene[]) {
+    this.stored = scenes;
+    if (!this.saving) this.takeStored();
+  }
+  private takeStored() {
+    const s = this.stored;
+    this.stored = null;
+    // A copy: changes made here show at once and are stored by `saveScene`, never through a shared object.
+    if (s) this.setScenes(structuredClone(s));
+  }
 
   setScenes(scenes: Scene[]) {
     this.scenes = scenes;
@@ -684,9 +700,8 @@ export class LiveController {
     if (sc) {
       const put = (x: Scene) => { const slot = x.slots.find((y) => y.state === st); if (slot && !slot.aside?.includes(id)) slot.aside = [...(slot.aside ?? []), id]; };
       put(sc);
-      await this.saveScene(sc.id, put);
+      if (await this.saveScene(sc.id, put)) this.toast("Not in this scene again. The playlist brings it back.");
     }
-    this.toast("Not in this scene again. The playlist brings it back.");
     await this.skip(true);
   }
 
@@ -701,8 +716,7 @@ export class LiveController {
     const put = (x: Scene) => { const slot = x.slots.find((y) => y.state === st); if (slot?.aside) slot.aside = slot.aside.filter((y) => y !== assetId); };
     put(sc);
     if (this.s.rated[assetId] === -1) delete this.s.rated[assetId];
-    await this.saveScene(sc.id, put);
-    this.toast(`${this.lib.get(assetId)?.title ?? "The track"} plays here again`);
+    if (await this.saveScene(sc.id, put)) this.toast(`${this.lib.get(assetId)?.title ?? "The track"} plays here again`);
   }
 
   // ---- ambience
@@ -769,11 +783,11 @@ export class LiveController {
         return;
       }
       scape.elements = [...scape.elements, part];
-      await this.saveScene(owner.id, (s) => {
+      const saved = await this.saveScene(owner.id, (s) => {
         const sp = s.soundscapes.find((x) => x.id === scape.id) ?? s.soundscapes[0];
         if (sp && !sp.elements.some((e) => e.id === part.id)) sp.elements.push(part);
       });
-      this.toast(`${part.label} added to ${owner.name}; it plays there`);
+      if (saved) this.toast(`${part.label} added to ${owner.name}; it plays there`);
       this.changed();
       return;
     }
@@ -795,23 +809,23 @@ export class LiveController {
     else await this.engine?.setElement(running?.id ?? "", part, true);
   }
 
-  /** Called after the controller saved the scene setup itself (a pad assignment); the app reloads its copy. */
-  onSetupSaved: (() => void) | null = null;
-
   /**
    * The scene's sounds are an ordered list: positions 1 to 8 are the keys 1 to 8, the rest are
    * played by click. Every change renumbers the list and saves it with the scene, so it is there
    * next session too.
    */
-  private async editPads(change: (pads: FxPad[]) => FxPad[], sc = this.current) {
-    if (!sc) return;
-    const sorted = [...sc.pads].sort((a, b) => a.key - b.key);
-    const next = change(sorted).map((p, i) => ({ ...p, key: i + 1 }));
-    // Empty places after the eighth hold no key and no sound: drop them.
-    while (next.length > PAD_KEYS && !next[next.length - 1].asset_id) next.pop();
-    sc.pads = next;
-    await this.saveScene(sc.id, (s) => { s.pads = next; });
+  private async editPads(change: (pads: FxPad[]) => FxPad[], sc = this.current): Promise<boolean> {
+    if (!sc) return false;
+    const put = (s: Scene) => {
+      const next = change([...s.pads].sort((a, b) => a.key - b.key)).map((p, i) => ({ ...p, key: i + 1 }));
+      // Empty places after the eighth hold no key and no sound: drop them.
+      while (next.length > PAD_KEYS && !next[next.length - 1].asset_id) next.pop();
+      s.pads = next;
+    };
+    put(sc);
+    const ok = await this.saveScene(sc.id, put);
     this.changed();
+    return ok;
   }
 
   /**
@@ -826,7 +840,7 @@ export class LiveController {
     const already = sc.pads.find((p) => p.asset_id === assetId);
     if (already && already.key !== at) return 0;
     let pos = 0;
-    await this.editPads((pads) => {
+    const saved = await this.editPads((pads) => {
       const pad: FxPad = { key: 0, label, asset_id: assetId };
       const free = pads.findIndex((p, i) => i < PAD_KEYS && !p.asset_id);
       const i = at ? at - 1 : free;
@@ -834,6 +848,7 @@ export class LiveController {
       pos = (i >= 0 && i < pads.length ? i : pads.length - 1) + 1;
       return pads;
     }, sc);
+    if (!saved) return pos;
     if (elsewhere) { this.toast(`${label} added to the sounds of ${sc.name}`); return pos; }
     this.preloadPads(sc);
     this.toast(pos <= PAD_KEYS ? `${label} on key ${pos}` : `${label} added (no key: click to play)`);
@@ -876,8 +891,7 @@ export class LiveController {
     const wasShuffle = slot.mode !== "sequence";
     const put = (s: Scene) => { const x = s.slots.find((y) => y.state === st); if (x) { x.pins = [...pins]; x.mode = "sequence"; } };
     put(sc);
-    await this.saveScene(sc.id, put);
-    if (wasShuffle) this.toast("The playlist now plays in this order");
+    if ((await this.saveScene(sc.id, put)) && wasShuffle) this.toast("The playlist now plays in this order");
     this.changed();
     return st;
   }
@@ -898,12 +912,19 @@ export class LiveController {
     return next;
   }
 
-  /** Changes one scene in the saved setup the same way as in memory, then lets the app reload it. */
-  private async saveScene(sceneId: string, change: (s: Scene) => void) {
-    const saved = await db.setup.get();
-    const s = saved?.scenes.find((x) => x.id === sceneId);
-    if (saved && s) { change(s); await db.setup.put(saved); }
-    this.onSetupSaved?.();
+  /** Changes one scene in the stored scenes the same way as in memory. False (and a word to the GM) when it could not be stored. */
+  private async saveScene(sceneId: string, change: (s: Scene) => void): Promise<boolean> {
+    this.saving++;
+    try {
+      await setupStore.update((x) => { const s = x.scenes.find((y) => y.id === sceneId); if (!s) return false; change(s); });
+      return true;
+    } catch (e) {
+      this.toast(`Not saved, it holds until the app is reloaded: ${(e as Error).message}`);
+      return false;
+    } finally {
+      this.saving--;
+      if (!this.saving) this.takeStored();
+    }
   }
 
   /** Crossfade length in seconds; tracks fade 8 s by default (was 4), state changes 2 s. */
@@ -941,9 +962,9 @@ export class LiveController {
       if (!slot.pins.includes(assetId)) slot.pins = [...slot.pins, assetId];
     };
     put(sc);
-    await this.saveScene(sc.id, put);
+    const saved = await this.saveScene(sc.id, put);
     if (sc.id !== this.s.sceneId || state !== this.s.state) {
-      this.toast(`New take added to ${sc.name} · ${state}; it plays when that comes up`);
+      if (saved) this.toast(`New take added to ${sc.name} · ${state}; it plays when that comes up`);
       this.changed();
       return;
     }

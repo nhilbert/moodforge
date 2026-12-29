@@ -13,6 +13,7 @@ import { PlaceBar } from "./PlaceBar";
 import { NewTakeButton } from "./NewTake";
 import { MoodGap } from "./MoodGap";
 import { Playlist } from "./Playlist";
+import { SoundsHere } from "./SoundsHere";
 import { SilenceControl } from "./Silence";
 import { overlayOpen, typingIn } from "./keys";
 import type { NavSlot } from "./types";
@@ -208,6 +209,7 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
         <div class="gate"><div class="box" data-tour="play">
           <h3>{sc.name}</h3>
           <p>The browser plays sound only after a click. Starting fades in the scene's music and ambience.</p>
+          <SoundsHere lib={c.lib} scenes={c.scenes} />
           <button class="big" data-testid="start" onClick={() => void c.start()}>Start session</button>
           {c.sessionChanges && (
             <p class="keys">Ambience parts you switched earlier in this session stay as you left them. <button class="lnk" onClick={() => c.forgetSession()}>New session: as the scenes have it</button></p>

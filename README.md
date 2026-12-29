@@ -82,7 +82,9 @@ them. Dropping 40 files or more asks first.
 
 Scenes of an adventure are kept in step across your devices: what you change on the laptop (music, ambience parts,
 sound keys, names) shows up on the phone and the other way round, merged so that nothing added on either side is lost.
-Files a device does not have yet are fetched in the background or when they are first needed. **Open live screen**
+Files a device does not have yet are fetched in the background or when they are first needed. An own file that cannot be
+sent (over 200 MB, for example) is named, stays on its device and holds up nothing else. **Settings** can free the files
+the open scenes do not use from a device; the server library keeps them. **Open live screen**
 adds what is new in the plan to the scenes and leaves your changes alone.
 
 An adventure can be renamed: the pencil next to its name on the **Adventure** tab, or the **Adventure** field on the
@@ -140,7 +142,7 @@ the button does not show.
   rules out sounds with birds. The best three matches are offered (with ▶ to listen); only a near-certain
   match (score ≥ 0.8) is reused without asking. Every accept, reject and generate is logged (`GET /api/decisions`)
   to calibrate the thresholds later, and an accepted request text becomes an alias of the asset.
-- **Wear-out.** The browser reports which files played in which session (`POST /api/plays`). Music heard in more
+- **Wear-out.** The browser reports which files played in which session (`POST /api/plays`, with the scene sync). Music heard in more
   than four sessions within 120 days counts as half a take, so a fresh take is generated beside it.
 - **Lessons from the sample check.** Fight music becomes one 15 s crescendo opener plus three steady fight takes
   (the live screen plays the opener once, then the takes). Normal music: three takes. Music takes are 240 s by default
