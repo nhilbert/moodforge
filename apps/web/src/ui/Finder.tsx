@@ -15,7 +15,9 @@ import { lengthInText, type AmbienceElement, type Asset, type AssetKind, type Pl
 import { ensureLocal, matchesQuery, serverLibrary, variantSets, wholeLibrary, type VariantSet } from "../store/variants";
 import type { LiveController, Target } from "../live/controller";
 import { adventures as api, download, preview, requestAndFetch, type AdventureView } from "../store/server";
+import { codeOf } from "../store/errors";
 import { ask } from "./Confirm";
+import { message } from "./Problem";
 
 export type FinderKind = "ambience" | "fx";
 
@@ -34,7 +36,8 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
 }) {
   const sc = c.current!;
   const [adv, setAdv] = useState<AdventureView | null>(null);
-  const [offline, setOffline] = useState(false);
+  /** Why the server cannot be asked. */
+  const [offline, setOffline] = useState<string | null>(null);
   const [pending, setPending] = useState<Record<string, string>>({});
   const [q, setQ] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -43,7 +46,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
   useEffect(() => {
     if (!adventureId) return;
     let live = true;
-    api.get(adventureId).then((a) => { if (live) { setAdv(a); setOffline(false); } }, () => { if (live) setOffline(true); });
+    api.get(adventureId).then((a) => { if (live) { setAdv(a); setOffline(null); } }, (e) => { if (live) setOffline(codeOf(e) === "offline" ? "Server not reachable" : message(e).replace(/\.$/, "")); });
     return () => { live = false; };
   }, [adventureId, sc.id]);
 
@@ -107,7 +110,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
     let live = true;
     serverLibrary(kinds).then((l) => { if (live) setServerLib(l); }, () => undefined);
     return () => { live = false; };
-  }, [ql.length >= 2, offline, kind]);
+  }, [ql.length >= 2, !!offline, kind]);
   const found = ql ? wholeLibrary(c.lib, serverLib, kinds).filter((f) => matchesQuery(f.asset, ql) && !(f.local && inUse.has(f.local.id))) : [];
   const hits: VariantSet[] = (kind === "ambience" ? variantSets(found) : found.map((f) => ({ key: f.asset.id, title: f.asset.title, items: [f] })))
     // Names that contain the words come before files that only mention them.
@@ -156,7 +159,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
             <small>{pending[p.key] ?? (p.src === "local" ? p.from : p.stored ? "library" : `~${fmtN(p.credits)} cr`)}</small>
           </button>
         ))}
-        {!proposals.length && <span class="foot">{adventureId && offline ? `Server not reachable: only ${what}s stored here can be added.` : `No ${what} proposals for this place.`}</span>}
+        {!proposals.length && <span class="foot">{adventureId && offline ? `${offline}: only ${what}s stored here can be added.` : `No ${what} proposals for this place.`}</span>}
       </div>
       <div class="srch">
         <input id={inputId} type="search" placeholder={placeholder} value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} autocomplete="off" />
@@ -178,7 +181,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
               {pending.search ? `“${q.trim()}”: ${pending.search}` : <>⌕ Find or generate “{q.trim()}” <span style={{ color: "var(--b-dim)" }}>· asks before it costs credits</span></>}
             </button>
           )}
-          {ql && offline && !hits.length && <div class="none">Nothing stored here, and the server is not reachable.</div>}
+          {ql && offline && !hits.length && <div class="none">Nothing stored here. {offline}.</div>}
         </div>
       </div>
       {err && <p class="foot finder-err">{err}</p>}

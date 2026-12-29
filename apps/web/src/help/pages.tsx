@@ -174,6 +174,7 @@ export const HELP_PAGES: HelpPage[] = [
           <li><U>Add to scene</U> puts it into a scene; music for a chosen state, sounds onto the first free key.</li>
           <li>The cloud icon uploads a file that is only in this browser; the link in the header uploads all of them.</li>
           <li>The bin deletes. With a copy in the server library it can be brought back: <U>Where</U> → <U>deleted (can be restored)</U> → <U>Restore</U>. A file only in this browser is gone for good.</li>
+          <li>The screen icon removes a file <b>from this device only</b>, to free space: the server library keeps it, and it is fetched again when it is needed. It shows for files that the open scenes do not use.</li>
         </ul>
 
         <h3>Adding files</h3>
@@ -395,6 +396,7 @@ export const HELP_PAGES: HelpPage[] = [
         <h3>This browser</h3>
         <ul>
           <li><U>Stored here</U> and <U>Kept safe</U>: how much this browser holds, and whether it may delete files when the disk runs low. Installing the app or bookmarking it usually keeps them safe.</li>
+          <li><U>Free … MB</U>: removes the files the open scenes do not use from this device. The server library keeps them; files it has no copy of stay.</li>
           <li><U>Build test-tone demo</U>: three scenes of synthetic tones to try the live screen. It replaces the scenes on the live screen (it asks first when that loses anything) and stays in this browser.</li>
           <li><U>Delete everything in this browser</U>: scenes and sound files stored here. The server library is not touched.</li>
         </ul>
@@ -414,12 +416,14 @@ export const HELP_PAGES: HelpPage[] = [
           <li>The scenes of an adventure, and scenes built by hand, are kept on the server. A change on one device reaches the others within a minute, or when the app comes to the front.</li>
           <li>Changes on both sides are merged: nothing added on either side is lost.</li>
           <li>Sound files a device does not have yet are fetched in the background, or when they are first played.</li>
+          <li>A sound that cannot be sent (too large, for example) holds up nothing else: a note names it, with <U>Try again</U> and <U>Take it out of the scenes</U>. Until then only this device plays it.</li>
           <li>While the server cannot be reached, changes wait and are sent when it is back; the top bar says so.</li>
           <li>The test-tone demo stays in its browser.</li>
         </ul>
         <h3>Without network</h3>
         <ul>
-          <li>The app itself starts without network once it has been opened, and plays everything stored in this browser.</li>
+          <li>The app itself starts without network once it has been opened, also when the server is down or the network does not answer, and plays everything stored in this browser.</li>
+          <li>Above <U>Start session</U> it says how many of the sounds are on this device, and fetches the others.</li>
           <li>Planning, generating, new takes and online play need the server.</li>
           <li>Before a session at a table without network, open the adventure's <U>Plan</U> step: <U>Ready to play</U> lit means every needed sound is stored.</li>
         </ul>
@@ -451,13 +455,19 @@ export const HELP_PAGES: HelpPage[] = [
         <ul>
           <li><U>Server offline</U> in the top bar: playing goes on; check the address and token in <Go to="settings">Settings</Go>.</li>
           <li>“The server refuses this token”: enter the right token in Settings.</li>
+          <li><U>Sign-in expired</U>: reload the page and sign in again. Changes wait in this browser meanwhile.</li>
+          <li>“The order may have arrived all the same”: the connection broke after you asked for a new sound. Try again when it is back; the same order is not made twice.</li>
           <li>Generation buttons missing or off: the server has no ElevenLabs key; planning off: no Anthropic key. <U>On the server</U> in Settings shows which.</li>
           <li>A request refused for the budget: raise or wait for the <U>Monthly cap</U>.</li>
+        </ul>
+        <h3>The app does not open</h3>
+        <ul>
+          <li>“Could not open its stored data”: reload, and close other tabs with moodforge. In a private window storage may be off.</li>
         </ul>
         <h3>Files</h3>
         <ul>
           <li>“Not audio this browser can play”: use MP3, WAV, OGG, FLAC or M4A.</li>
-          <li>“No room for more sound files”: free disk space, or delete what you no longer need under <U>Settings</U> → <U>This browser</U>.</li>
+          <li>“No room for more sound files”: free disk space, or use <U>Free … MB</U> under <U>Settings</U> → <U>This browser</U>.</li>
           <li>A deleted file with a copy on the server: <U>Library</U> → <U>Where</U> → <U>deleted (can be restored)</U>.</li>
         </ul>
         <p>Online play has its own list: <Go to="online">Online play</Go>.</p>

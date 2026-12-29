@@ -172,11 +172,13 @@ export function ScenesScreen({ lib, setup, nav, srv, leave, syncNow }: Props) {
     setProblem(null);
     try {
       const r = await bringInAsking(lib, list, kind, { server: !!srv, progress: (text) => setNote({ text, busy: true }) });
-      if (srv && r.added.length) void (async () => { for (const a of r.added) if (!lib.get(a.id)?.sha256) await shareWithServer(lib, a); })().catch(() =>
-        setProblem("Added to this browser. The server library could not take a copy; upload it later from the Library page."));
       // A file the library holds as a sound or as ambience stays that: a playlist takes music only.
       const fits = (a: Asset) => !into.only || into.only.includes(a.kind);
       const placed = r.assets.filter((a) => fits(a) && !into.has.includes(a.id));
+      if (srv && r.added.length) void (async () => {
+        // One that goes into the scene is the sync's to report as well, with ways out (ui/SyncNotice.tsx).
+        for (const a of r.added) if (!lib.get(a.id)?.sha256) await shareWithServer(lib, a).catch((e: Error) => { if (!placed.includes(a)) setProblem(`“${a.title}” is in this browser only: ${e.message}`); });
+      })();
       const there = r.assets.filter((a) => fits(a) && into.has.includes(a.id));
       const other = r.assets.filter((a) => !fits(a));
       const said = broughtNotes(r, { placed, there, into: into.name });

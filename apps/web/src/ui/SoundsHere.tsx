@@ -18,7 +18,7 @@ export function SoundsHere({ lib, scenes }: { lib: Library; scenes: Scene[] }) {
   }, [ids]);
   if (!ids.length || !checked) return null;
   const away = ids.filter((id) => { const a = lib.get(id); return !a || a.remote; });
-  if (!away.length) return <p data-testid="sounds-here">All {ids.length} sounds are on this device.</p>;
+  if (!away.length) return <p data-testid="sounds-here">{ids.length === 1 ? "The one sound of these scenes is" : `All ${ids.length} sounds are`} on this device.</p>;
   const fetchable = away.filter((id) => lib.get(id));
   const why = fetchable.map((id) => lib.why(id)?.text).find(Boolean);
   const fetch = async () => {

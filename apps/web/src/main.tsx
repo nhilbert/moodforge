@@ -18,7 +18,7 @@ import "./ui/app.css";
 import "./ui/starlight.css";
 import { encodeWav } from "./audio/testtones";
 import { ConfirmHost } from "./ui/Confirm";
-import { Boundary, DbNotice, StartFailed } from "./ui/Failure";
+import { Boundary, DbNotice, StartFailed, Unexpected } from "./ui/Failure";
 import { SyncNotice } from "./ui/SyncNotice";
 import { SilenceControl } from "./ui/Silence";
 import { OnlineControl } from "./ui/Online";
@@ -88,7 +88,7 @@ function App() {
   // Sync when the app comes to the front or the network returns, and once a minute while it is open.
   useEffect(() => {
     const off = sync.onChange(() => setSyncStatus(sync.status));
-    const soon = () => { if (document.visibilityState === "visible") sync.request(200); };
+    const soon = () => { if (document.visibilityState !== "visible") return; sync.request(200); if (serverState() !== "ok") void checkServer(); };
     document.addEventListener("visibilitychange", soon);
     window.addEventListener("online", soon);
     const every = setInterval(soon, 60_000);
@@ -153,8 +153,11 @@ function App() {
   const tour = tourFrom && <Tour steps={TOUR} onNav={go} onClose={() => { const back = tourFrom; setTourFrom(null); go(back); }} />;
   const loaded = setup.scenes.length ? `${setup.scenes.length} scene${setup.scenes.length === 1 ? "" : "s"} loaded` : "No scenes loaded";
   const nav: NavSlot = (actions, sub) => (
-    <Nav screen={screen} title={setup.scenes.length ? setup.name : "moodforge"} sub={sub ?? loaded} srv={srv} sync={syncStatus}
+    <><Nav screen={screen} title={setup.scenes.length ? setup.name : "moodforge"} sub={sub ?? loaded} srv={srv} sync={syncStatus}
       onNav={go}><OnlineControl always={screen === "live"} />{screen !== "live" && <SilenceControl c={ctrl} onlyWhenStarted />}{actions}</Nav>
+      {/* On the live screen the bar's message is enough. */}
+      {screen !== "live" && screen !== "help" && <SyncNotice sync={sync} />}
+    </>
   );
   // An arrow function, not a declaration: it keeps setup known as loaded.
   const view = () => {
@@ -168,10 +171,8 @@ function App() {
       return <>{nav()}<SettingsScreen lib={lib} setup={setup} persisted={persisted} stopSync={() => sync.stop()} ctrl={ctrl} leave={leave} /></>;
     return <LiveScreen c={ctrl} nav={nav} adventureId={db.planId(setup)} online={!!srv} onSetup={() => setScreen("prep")} />;
   };
-  // The live screen says what it needs itself; there the bar shows the sync's message.
-  const notice = screen !== "live" && screen !== "help" && <SyncNotice sync={sync} />;
   // Keyed by the tab: another tab works although one broke.
-  return <><Boundary key={screen} c={ctrl} around={(page) => <>{nav()}{page}</>}><View view={view} /></Boundary>{notice}{tour}</>;
+  return <><Boundary key={screen} c={ctrl} around={(page) => <>{nav()}{page}</>}><View view={view} /></Boundary>{tour}</>;
 }
 
 /** What a tab shows, as a component of its own, so that what goes wrong in drawing it is caught around it. */
@@ -199,7 +200,7 @@ function UpdateNotice() {
   );
 }
 
-render(<><Boundary c={ctrl}><App /></Boundary><UpdateNotice /><DbNotice /><ConfirmHost /></>, document.getElementById("app")!);
+render(<><Boundary c={ctrl}><App /></Boundary><UpdateNotice /><DbNotice /><Unexpected /><ConfirmHost /></>, document.getElementById("app")!);
 
 // Keeps a copy of the app for starting without network (built app only; sw.js is made by the build).
 // sw.js changes with every build. The browser looks for a new one when the page is opened; an open

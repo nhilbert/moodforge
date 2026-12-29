@@ -81,3 +81,21 @@ export function DbNotice() {
     </div>
   );
 }
+
+/** The net under everything else: a step that failed without its screen saying so is named here. */
+export function Unexpected() {
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    // Sounds that are stopped before they start, and the like, are no failures.
+    const on = (e: PromiseRejectionEvent) => { if (e.reason instanceof Error && e.reason.name !== "AbortError" && e.reason.name !== "NotAllowedError") setMsg(e.reason.message); };
+    window.addEventListener("unhandledrejection", on);
+    return () => window.removeEventListener("unhandledrejection", on);
+  }, []);
+  if (!msg) return null;
+  return (
+    <div class="update-note" role="alert">
+      <span><b>Something did not work.</b> {msg}</span>
+      <button class="lnk" onClick={() => setMsg(null)}>Dismiss</button>
+    </div>
+  );
+}

@@ -270,7 +270,12 @@ export class SceneSync {
   /** A sync asked while files moved: its list is newer, so another pass follows. */
   private moveAgain = false;
   files(): Promise<void> {
-    if (this.moving) { this.moveAgain = true; return this.moving; }
+    if (this.moving) {
+      this.moveAgain = true;
+      // An own file does not wait for a long list of downloads.
+      void this.upload().then((sent) => { if (sent) this.request(100); }, () => undefined);
+      return this.moving;
+    }
     const era = this.era;
     this.moving = (async () => {
       do {

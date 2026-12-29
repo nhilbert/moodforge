@@ -21,7 +21,7 @@ export function SyncNotice({ sync }: { sync: SceneSync }) {
     if (await ask({ title: `Take “${title}” out of the scenes?`, body: ["The file stays in this browser's library."], ok: "Take it out", danger: true })) await run(() => sync.takeOut(id));
   };
   return (
-    <div class="banner err sync-note" role="alert">
+    <div class="banner err sync-note" role="alert" style={{ margin: "0 16px 10px" }}>
       <span>
         {stuck.length === 1 ? "One sound of your scenes is" : `${stuck.length} sounds of your scenes are`} only in this browser; your other devices play without {stuck.length === 1 ? "it" : "them"}.
         {stuck.slice(0, 5).map((x) => (
