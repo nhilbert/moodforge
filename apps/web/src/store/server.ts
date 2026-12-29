@@ -180,27 +180,30 @@ const keepUnclear = (o: Unclear) => { try { localStorage.setItem(ORDERS_KEY, JSO
  * Posts something that generates, and so costs credits. Every click carries a key of its own
  * (`request_key`), and the server makes one order per key. When no answer comes back the order may
  * have arrived all the same: the key is remembered, also over a reload, and the same order asked for
- * again within the hour carries it again, so it is not made twice.
+ * again within the hour carries it again, so it is not made twice. `follow`: what waits for the
+ * result; until it is here (the connection was lost, the page was reloaded) the same order finds this one.
  */
-async function order<T>(path: string, body: Record<string, unknown>): Promise<T> {
+async function order<T>(path: string, body: Record<string, unknown>, follow?: (r: T) => Promise<unknown>): Promise<T> {
   const what = `${path} ${JSON.stringify(body)}`;
   const known = unclearOrders()[what];
   const request_key = known?.key ?? newId();
   const settle = (unclear: boolean) => {
     const all = unclearOrders();
     if (unclear) all[what] = { key: request_key, at: known?.at ?? Date.now() }; else delete all[what];
-    if (unclear || known) keepUnclear(all);
+    keepUnclear(all);
   };
+  let r: T;
   try {
-    const r = await call<T>(path, { method: "POST", body: JSON.stringify({ ...body, request_key }) });
-    settle(false);
-    return r;
+    r = await call<T>(path, { method: "POST", body: JSON.stringify({ ...body, request_key }) });
   } catch (e) {
-    const unclear = codeOf(e) === "offline" || (e instanceof ApiError ? e.status >= 500 : true);
-    settle(unclear);
+    settle(codeOf(e) === "offline" || (e instanceof ApiError ? e.status >= 500 : true));
     if (codeOf(e) !== "offline") throw e;
     throw new ApiError("No answer from the server: the order may have arrived all the same. Try again when the connection is back; the same order is not made or charged twice.", "unclear");
   }
+  settle(!!follow);
+  try { await follow?.(r); } catch (e) { if (codeOf(e) !== "offline") settle(false); throw e; }
+  if (follow) settle(false);
+  return r;
 }
 
 export const preview = (input: AssetRequestInput, choices?: RequestChoices) =>
@@ -344,7 +347,13 @@ const DONE = new Set(["matched", "ready", "failed", "proposed"]);
 export async function requestAndFetch(
   lib: Library, input: AssetRequestInput, progress: (text: string) => void, choices?: RequestChoices,
 ): Promise<Fetched[]> {
-  const sub = await order<Submitted>("/api/requests", { ...input, choices });
+  const out: Fetched[] = [];
+  await order<Submitted>("/api/requests", { ...input, choices }, (sub) => follow(lib, sub, progress, out));
+  return out;
+}
+
+/** Waits for an order's takes and copies them into this browser. */
+async function follow(lib: Library, sub: Submitted, progress: (text: string) => void, out: Fetched[]) {
   let reqs = sub.requests;
   const t0 = Date.now();
   while (!reqs.every((r) => DONE.has(r.status))) {
@@ -354,7 +363,6 @@ export async function requestAndFetch(
     await new Promise((r) => setTimeout(r, 1000));
     reqs = (await poll(() => call<RequestsAnswer>(`/api/groups/${sub.group_id}`), progress)).requests;
   }
-  const out: Fetched[] = [];
   for (const r of reqs) {
     const assets: Asset[] = [];
     for (const a of r.assets) {
@@ -363,7 +371,6 @@ export async function requestAndFetch(
     }
     out.push({ spec: r.spec, assets, error: r.error });
   }
-  return out;
 }
 
 /**

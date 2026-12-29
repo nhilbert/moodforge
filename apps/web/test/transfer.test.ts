@@ -224,3 +224,25 @@ describe("fetching what is not here yet", () => {
     expect(asked).toBeLessThanOrEqual(4);
   });
 });
+
+describe("an order whose result was being waited for when the connection went", () => {
+  it("is found again by the same order, not made anew", async () => {
+    const t = await tab(browser());
+    const file = new Blob(["take"]), a = serverAsset(1, { sha256: await sha256(file), bytes: file.size });
+    server.add(a, file);
+    const keys: string[] = [];
+    const order = { group_id: "g", estimated_credits: 1, requests: [{ id: "r", spec: {}, status: "ready", jobs: [], assets: [a] }] };
+    server.rules.push(
+      { match: /api\/requests/, method: "POST", answer: (i) => { keys.push(JSON.parse(i.body as string).request_key); return Response.json(order); } },
+      { match: /api\/assets\/srv1\/url/, answer: () => Response.json({ url: `/files/${a.sha256}` }) },
+    );
+    server.rules.unshift({ match: /files|url/, answer: () => { throw new TypeError("no network"); } });
+    const ask = () => t.server.requestAndFetch(t.lib, { kind: "fx", description: "a bell" }, () => undefined);
+    expect(await ask().then(() => "", (e) => e.code)).toBe("offline");
+    server.rules.shift();
+    expect((await ask())[0].assets).toHaveLength(1);
+    await ask();
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+});
