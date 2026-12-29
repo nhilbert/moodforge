@@ -217,7 +217,7 @@ try {
 
   await test("a live switch survives a reload, and leaving a sounding page is asked about", async (name) => {
     await page.mouse.click(700, 400); // the browser asks only where the page was used
-    const el = await ev(async () => { const c = moodforge.ctrl, x = c.soundscape().elements[0]; await c.toggleElement(x.id); return { id: x.id, on: c.elementOn(x) }; });
+    const el = await ev(async () => { const c = moodforge.ctrl, x = c.soundscape().elements[0]; c.resetParts(); await c.toggleElement(x.id); return { id: x.id, on: c.elementOn(x) }; });
     asked = 0;
     await page.reload();
     await page.getByTestId("start").waitFor();
