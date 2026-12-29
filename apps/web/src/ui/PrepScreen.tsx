@@ -10,7 +10,7 @@ import {
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
 import * as db from "../store/db";
-import type { Leave, NavSlot } from "../main";
+import type { Leave, NavSlot } from "./types";
 import { Problem } from "./Problem";
 import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health } from "../store/server";
 import { ask } from "./Confirm";

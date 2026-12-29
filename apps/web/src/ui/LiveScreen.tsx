@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Check, Pencil } from "lucide-preact";
 import {
-  DEFAULT_MOODS, PRESETS, gainToDisplay, TRIANGLE, everyText, moodsInRow, toPoint, toWeights,
-  type AmbienceElement, type GameState, type Weights,
+  DEFAULT_MOODS, PRESETS, gainToDisplay, TRIANGLE, moodsInRow, toPoint, toWeights,
+  type GameState, type Weights,
 } from "@moodforge/domain";
 import { PAD_KEYS, type LiveController } from "../live/controller";
 import { padIcon } from "./icons";
@@ -15,7 +15,7 @@ import { MoodGap } from "./MoodGap";
 import { Playlist } from "./Playlist";
 import { SilenceControl } from "./Silence";
 import { overlayOpen, typingIn } from "./keys";
-import type { NavSlot } from "../main";
+import type { NavSlot } from "./types";
 
 const fmt = (s: number) => { s = Math.max(0, Math.floor(s || 0)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const fmtH = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`; };
@@ -106,10 +106,8 @@ export function LiveScreen({ c, nav, adventureId, online, onSetup }: { c: LiveCo
   const sc = c.current;
   const s = c.s, t = c.t;
   const mood = DEFAULT_MOODS[s.mood] ?? "#5168cf";
-  const idx = c.scenes.findIndex((x) => x.id === s.sceneId);
   const np = c.lib.get(t.nowPlaying);
   const scape = c.soundscape();
-  const scapeScene = c.scene(s.scapeSceneId);
   const lv = c.layerGains().map(gainToDisplay) as Weights;
   const now = Date.now();
 

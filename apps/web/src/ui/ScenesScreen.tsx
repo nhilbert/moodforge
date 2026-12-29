@@ -12,21 +12,21 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   DEFAULT_MOODS, GAME_STATES, MUSIC_MOODS, moveItem, newId,
-  type AmbienceElement, type Asset, type AssetKind, type FxPad, type GameState, type Scene, type Soundscape,
+  type AmbienceElement, type Asset, type AssetKind, type FxPad, type GameState, type Scene,
 } from "@moodforge/domain";
 import { ACCEPT, type Library } from "../store/library";
 import * as db from "../store/db";
 import type { Setup } from "../store/db";
 import { adventures, labelServerCopy, shareWithServer, syncPlays, type AdventureSummary, type Health } from "../store/server";
 import { usesTestTones } from "../store/sceneSync";
-import type { Leave, NavSlot } from "../main";
+import type { Leave, NavSlot } from "./types";
 import { GenerateButton } from "./Generate";
 import { EditableTitle } from "./EditableTitle";
 import { planMusic, PLAN_NOT_UPDATED, type PlaylistEdit } from "../store/planMusic";
 import { ensureLocal, matchesQuery, serverLibrary, titleStem, variantSets, wholeLibrary, type Found } from "../store/variants";
 import { ICONS, padIcon } from "./icons";
 import { ask } from "./Confirm";
-import { DraftInput, DraftTextarea } from "./Draft";
+import { DraftInput } from "./Draft";
 import { bringInAsking, broughtNotes, DropZone, useFileDrag } from "./FileDrop";
 import { GRIP, useReorder } from "./reorder";
 

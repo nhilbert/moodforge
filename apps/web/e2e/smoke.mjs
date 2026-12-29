@@ -7,13 +7,14 @@ import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-// Playwright is resolved via require so a globally installed copy (NODE_PATH) works too.
 const { chromium } = createRequire(import.meta.url)("playwright");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, "out");
 mkdirSync(out, { recursive: true });
 const PORT = 4179;
-const server = spawn("npx", ["vite", "preview", "--port", String(PORT), "--strictPort"], { cwd: path.join(here, ".."), stdio: "pipe", detached: true });
+const server = spawn("npx", ["vite", "preview", "--port", String(PORT), "--strictPort"], { cwd: path.join(here, ".."), stdio: "pipe", detached: true,
+  // No library server here: a dead port, so a development server that happens to run is not touched.
+  env: { ...process.env, MOODFORGE_SERVER: "http://127.0.0.1:9" } });
 server.stderr.on("data", (d) => process.stderr.write(d));
 await new Promise((r) => server.stdout.on("data", (d) => String(d).includes(String(PORT)) && r()));
 

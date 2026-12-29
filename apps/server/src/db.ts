@@ -4,7 +4,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AdventurePlan, AdventureSetting, Asset, AssetRequestInput, MatchCandidate, RequestSpec } from "@moodforge/domain";
+import type { AdventurePlan, AdventureSetting, Asset, AssetRequestInput, RequestSpec } from "@moodforge/domain";
 
 export type RequestStatus = "matched" | "queued" | "generating" | "ready" | "failed" | "proposed";
 export type JobStatus = "queued" | "running" | "done" | "failed";

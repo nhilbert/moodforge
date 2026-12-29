@@ -6,7 +6,7 @@ import { Compass } from "lucide-preact";
 import { HELP_PAGES, helpPage } from "../help/pages";
 import { startTour } from "./Tour";
 import type { Screen } from "./Nav";
-import type { NavSlot } from "../main";
+import type { NavSlot } from "./types";
 
 const TAB_NAMES: Record<Screen, string> = { live: "Play", prep: "Adventure", setup: "Scenes", library: "Library", settings: "Settings", help: "Help" };
 

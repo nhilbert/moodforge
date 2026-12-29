@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  expandRequest, generationPrompt, planRequest, matchAssets, textSimilarity, estimateTakeCredits,
+  expandRequest, generationPrompt, planRequest, matchAssets, textSimilarity,
   guessCategory, lengthInText, splitNegation, MUSIC_MOODS, type Asset,
 } from "../src";
 

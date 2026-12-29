@@ -7,7 +7,7 @@ import type { AdventureSetting } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import { Problem } from "./Problem";
 import type { Setup } from "../store/db";
-import type { Leave } from "../main";
+import type { Leave } from "./types";
 import { buildDemo } from "../store/demo";
 import { ApiError, health, serverUrl, tagMusicMoods, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
 import { ask } from "./Confirm";
@@ -17,7 +17,6 @@ import { FADE_DEFAULTS, FADE_RANGE, type LiveController } from "../live/controll
 
 interface Props {
   lib: Library;
-  setup: Setup;
   save: (s: Setup) => Promise<void>;
   persisted: boolean | null;
   /** Re-check the server after the address or token changed. */
@@ -33,7 +32,7 @@ const mb = (b: number) => `${(b / 1024 / 1024).toFixed(b > 100 * 1024 * 1024 ? 0
 
 type Conn = { state: "idle" | "checking" | "ok" | "offline" | "auth" | "error"; h?: Health; msg?: string };
 
-export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, leave }: Props) {
+export function SettingsScreen({ lib, save, persisted, onServer, ctrl, leave }: Props) {
   const [url, setUrl] = useState(serverUrl());
   const [tok, setTok] = useState(token());
   const [showTok, setShowTok] = useState(false);

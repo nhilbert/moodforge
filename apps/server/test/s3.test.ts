@@ -1,7 +1,6 @@
-// S3 backend against an S3-compatible server. Runs only when S3_TEST_ENDPOINT is set, e.g.
-//   npx s3rver -d /tmp/s3 --configure-bucket moodforge-test   (port 4568)
-//   S3_TEST_ENDPOINT=http://127.0.0.1:4568 npm test
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+// S3 backend against an S3-compatible server: the small one in fake-s3.ts, or a real one (MinIO) with
+// S3_TEST_ENDPOINT=http://127.0.0.1:9000 S3_TEST_KEY=... S3_TEST_SECRET=... npm test
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,11 +10,17 @@ import { LATEST } from "../src/backup";
 import { readConfig, type Config } from "../src/config";
 import { copyObjects } from "../src/migrate";
 import { LocalStore } from "../src/store/local";
+import { fakeS3, type FakeS3 } from "./fake-s3";
 import { FakeGenerator, wav } from "./helpers";
 
-const endpoint = process.env.S3_TEST_ENDPOINT;
+let endpoint = process.env.S3_TEST_ENDPOINT;
 
-describe.skipIf(!endpoint)("S3 storage", () => {
+describe("S3 storage", () => {
+  let fake: FakeS3 | undefined;
+  beforeAll(async () => {
+    if (!endpoint) endpoint = (fake = await fakeS3(process.env.S3_TEST_BUCKET ?? "moodforge-test")).endpoint;
+  });
+  afterAll(() => fake?.close());
   let dir: string;
   let prefix: string;
   const apps: App[] = [];

@@ -217,12 +217,11 @@ packages/domain/   shared types, balance triangle, selection scoring, transition
 ## Checks
 
 ```sh
-npm test             # domain and server tests (vitest; no network, no credits)
-npm run typecheck
-npm run build && npm run e2e   # needs Playwright with Chromium installed
-npm run e2e:online             # after the build; also needs Docker (starts its own LiveKit and server)
+npm run check        # typecheck, unit tests (no network, no credits) and build: what CI runs on every push
+npx playwright install chromium   # once, for the browser tests
+npm run e2e          # after a build
+npm run e2e:online   # after a build; also needs Docker (starts its own LiveKit and server)
 ```
 
-S3 backend tests run against an S3-compatible test server when `S3_TEST_ENDPOINT` is set:
-`npx s3rver -d /tmp/s3 --configure-bucket moodforge-test` in one terminal, then
-`S3_TEST_ENDPOINT=http://127.0.0.1:4568 npm test`.
+The S3 backend is tested against a small S3 server inside the tests. To use a real one (MinIO):
+`S3_TEST_ENDPOINT=http://127.0.0.1:9000 S3_TEST_KEY=... S3_TEST_SECRET=... npm test`.

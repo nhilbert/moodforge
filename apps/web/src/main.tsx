@@ -26,7 +26,7 @@ import { online } from "./live/online";
 import { overlayOpen, typingIn } from "./ui/keys";
 import { fetchLibraryFile, health, type Health } from "./store/server";
 import { SceneSync, type SyncStatus } from "./store/sceneSync";
-import type { ComponentChildren } from "preact";
+import type { Leave, NavSlot } from "./ui/types";
 
 const lib = new Library();
 const ctrl = new LiveController(lib);
@@ -36,14 +36,9 @@ ctrl.subscribe(() => { if (ctrl.engineRef) online.attach(ctrl.engineRef); });
 lib.fetcher = fetchLibraryFile;
 const sync = new SceneSync(lib);
 /** Before other scenes replace the ones on the live screen: those are sent to the server first (ui/leave.ts). */
-export type Leave = (opening: string, busy?: (text: string | null) => void) => Promise<boolean>;
 const leave: Leave = (opening, busy) => leaveScenes(sync, lib, opening, busy);
 // Exposed for the browser smoke test and for poking at the engine from devtools.
 (window as unknown as { moodforge: unknown }).moodforge = { lib, ctrl, encodeWav };
-
-/** Renders the shared top bar; a screen adds its own actions as children. */
-/** The app bar with the screen's own actions; `sub` replaces its second line (session time on the live screen). */
-export type NavSlot = (actions?: ComponentChildren, sub?: ComponentChildren) => preact.JSX.Element;
 
 function App() {
   const [setup, setSetup] = useState<db.Setup | null>(null);
@@ -152,7 +147,7 @@ function App() {
     if (screen === "setup") return <ScenesScreen lib={lib} setup={setup} save={save} nav={nav} srv={srv ?? null} leave={leave} syncNow={() => sync.now()} />;
     if (screen === "library") return <>{nav()}<LibraryScreen lib={lib} setup={setup} save={save} srv={srv ?? null} /></>;
     if (screen === "settings")
-      return <>{nav()}<SettingsScreen lib={lib} setup={setup} save={save} persisted={persisted} onServer={setSrv} ctrl={ctrl} leave={leave} /></>;
+      return <>{nav()}<SettingsScreen lib={lib} save={save} persisted={persisted} onServer={setSrv} ctrl={ctrl} leave={leave} /></>;
     return <LiveScreen c={ctrl} nav={nav} adventureId={db.planId(setup)} online={!!srv} onSetup={() => setScreen("prep")} />;
   };
   return <>{view()}{tour}</>;
