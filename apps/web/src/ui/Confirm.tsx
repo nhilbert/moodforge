@@ -1,8 +1,10 @@
 // In-app confirmation dialog in place of window.confirm: same look as the app, names the action on
-// its button, and works with the keyboard (Esc or a click outside cancels). One host is mounted next
+// its button, and works with the keyboard (Esc, Back or a click outside cancels). One host is mounted next
 // to the app (main.tsx); anywhere else, `if (!(await ask({...}))) return;`.
 
 import { useEffect, useRef, useState } from "preact/hooks";
+import { useBack } from "./back";
+import { OverDialog, useModal, usePressBeside } from "./Sheet";
 
 export interface Ask {
   title: string;
@@ -40,10 +42,9 @@ export function ConfirmHost() {
     return () => { show = null; };
   }, []);
 
+  useModal(dlg, !!cur, () => null);
   useEffect(() => {
-    const d = dlg.current;
-    if (!cur || !d) return;
-    if (!d.open) d.showModal();
+    if (!cur) return;
     openedAt.current = Date.now();
     (cur.danger ? noBtn : okBtn).current?.focus();
   }, [cur]);
@@ -51,10 +52,11 @@ export function ConfirmHost() {
   const done = (yes: boolean) => {
     // A held Enter (or a double click on the button that asked) must not answer "yes" for the GM.
     if (yes && Date.now() - openedAt.current < 400) return;
-    dlg.current?.close();
     cur?.resolve(yes);
     setCur(null);
   };
+  useBack(!!cur, () => done(false));
+  const beside = usePressBeside(dlg, () => done(false));
 
   return (
     <dialog
@@ -63,7 +65,7 @@ export function ConfirmHost() {
       aria-labelledby="ask-title"
       onCancel={(e) => { e.preventDefault(); done(false); }}
       onKeyDown={(e) => { if (e.repeat) { e.preventDefault(); e.stopPropagation(); } }}
-      onClick={(e) => { if (e.target === dlg.current) done(false); }}
+      {...beside}
     >
       {cur && (
         <div class="ask-box">
@@ -75,6 +77,7 @@ export function ConfirmHost() {
           </div>
         </div>
       )}
+      {cur && <OverDialog />}
     </dialog>
   );
 }

@@ -2,44 +2,38 @@
 // through its bus meters (RMS in dBFS). Run after `npm run build`:  npm run e2e
 // Writes screenshots to apps/web/e2e/out/ (git-ignored).
 import { createRequire } from "node:module";
-import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { serve } from "./serve.mjs";
 
-// Playwright is resolved via require so a globally installed copy (NODE_PATH) works too.
 const { chromium } = createRequire(import.meta.url)("playwright");
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, "out");
 mkdirSync(out, { recursive: true });
-const PORT = 4179;
-const server = spawn("npx", ["vite", "preview", "--port", String(PORT), "--strictPort"], { cwd: path.join(here, ".."), stdio: "pipe", detached: true });
-server.stderr.on("data", (d) => process.stderr.write(d));
-await new Promise((r) => server.stdout.on("data", (d) => String(d).includes(String(PORT)) && r()));
+const server = await serve();
+const PORT = server.port;
 
 const results = [];
 const check = (name, ok, detail = "") => { results.push({ name, ok, detail }); console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? "  · " + detail : ""}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
-const page = await browser.newPage({ viewport: { width: 1366, height: 700 } });
-page.on("pageerror", (e) => console.log("pageerror:", e.message));
-try {
+/** A browser of its own with the demo built; the two halves of this file run side by side. */
+async function open() {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 700 } });
+  page.on("pageerror", (e) => check("no page error", false, e.message));
+  page.on("dialog", (d) => void d.accept()); // a reload while a session sounds is asked about
   await page.goto(`http://localhost:${PORT}/`);
   // The first start shows the guided tour; skipping it marks it seen.
   const tourCard = page.getByRole("dialog", { name: /^Tour, step 1 of/ });
   check("the first start shows the tour", await tourCard.waitFor({ timeout: 5000 }).then(() => true, () => false));
   await page.getByRole("button", { name: "Skip the tour" }).click();
   // An empty browser opens the Adventure tab; the test-tone demo is under Settings.
-  await page.getByRole("tab", { name: "Settings" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByText("Build test-tone demo").click();
   await page.getByText(/Rendering test tones… 100%/).waitFor({ state: "detached", timeout: 120_000 }).catch(() => {});
   await page.waitForFunction(() => window.moodforge.ctrl.scenes.length === 3, null, { timeout: 120_000 });
-  await page.screenshot({ path: path.join(out, "setup.png"), fullPage: true });
-  await page.getByRole("tab", { name: "Scenes" }).click();
-  await page.screenshot({ path: path.join(out, "scenes.png"), fullPage: true });
-  await page.getByRole("tab", { name: "Play" }).click();
-  await page.getByTestId("start").click();
   // Loudest of 8 readings over ~400 ms: one analyser window is only ~46 ms, and the test
   // tones (gated murmur, sparse spots) have quiet moments.
   const rms = () => page.evaluate(async () => {
@@ -53,6 +47,20 @@ try {
   });
   const title = () => page.getByTestId("now-playing").innerText();
 
+  return { page, rms, title };
+}
+
+/** Music, ambience, sounds and the states of one scene. */
+async function playing() {
+  const { page, rms, title } = await open();
+  await page.screenshot({ path: path.join(out, "setup.png"), fullPage: true });
+  await page.locator(".nav .tabs").getByRole("button", { name: "Scenes", exact: true }).click();
+  await page.screenshot({ path: path.join(out, "scenes.png"), fullPage: true });
+  await page.locator(".nav .tabs").getByRole("button", { name: "Play", exact: true }).click();
+  const counted = page.getByTestId("sounds-here");
+  await counted.waitFor({ timeout: 5000 }).catch(() => undefined);
+  check("before the start: every sound is in this browser", /^All \d+ sounds are in this browser/.test(await counted.textContent().catch(() => "")), await counted.textContent().catch(() => "nothing shown"));
+  await page.getByTestId("start").click();
   await sleep(5000);
   let r = await rms();
   check("music audible after start", r.music > -50, `${r.music.toFixed(1)} dB`);
@@ -124,6 +132,15 @@ try {
   check("one part on again -> audible", r.amb > -65, `${r.amb.toFixed(1)} dB`);
   await page.screenshot({ path: path.join(out, "ambience.png") });
 
+}
+
+/** Scene change, balance, silence, reload, keys, help and tour. */
+async function around() {
+  const { page, rms } = await open();
+  let r;
+  await page.locator(".nav .tabs").getByRole("button", { name: "Play", exact: true }).click();
+  await page.getByTestId("start").click();
+  await sleep(2000);
   // Scene change with Space, after switching to another place's bed by hand
   const scene0 = await page.evaluate(async () => {
     const c = window.moodforge.ctrl, other = c.scenes[2];
@@ -214,7 +231,7 @@ try {
   await page.keyboard.press("ArrowUp");
   check("the arrow keys move the focused triangle", w0 !== (await page.evaluate(() => window.moodforge.ctrl.s.weights.join())));
   await page.keyboard.press("n");
-  const more = page.getByRole("button", { name: "Other moods" });
+  const more = page.getByRole("button", { name: "More moods" });
   if (await more.count()) {
     await more.click();
     await sleep(200);
@@ -223,9 +240,9 @@ try {
     check("Esc closes the mood menu and does not silence",
       (await page.locator(".moodmenu").count()) === 0 && (await page.evaluate(() => window.moodforge.ctrl.t.silenced)) === 0);
   }
-  await page.getByRole("tab", { name: "Library" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Library", exact: true }).click();
   await sleep(1200);
-  await page.getByRole("tab", { name: "Play" }).click();
+  await page.locator(".nav .tabs").getByRole("button", { name: "Play", exact: true }).click();
   const clock = await page.locator(".nav .ttl").textContent();
   check("the session clock goes on across tabs", !/0:00:0[0-2]$/.test(clock), clock);
 
@@ -254,11 +271,14 @@ try {
   check("the tour ends where it started", (await page.locator(".help-page").count()) === 1);
   await page.getByRole("button", { name: "← Back to Play" }).click();
   check("Back to Play returns to the live screen", (await page.getByTestId("start").count()) + (await page.locator('[data-tour="play"]').count()) > 0);
-} catch (e) {
-  check("no exception", false, String(e));
+}
+
+const half = (f) => f().catch((e) => check(`no exception in ${f.name}`, false, String(e)));
+try {
+  await Promise.all([half(playing), half(around)]);
 } finally {
   await browser.close();
-  try { process.kill(-server.pid); } catch { /* already gone */ }
+  server.close();
 }
 const failed = results.filter((x) => !x.ok).length;
 console.log(`\n${results.length - failed}/${results.length} passed`);

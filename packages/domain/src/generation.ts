@@ -139,12 +139,16 @@ export function expandRequest(input: AssetRequestInput, lengths: MusicLengths = 
 /**
  * A sound's length written in its description ("6 s", "4.5 sec", "10 seconds", "3 Sekunden"), so a
  * length can be asked for where there is no length field (Find a sound on the live screen).
+ * A decade is no length ("1920s car horn", "80s synth"): written together with the s, only what a
+ * sound can last counts.
  */
 export function lengthInText(text: string): number | undefined {
-  const m = text.match(/(\d+(?:[.,]\d+)?)\s*(?:s|sec|secs|second|seconds|sek|sekunde|sekunden)\b/i);
-  if (!m) return undefined;
-  const n = Number(m[1].replace(",", "."));
-  return Number.isFinite(n) && n > 0 ? n : undefined;
+  for (const m of text.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)(\s*)(s|sec|secs|second|seconds|sek|sekunde|sekunden)\b/gi)) {
+    const n = Number(m[1].replace(",", "."));
+    if (!(n > 0) || n >= 1000 || (!m[2] && m[3].toLowerCase() === "s" && n > SFX_MAX_S)) continue;
+    return n;
+  }
+  return undefined;
 }
 
 function clampDuration(kind: AssetKind, s: number): number {
@@ -366,13 +370,15 @@ export interface PlanOptions {
  */
 export function planRequest(spec: RequestSpec, assets: Iterable<Asset>, o: PlanOptions = {}): RequestPlan {
   const list = [...assets];
-  const matches = matchAssets(spec, list, MATCH_LIMIT);
+  // Enough candidates to fill every take from the library; the GM is shown the best few.
+  const ranked = matchAssets(spec, list, Math.max(MATCH_LIMIT, spec.takes));
+  const matches = ranked.slice(0, MATCH_LIMIT);
   let reuse: string[];
   if (o.choice) {
     const ok = new Set(list.filter((a) => eligible(spec, a)).map((a) => a.id));
     reuse = [...new Set(o.choice.use)].filter((id) => ok.has(id));
   } else if (spec.policy === "generate") reuse = [];
-  else reuse = matches.filter((m) => m.score >= AUTO_REUSE_THRESHOLD).slice(0, spec.takes).map((m) => m.asset.id);
+  else reuse = ranked.filter((m) => m.score >= AUTO_REUSE_THRESHOLD).slice(0, spec.takes).map((m) => m.asset.id);
   const worn = isMusic(spec.kind) ? reuse.filter((id) => (o.exposure?.get(id) ?? 0) > WORN_AFTER_SESSIONS) : [];
   const covered = reuse.length - worn.length / 2;
   let generate = o.choice?.generate ?? Math.max(0, Math.ceil(spec.takes - covered - 1e-9));

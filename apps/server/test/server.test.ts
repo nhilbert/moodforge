@@ -256,7 +256,8 @@ describe("requests", () => {
     await app.gen.whenIdle();
     const r1 = (await api(`/api/requests/${ok.body.requests[0].id}`)).body.request;
     expect(r1.status).toBe("ready");
-    expect(r1.jobs[0].attempts).toBe(2);
+    expect(fake.calls).toHaveLength(2);
+    expect(r1.jobs[0].attempts).toBe(1); // being told to wait is not a try of its own
 
     fake.failures.push(new GenerationError("ElevenLabs 400: bad prompt", false, 400));
     const bad = await api("/api/requests", { method: "POST", json: { kind: "fx", description: "something odd", policy: "generate" } });
@@ -381,8 +382,12 @@ describe("budget and auth", () => {
 
   it("does not leave a wait for the queue hanging when the budget ends the last waiting job", async () => {
     fake.failures.push(new GenerationError("busy", true, 429));
+    const sfx = fake.sfx.bind(fake);
+    fake.sfx = async (p, signal) => { // while the take is being made
+      await api("/api/settings", { method: "PATCH", json: { budget_credits_month: 1 } });
+      return sfx(p, signal);
+    };
     await api("/api/requests", { method: "POST", json: { kind: "fx", description: "a creaking gate", duration_s: 1, policy: "generate" } });
-    await api("/api/settings", { method: "PATCH", json: { budget_credits_month: 1 } }); // while the take is being made
     // The take fails once and waits for its second try. The next pass of the queue holds it back
     // for the budget without running anything: that pass has to tell those who wait.
     const idle = await Promise.race([app.gen.whenIdle().then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 4000))]);
@@ -391,13 +396,22 @@ describe("budget and auth", () => {
     expect(fake.calls).toHaveLength(1);
   });
 
-  it("books a generation that was delivered but could not be stored, and does not generate it again", async () => {
+  it("books a generation that was delivered but could not be stored, keeps it, and does not generate it again", async () => {
+    const ingest = app.lib.ingest;
     (app.lib as { ingest: unknown }).ingest = async () => { throw new Error("disk full"); };
     await api("/api/requests", { method: "POST", json: { kind: "fx", description: "a single bell", duration_s: 1, policy: "generate" } });
     await app.gen.whenIdle();
     expect(fake.calls).toHaveLength(1);
-    const [job] = app.db.jobs("failed");
-    expect(job).toMatchObject({ credits: 28, error: expect.stringMatching(/storing it failed: disk full/) });
+    const [job] = app.db.jobs("storing");
+    expect(job).toMatchObject({ credits: 28, error: expect.stringMatching(/not stored yet: disk full/) });
+    expect((await api("/api/usage")).body.spent).toBe(28);
+    // The next start stores what is left.
+    await app.close();
+    app.lib.ingest = ingest;
+    await start();
+    await expect.poll(() => app.db.job(job.id)?.status).toBe("done");
+    expect(fake.calls).toHaveLength(1);
+    expect((await api("/api/assets")).body.assets).toHaveLength(1);
     expect((await api("/api/usage")).body.spent).toBe(28);
   });
 
@@ -545,9 +559,13 @@ describe("settings page", () => {
   });
 
   it("answers CORS preflights so the app can use a server on another address", async () => {
+    await app.close();
+    await start({ MOODFORGE_TOKEN: "t0ken" });
     const res = await fetch(base + "/api/settings", { method: "OPTIONS", headers: { origin: "http://localhost:5173", "access-control-request-headers": "authorization" } });
     expect(res.status).toBe(204);
     expect(res.headers.get("access-control-allow-headers")).toMatch(/authorization/);
+    const got = await fetch(base + "/api/settings", { headers: { origin: "https://app.example.com", authorization: "Bearer t0ken" } });
+    expect([got.status, got.headers.get("access-control-allow-origin")]).toEqual([200, "*"]);
   });
 });
 
@@ -588,6 +606,35 @@ describe("error answers", () => {
       expect(e.retry).toBe(false); // may have been made and charged
       expect(e.message).toMatch(/not retried on its own/);
     }
+  });
+
+  it("tells what a failed call means for the queue: charged perhaps, credits used up, how long to wait", async () => {
+    const { ElevenLabs, retryAfter } = await import("../src/elevenlabs");
+    const failWith = async (status: number, body = "", headers: Record<string, string> = {}) => {
+      const f = (async () => new Response(body, { status, headers })) as unknown as typeof fetch;
+      const xi = new ElevenLabs({ apiKey: "dummy", baseUrl: "http://xi.invalid", musicModel: "m", sfxModel: "s", outputFormat: "mp3_44100_128", timeoutMs: 5000, fetch: f });
+      return xi.sfx({ text: "knock", loop: false }).then(() => { throw new Error("expected a failure"); }, (e) => e as GenerationError);
+    };
+    expect(await failWith(503)).toMatchObject({ maybeCharged: true, quota: false });
+    expect(await failWith(200)).toMatchObject({ maybeCharged: true });
+    expect(await failWith(429, "", { "retry-after": "7" })).toMatchObject({ retry: true, retryAfterMs: 7000, maybeCharged: false });
+    // Used-up credits come as 401 too, and are no reason to doubt the key.
+    const quota = await failWith(401, JSON.stringify({ detail: { status: "quota_exceeded", message: "You have 3 credits remaining" } }));
+    expect(quota).toMatchObject({ quota: true, retry: false, maybeCharged: false });
+    expect(quota.message).toMatch(/credits are used up/);
+    expect(await failWith(401, JSON.stringify({ detail: { status: "invalid_api_key", message: "Invalid API key" } }))).toMatchObject({ quota: false });
+    expect(retryAfter("Tue, 01 Dec 2026 10:00:30 GMT", Date.parse("2026-12-01T10:00:00Z"))).toBe(30_000);
+    expect([retryAfter(null), retryAfter("soon"), retryAfter("0")]).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("warns at the start about each monthly limit that is missing", async () => {
+    const { budgetWarnings } = await import("../src/config");
+    const cfg = (env: Record<string, string>) => readConfig({ DATA_DIR: dir, ELEVENLABS_API_KEY: "x", ANTHROPIC_API_KEY: "x", ...env });
+    const none = cfg({ BUDGET_CREDITS_MONTH: "0", PLANNER_BUDGET_USD_MONTH: "0" });
+    expect(budgetWarnings(none, none.budgetCreditsMonth)).toEqual([expect.stringMatching(/BUDGET_CREDITS_MONTH/), expect.stringMatching(/PLANNER_BUDGET_USD_MONTH/)]);
+    expect(budgetWarnings(none, 5000)).toHaveLength(1); // a cap set in the app counts
+    expect(budgetWarnings(cfg({ BUDGET_CREDITS_MONTH: "60000", PLANNER_BUDGET_USD_MONTH: "20" }), 60000)).toEqual([]);
+    expect(budgetWarnings(readConfig({ DATA_DIR: dir }), 0)).toEqual([]); // nothing that costs money is set up
   });
 
   it("turns storage failures into a storage answer", async () => {

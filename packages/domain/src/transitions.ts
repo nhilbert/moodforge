@@ -2,7 +2,6 @@
 // starting points to tune by ear; no source gives preferred crossfade lengths.
 
 export const T = {
-  nextTrackCrossfade: 4,
   skipFadeOut: 2,
   skipGap: [1, 3] as [number, number],
   skipFadeIn: 3,
@@ -15,7 +14,10 @@ export const T = {
   soundscapeCrossfade: 4,
   moodCrossfade: 4,
   silenceFade: 2,
-  /** Success returns to normal after this many seconds unless held (mockup v4). */
+  /**
+   * Success lasts until the sound of its stinger ends. Only without one (no success music in the
+   * scene) does it return to normal after this many seconds. "Hold" keeps it either way.
+   */
   successReturn: 12,
   /** Continuous ambience takes overlap by this much when one take hands over to the next. */
   bedCrossfade: 3,

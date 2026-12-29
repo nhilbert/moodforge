@@ -1,6 +1,5 @@
 // Selection and anti-repetition (docs/domain-model.md, "Selection and anti-repetition").
-// score = tag_match + 0.3*rating (when liked) - recency_penalty - family_penalty; pick by weighted
-// random among the top few.
+// score = tag_match - recency_penalty - family_penalty; pick by weighted random among the top few.
 //
 // What makes it a shuffle when tracks score the same (one playlist, the same mood or none):
 // - Equals are ranked "not heard for longest first", a track not heard yet in this session before
@@ -13,10 +12,11 @@
 //   about equally long and the draw is even; in a list of three it keeps two tracks from taking
 //   turns while the third waits, without fixing the order for the evening.
 //
-// What counts against a track (a skip, a thumbs-down in another scene) is not part of the score:
-// it makes the track's wait count for less, so it comes round later than its equals, and still
-// comes round. In the score, the smallest minus put a track behind all its equals for good: in a
-// long list a track skipped once was not played again that evening.
+// Feedback is not part of the score, neither what counts against a track (a skip, a thumbs-down in
+// another scene) nor what counts for it: it makes the track's wait count for less or for more, so
+// it comes round later or sooner than its equals, and the others still come round. In the score,
+// the smallest minus put a track behind all its equals for good (in a long list a track skipped
+// once was not played again that evening), and a dozen liked tracks kept the rest from playing.
 
 export interface Candidate {
   id: string;
@@ -48,13 +48,13 @@ export function rating(s: Stats | undefined): number {
 }
 
 /**
- * How much of a track's wait counts when its rating is below zero: 1 without feedback or when
- * liked, about 0.7 after one skip (it waits 1.4 times as long as its equals), at least 1/16.
+ * How much of a track's wait counts: 1 without feedback, about 0.7 after one skip (it waits 1.4
+ * times as long as its equals), at least 1/16; about 1.7 after a thumbs-up, at most 8.
  * Never 0: whatever was skipped comes round again.
  */
-export const waitCounts = (s: Stats | undefined): number => 2 ** (4 * Math.min(0, rating(s)));
+export const waitCounts = (s: Stats | undefined): number => { const r = rating(s); return 2 ** ((r < 0 ? 4 : 3) * r); };
 
-/** How well a track fits right now. A liked track scores higher; what counts against one is in `waitCounts`. */
+/** How well a track fits right now; what the GM thinks of it is in `waitCounts`. */
 export function score(c: Candidate, mood: string, h: History, now: number, prevFamily?: string): number {
   // Without tags, mood is the only facet: a match counts fully, untagged is neutral.
   const tag = c.moods && c.moods.length ? (c.moods.includes(mood) ? 1 : 0) : 0.5;
@@ -63,7 +63,7 @@ export function score(c: Candidate, mood: string, h: History, now: number, prevF
   if (last && now - last.at < 30 * 60 * 1000) recency = 1;
   else if (h.played.slice(-3).some((p) => p.id === c.id)) recency = 0.5;
   const fam = prevFamily && c.family_id === prevFamily ? 0.5 : 0;
-  return tag + 0.3 * Math.max(0, rating(h.stats.get(c.id))) - recency - fam;
+  return tag - recency - fam;
 }
 
 /**
@@ -91,7 +91,7 @@ export function pickNext(
   const ranked = pool
     .map((c) => {
       const waited = since.get(c.id) ?? NOT_YET;
-      // `turn`: the wait as it counts, less for a track that was skipped.
+      // `turn`: the wait as it counts, less for a track that was skipped, more for one that is liked.
       return { c, s: score(c, mood, h, now, prevFamily), waited, turn: waited * waitCounts(h.stats.get(c.id)), draw: rng() };
     })
     // Best score first; among equals the one whose turn it is most; then the draw. Before, equals

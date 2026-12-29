@@ -12,9 +12,10 @@ import type { LiveController } from "../live/controller";
 import { assetsOfKind, download } from "../store/server";
 import { newTake } from "./NewTake";
 import { planMusic } from "../store/planMusic";
+import { Sheet } from "./Sheet";
+import { length } from "./format";
 
 const MAX = 5;
-const mmss = (ms?: number) => { if (!ms) return ""; const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 
 /** Music that can stand in a slot of this state: success takes stingers, the others music (never a fight opener). */
 function fits(a: Asset, state: GameState, mood: string): boolean {
@@ -37,14 +38,8 @@ export function MoodGap({ c, adventureId }: { c: LiveController; adventureId?: s
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const [open, setOpen] = useState(false);
-  // A new notice starts closed; Esc closes the sheet (and, with it open, does not silence the table).
+  // A new notice starts closed.
   useEffect(() => setOpen(false), [gap?.mood, gap?.state, gap?.sceneId]);
-  useEffect(() => {
-    if (!open) return;
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("keydown", k);
-    return () => document.removeEventListener("keydown", k);
-  }, [open]);
 
   // The server's library, once per notice: tracks this browser does not have yet.
   useEffect(() => {
@@ -70,12 +65,13 @@ export function MoodGap({ c, adventureId }: { c: LiveController; adventureId?: s
     try {
       const a = ch.where === "library" ? await download(c.lib, ch.asset) : ch.asset;
       await c.addTake(a.id, at);
-      void planMusic(c.lib, adventureId, at.sceneId, at.state, { add: [a] }).catch(() => c.toast("It plays here, but the adventure plan could not be updated"));
+      void planMusic(c.lib, adventureId, at.sceneId, at.state, { add: [a] }).catch(() => c.toast("It plays here, but the adventure plan could not be updated", "error"));
     } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
   };
 
   const n = choices.length;
   return (
+    <>
     <div class="moodgap" role="status" style={{ "--mc": DEFAULT_MOODS[mood] ?? "var(--c-music)" }}>
       {c.t.takeStatus ? (
         <span class="working"><span class="spin" aria-hidden="true" /><span><b>Making a {mood} piece</b> · {c.t.takeStatus}. It crossfades in when it is ready.</span></span>
@@ -86,33 +82,28 @@ export function MoodGap({ c, adventureId }: { c: LiveController; adventureId?: s
           <button class="lnk" onClick={() => c.dismissMoodGap()}>Not now</button>
         </>
       )}
-      {open && !c.t.takeStatus && (
-        <div class="pb-sheet-bg" onClick={(e) => { if (e.target === e.currentTarget) setOpen(false); }}>
-          <div class="pb-sheet mg-sheet" role="dialog" aria-label={`Add ${mood} music`}>
-            <div class="pb-sheet-h">
-              <b>{mood} music for {sc.name} · {gap.state}</b>
-              <button aria-label="Close" onClick={() => setOpen(false)}>✕</button>
-            </div>
-            {n > 0 && <h6>{mood} music you already have · free</h6>}
-            {choices.map((ch) => (
-              <div key={ch.asset.id} class="mg-row">
-                <span class="nm" title={ch.asset.description || ch.asset.title}>
-                  <b>{ch.asset.title}</b>
-                  <small>{[mmss(ch.asset.duration_ms), ch.asset.tags?.includes(`state:${gap.state}`) ? `made for ${gap.state}` : "", ch.where === "browser" ? "in this browser" : "server library"].filter(Boolean).join(" · ")}</small>
-                </span>
-                <button class="btn" disabled={!!busy} onClick={() => void use(ch)}>{busy === ch.asset.id ? (ch.where === "library" ? "Downloading…" : "Adding…") : "Use"}</button>
-              </div>
-            ))}
-            {server === null && !local.length && <p class="muted">Looking in the library…</p>}
-            {server !== null && !n && <p class="muted">Nothing in your library is {mood} music yet.</p>}
-            <div class="mg-gen">
-              {n > 0 && <span class="muted">or</span>}
-              <button class={`btn ${n ? "" : "pri"}`} disabled={!!busy} onClick={() => { setOpen(false); void newTake(c, adventureId); }}>Generate a new {mood} piece</button>
-            </div>
-            {err && <span class="err">{err}</span>}
-          </div>
-        </div>
-      )}
     </div>
+    {open && !c.t.takeStatus && (
+      <Sheet label={`Add ${mood} music`} title={`${mood} music for ${sc.name} · ${gap.state}`} class="mg-sheet" onClose={() => setOpen(false)}>
+        {n > 0 && <h6>{mood} music you already have · free</h6>}
+        {choices.map((ch) => (
+          <div key={ch.asset.id} class="mg-row">
+            <span class="nm" title={ch.asset.description || ch.asset.title}>
+              <b>{ch.asset.title}</b>
+              <small>{[length(ch.asset.duration_ms), ch.asset.tags?.includes(`state:${gap.state}`) ? `made for ${gap.state}` : "", ch.where === "browser" ? "in this browser" : "server library"].filter(Boolean).join(" · ")}</small>
+            </span>
+            <button class="btn" disabled={!!busy} onClick={() => void use(ch)}>{busy === ch.asset.id ? (ch.where === "library" ? "Downloading…" : "Adding…") : "Use"}</button>
+          </div>
+        ))}
+        {server === null && !local.length && <p class="muted">Looking in the library…</p>}
+        {server !== null && !n && <p class="muted">Nothing in your library is {mood} music yet.</p>}
+        <div class="mg-gen">
+          {n > 0 && <span class="muted">or</span>}
+          <button class={`btn ${n ? "" : "pri"}`} disabled={!!busy} onClick={() => { setOpen(false); void newTake(c, adventureId); }}>Generate a new {mood} piece</button>
+        </div>
+        {err && <span class="err">{err}</span>}
+      </Sheet>
+    )}
+    </>
   );
 }

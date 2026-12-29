@@ -1,6 +1,9 @@
 // Object storage port (docs/architecture.md, "Object storage"). Keys look like
 // audio/<sha256>.<ext>. Adapters: local filesystem (laptop) and S3-compatible (AWS, MinIO, Hetzner).
 
+/** A small object written to find out whether storage works again. */
+export const PROBE_KEY = "check/moodforge-write-probe.txt";
+
 export interface ObjectStore {
   readonly name: string;
   put(key: string, body: Buffer, contentType: string): Promise<void>;
@@ -10,9 +13,24 @@ export interface ObjectStore {
   list(prefix: string): Promise<string[]>;
 }
 
-export const contentTypeOf = (ext: string): string =>
-  ({ mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", flac: "audio/flac", m4a: "audio/mp4", aac: "audio/aac", webm: "audio/webm" })[ext] ??
-  "application/octet-stream";
+const AUDIO: Record<string, string> = {
+  mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", flac: "audio/flac", m4a: "audio/mp4", aac: "audio/aac", webm: "audio/webm",
+  aiff: "audio/aiff",
+};
+/** Other names of the same formats: file endings, and what browsers and systems call them in a content type. */
+const SAME: Record<string, string> = {
+  mpeg: "mp3", mpga: "mp3", "x-mpeg": "mp3", "x-mp3": "mp3", "x-wav": "wav", wave: "wav", "vnd.wave": "wav", "x-flac": "flac",
+  mp4: "m4a", "x-m4a": "m4a", m4b: "m4a", "x-aac": "aac", aif: "aiff", "x-aiff": "aiff",
+};
+
+export const contentTypeOf = (ext: string): string => AUDIO[ext] ?? "application/octet-stream";
+
+/** The library's name for an audio format, from a file ending or the second half of a content type; undefined when it is none. */
+export function audioFormat(name: string): string | undefined {
+  const n = name.toLowerCase().replace(/^\./, "").replace(/;.*$/, "").trim();
+  const f = Object.hasOwn(SAME, n) ? SAME[n] : n;
+  return Object.hasOwn(AUDIO, f) ? f : undefined;
+}
 
 /** Storage failed (S3 unreachable, access denied, disk full). Message says what to check. */
 export class StorageError extends Error {}

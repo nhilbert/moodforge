@@ -84,6 +84,10 @@ describe("online play", () => {
     expect(gm.exp - gm.nbf).toBeGreaterThan(11 * 3600);
 
     const a = (await api(`/api/listen/${code}?name=${encodeURIComponent("  Anna\u0007 the  Bold ")}`)).body;
+    // The page sends the name in the body; pages opened before that ask with GET.
+    const posted = (await api(`/api/listen/${code}`, { method: "POST", json: { name: "Berta" } })).body;
+    expect(claims(posted.token)).toMatchObject({ name: "Berta", video: { canPublish: false } });
+    expect(claims((await api(`/api/listen/${code}`, { method: "POST", json: { name: 7 } })).body.token).name).toBe("Player");
     const b = (await api(`/api/listen/${code}`)).body;
     expect(a.url).toBe("wss://live.example");
     const pa = claims(a.token), pb = claims(b.token);

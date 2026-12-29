@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { LiveController } from "../live/controller";
+import { Sheet } from "./Sheet";
 
 export function PlaceBar({ c }: { c: LiveController }) {
   const [sheet, setSheet] = useState(false);
@@ -14,7 +15,7 @@ export function PlaceBar({ c }: { c: LiveController }) {
 
   // Keep the current place in view when it changes.
   useEffect(() => {
-    strip.current?.querySelector<HTMLElement>(".pl.on")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+    strip.current?.querySelector<HTMLElement>(".pb-place.on")?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
   }, [idx]);
 
   const label = (i: number) => (i === idx ? "Now" : routes.has(c.scenes[i].id) ? "Way from here" : !routes.size && i === idx + 1 ? "Next · Space" : `${i + 1}`);
@@ -22,9 +23,9 @@ export function PlaceBar({ c }: { c: LiveController }) {
   return (
     <div class="placebar">
       <button class="pb-step" aria-label="Previous place" disabled={idx <= 0} onClick={() => go(idx - 1)}>◀</button>
-      <div class="pb-strip" ref={strip} role="tablist" aria-label="Places">
+      <div class="pb-strip" ref={strip} role="group" aria-label="Places">
         {c.scenes.map((x, i) => (
-          <button key={x.id} role="tab" aria-selected={i === idx} class={`pl ${i === idx ? "on" : ""} ${routes.has(x.id) ? "way" : ""}`} onClick={() => go(i)}>
+          <button key={x.id} aria-current={i === idx ? "true" : undefined} class={`pb-place ${i === idx ? "on" : ""} ${routes.has(x.id) ? "way" : ""}`} onClick={() => go(i)}>
             <span>{label(i)}</span><b>{x.name}{routes.has(x.id) ? " →" : ""}</b>
           </button>
         ))}
@@ -37,11 +38,6 @@ export function PlaceBar({ c }: { c: LiveController }) {
 }
 
 function PlaceSheet({ c, idx, routes, close, go }: { c: LiveController; idx: number; routes: Set<string>; close: () => void; go: (i: number) => void }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
-    document.addEventListener("keydown", k);
-    return () => document.removeEventListener("keydown", k);
-  }, []);
   const ways = c.scenes.map((x, i) => ({ x, i })).filter(({ x }) => routes.has(x.id));
   const item = ({ x, i }: { x: (typeof c.scenes)[number]; i: number }) => (
     <button key={x.id} class={i === idx ? "on" : ""} onClick={() => go(i)}>
@@ -49,13 +45,10 @@ function PlaceSheet({ c, idx, routes, close, go }: { c: LiveController; idx: num
     </button>
   );
   return (
-    <div class="pb-sheet-bg" onClick={(e) => { if (e.target === e.currentTarget) close(); }}>
-      <div class="pb-sheet" role="dialog" aria-label="All places">
-        <div class="pb-sheet-h"><b>Places</b><button aria-label="Close" onClick={close}>✕</button></div>
-        {ways.length > 0 && <><h6>Ways from here</h6>{ways.map(item)}</>}
-        <h6>All places</h6>
-        {c.scenes.map((x, i) => item({ x, i }))}
-      </div>
-    </div>
+    <Sheet label="All places" title="Places" onClose={close}>
+      {ways.length > 0 && <><h6>Ways from here</h6>{ways.map(item)}</>}
+      <h6>All places</h6>
+      {c.scenes.map((x, i) => item({ x, i }))}
+    </Sheet>
   );
 }

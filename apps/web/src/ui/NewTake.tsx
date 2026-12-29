@@ -11,10 +11,11 @@ import type { Asset, GameState, PlanItem, Vocals } from "@moodforge/domain";
 import type { LiveController } from "../live/controller";
 import { adventures as api, download, musicPrompt, requestAndFetch, settings as serverSettings, type AdventureView } from "../store/server";
 import { ask } from "./Confirm";
+import { costLines } from "./budget";
 import { planMusic } from "../store/planMusic";
+import { mmss } from "./format";
 
 const plus = <svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>;
-const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 
 export function NewTakeButton({ c, adventureId }: { c: LiveController; adventureId?: string }) {
   const busy = !!c.t.takeStatus;
@@ -38,7 +39,7 @@ export async function newTake(c: LiveController, adventureId?: string) {
     cfg = await serverSettings.get();
     if (adventureId) adv = await api.get(adventureId).catch(() => null);
   } catch {
-    c.toast("The server is not reachable: new takes need it.");
+    c.toast("The server is not reachable: new takes need it.", "error");
     return;
   }
   const len = state === "fight" ? cfg.music_lengths.fight_s : state === "success" ? cfg.music_lengths.success_s : cfg.music_lengths.normal_s;
@@ -52,7 +53,7 @@ export async function newTake(c: LiveController, adventureId?: string) {
   const what = fromPlan ? item!.label : fromTrack ? np!.title : `${mood} music for ${sc.name}`;
   if (!(await ask({
     title: `Generate a new ${mood} ${state} take?`,
-    body: [`For “${what}”: one track of ${mmss(len)}, about ${credits.toLocaleString("en")} ElevenLabs credits (estimate).`,
+    body: [...await costLines(credits, `For “${what}”: one track of ${mmss(len)}. `),
       fromPlan || fromTrack ? "The music keeps playing; the new take crossfades in when it is ready."
         : `Nothing here is ${mood} yet, so Claude writes a fresh prompt for it first. The music keeps playing; the new take crossfades in when it is ready.`],
     ok: "Generate",
@@ -88,10 +89,10 @@ export async function newTake(c: LiveController, adventureId?: string) {
     if (!take) throw new Error("Nothing came back from the server.");
     await c.addTake(take.id, at);
     // A take that did not come from a line of the plan is written into it, so the next build of the scenes keeps it.
-    if (!(fromPlan && adv && item)) void planMusic(c.lib, adventureId, sc.id, state, { add: [take] }).catch(() => c.toast("The take plays here, but the adventure plan could not be updated"));
+    if (!(fromPlan && adv && item)) void planMusic(c.lib, adventureId, sc.id, state, { add: [take] }).catch(() => c.toast("The take plays here, but the adventure plan could not be updated", "error"));
   } catch (e) {
     c.setTakeStatus(null);
-    c.toast(e instanceof StillMaking ? e.message : `New take failed: ${(e as Error).message}`);
+    c.toast(e instanceof StillMaking ? e.message : `New take failed: ${(e as Error).message}`, "error");
   }
 }
 

@@ -11,11 +11,15 @@
 // to the end of the scene's sound list (or, with `replace`, into that sound's place).
 
 import { useEffect, useState } from "preact/hooks";
-import { lengthInText, type AmbienceElement, type Asset, type AssetKind, type PlanItem, type Scene } from "@moodforge/domain";
+import { lengthInText, newPart, type AmbienceElement, type Asset, type AssetKind, type PlanItem, type Scene } from "@moodforge/domain";
 import { ensureLocal, matchesQuery, serverLibrary, variantSets, wholeLibrary, type VariantSet } from "../store/variants";
 import type { LiveController, Target } from "../live/controller";
-import { adventures as api, download, preview, requestAndFetch, type AdventureView } from "../store/server";
+import { adventures as api, download, poll, preview, requestAndFetch, type AdventureView } from "../store/server";
+import { codeOf } from "../store/errors";
 import { ask } from "./Confirm";
+import { costLines } from "./budget";
+import { message } from "./Problem";
+import { count } from "./format";
 
 export type FinderKind = "ambience" | "fx";
 
@@ -24,7 +28,6 @@ type Proposal =
   | { src: "plan"; key: string; label: string; item: PlanItem; credits: number; stored: boolean };
 
 const MAX_PROPOSALS = 3;
-const fmtN = (n: number) => n.toLocaleString("en");
 
 export function Finder({ c, kind, adventureId, inputId, placeholder, replace, onPlaced }: {
   c: LiveController; kind: FinderKind; adventureId?: string; inputId: string; placeholder: string;
@@ -34,7 +37,8 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
 }) {
   const sc = c.current!;
   const [adv, setAdv] = useState<AdventureView | null>(null);
-  const [offline, setOffline] = useState(false);
+  /** Why the server cannot be asked. */
+  const [offline, setOffline] = useState<string | null>(null);
   const [pending, setPending] = useState<Record<string, string>>({});
   const [q, setQ] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -43,7 +47,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
   useEffect(() => {
     if (!adventureId) return;
     let live = true;
-    api.get(adventureId).then((a) => { if (live) { setAdv(a); setOffline(false); } }, () => { if (live) setOffline(true); });
+    api.get(adventureId).then((a) => { if (live) { setAdv(a); setOffline(null); } }, (e) => { if (live) setOffline(codeOf(e) === "offline" ? "Server not reachable" : message(e).replace(/\.$/, "")); });
     return () => { live = false; };
   }, [adventureId, sc.id]);
 
@@ -59,7 +63,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
   // and does not play here.
   const use = async (label: string, assets: string[], at: Target, item?: PlanItem) => {
     if (kind === "ambience") {
-      await c.addPart(item ? planElement(item, assets) : { id: "", label, type: "continuous", assets, default_on: true, level: 0.6, pan_range: 0.7 }, at);
+      await c.addPart(item ? planElement(item, assets) : newPart(label, "continuous", assets), at);
       return;
     }
     const here = at.sceneId === c.s.sceneId;
@@ -81,7 +85,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
     if (!assets.length) {
       if (!(await ask({
         title: `Generate “${p.label}”?`,
-        body: [`About ${fmtN(p.credits)} ElevenLabs credits (estimate).`, "Everything keeps playing; it is ready in a moment."],
+        body: [...await costLines(p.credits), "Everything keeps playing; it is ready in a moment."],
         ok: "Generate",
       }))) return;
       busy(p.key, "starting…");
@@ -107,7 +111,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
     let live = true;
     serverLibrary(kinds).then((l) => { if (live) setServerLib(l); }, () => undefined);
     return () => { live = false; };
-  }, [ql.length >= 2, offline, kind]);
+  }, [ql.length >= 2, !!offline, kind]);
   const found = ql ? wholeLibrary(c.lib, serverLib, kinds).filter((f) => matchesQuery(f.asset, ql) && !(f.local && inUse.has(f.local.id))) : [];
   const hits: VariantSet[] = (kind === "ambience" ? variantSets(found) : found.map((f) => ({ key: f.asset.id, title: f.asset.title, items: [f] })))
     // Names that contain the words come before files that only mention them.
@@ -121,10 +125,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
     setQ("");
     if (kind !== "ambience") { await use(set.title, [local[0].id], at); return; }
     const spot = local[0].kind !== "ambience_bed";
-    await c.addPart({
-      id: "", label: set.title, type: spot ? "occasional" : "continuous", assets: local.map((a) => a.id),
-      default_on: true, level: 0.6, pan_range: 0.7, interval_s: spot ? [6, 20] : undefined,
-    }, at);
+    await c.addPart(newPart(set.title, spot ? "occasional" : "continuous", local.map((a) => a.id)), at);
   });
   const findOnServer = (text: string) => run("search", async () => {
     const at = c.target();
@@ -133,7 +134,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
     const pre = await preview(input);
     if (pre.estimated_credits > 0 && !(await ask({
       title: `Generate “${text}”?`,
-      body: [`Nothing close enough in the library. About ${fmtN(pre.estimated_credits)} ElevenLabs credits (estimate).`,
+      body: [...await costLines(pre.estimated_credits, "Nothing close enough in the library. "),
         kind === "fx" ? (lengthInText(text) ? `Length: ${lengthInText(text)} s.` : "Length: chosen by the generator, often about a second. Add a length to the text, like “6 s”, to set one.") : "",
         "Everything keeps playing; it is ready in a moment."].filter(Boolean),
       ok: "Generate",
@@ -151,12 +152,12 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
       <div class="props">
         {proposals.map((p) => (
           <button key={p.key} class={`prop ${p.src}`} disabled={!!pending[p.key]} onClick={() => void take(p)}
-            title={p.src === "local" ? `From ${p.from}` : p.stored ? "In the library: download and use" : `Generate, about ${fmtN(p.credits)} credits`}>
+            title={p.src === "local" ? `From ${p.from}` : p.stored ? "In the library: download and use" : `Generate, about ${count(p.credits)} credits`}>
             + {p.label}
-            <small>{pending[p.key] ?? (p.src === "local" ? p.from : p.stored ? "library" : `~${fmtN(p.credits)} cr`)}</small>
+            <small>{pending[p.key] ?? (p.src === "local" ? p.from : p.stored ? "library" : `~${count(p.credits)} cr`)}</small>
           </button>
         ))}
-        {!proposals.length && <span class="foot">{adventureId && offline ? `Server not reachable: only ${what}s stored here can be added.` : `No ${what} proposals for this place.`}</span>}
+        {!proposals.length && <span class="foot">{adventureId && offline ? `${offline}: only ${what}s in this browser can be added.` : `No ${what} proposals for this place.`}</span>}
       </div>
       <div class="srch">
         <input id={inputId} type="search" placeholder={placeholder} value={q} onInput={(e) => setQ((e.target as HTMLInputElement).value)} autocomplete="off" />
@@ -168,7 +169,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
                 title={set.items[0].asset.description || set.title}>
                 {kind === "ambience" ? "+" : "▶"} {set.title}
                 <span style={{ color: "var(--b-dim)" }}>
-                  {n > 1 ? ` · ${n} variants, one part` : ""} · {pending[`h:${set.key}`] ?? (here ? "stored here" : "in the library")}
+                  {n > 1 ? ` · ${n} variants, one part` : ""} · {pending[`h:${set.key}`] ?? (here ? "in this browser" : "in the library")}
                 </span>
               </button>
             );
@@ -178,7 +179,7 @@ export function Finder({ c, kind, adventureId, inputId, placeholder, replace, on
               {pending.search ? `“${q.trim()}”: ${pending.search}` : <>⌕ Find or generate “{q.trim()}” <span style={{ color: "var(--b-dim)" }}>· asks before it costs credits</span></>}
             </button>
           )}
-          {ql && offline && !hits.length && <div class="none">Nothing stored here, and the server is not reachable.</div>}
+          {ql && offline && !hits.length && <div class="none">Nothing in this browser. {offline}.</div>}
         </div>
       </div>
       {err && <p class="foot finder-err">{err}</p>}
@@ -255,10 +256,7 @@ function planProposals(adv: AdventureView | null, scenes: Scene[], layer: "ambie
 
 function planElement(i: PlanItem, assets: string[]): AmbienceElement {
   const type = i.element?.type ?? "continuous";
-  return {
-    id: i.id, label: i.label, type, assets, default_on: true, level: 0.6, pan_range: 0.7,
-    interval_s: type === "occasional" ? i.element?.interval_s ?? [6, 20] : undefined,
-  };
+  return newPart(i.label, type, assets, i.element?.interval_s ? { interval_s: i.element.interval_s } : {});
 }
 
 /** Polls the adventure until the item's generation is done; returns its server assets. */
@@ -266,7 +264,7 @@ async function waitForItem(advId: string, itemId: string, progress: (t: string) 
   const t0 = Date.now();
   while (Date.now() - t0 < 10 * 60_000) {
     await new Promise((r) => setTimeout(r, 1500));
-    const x = (await api.get(advId)).extras[itemId];
+    const x = (await poll(() => api.get(advId), progress)).extras[itemId];
     const p = x?.progress;
     if (p?.state === "failed" && !x.assets.length) throw new Error(p.error ?? "Generation failed.");
     if (x?.assets.length && (!p || p.state === "ready")) return x.assets;

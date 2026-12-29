@@ -113,6 +113,85 @@ describe("devices that have synced before", () => {
   });
 });
 
+describe("a scene one device removed", () => {
+  it("stays removed when the other side only noted files of the plan", () => {
+    const base = [scene({ plan_seen: ["m1"] }), scene({ id: "pass", name: "Pass", plan_seen: ["m1"] })];
+    const without = [structuredClone(base[0])], noted = structuredClone(base);
+    noted[1].plan_seen = ["m1", "m9"];
+    expect(mergeScenes(base, without, noted).map((s) => s.id)).toEqual(["camp"]);
+    expect(mergeScenes(base, noted, without).map((s) => s.id)).toEqual(["camp"]);
+    noted[1].slots[0].pins.push("m9"); // something was really added: the scene stays
+    expect(mergeScenes(base, without, noted).map((s) => s.id)).toContain("pass");
+  });
+});
+
+/** mulberry32: the same "random" cases every run. */
+function seeded(a: number) {
+  return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; };
+}
+
+describe("random edits on two devices", () => {
+  it("merge alike in both directions, lose nothing, double nothing and settle", () => {
+    const rng = seeded(7);
+    const int = (n: number) => Math.floor(rng() * n);
+    let fresh = 0;
+    const uniq = (l: string[]) => [...new Set(l)];
+    const make = (id: string): Scene => scene({
+      id, name: id,
+      slots: (["normal", "fight", "success"] as const).map((state) => ({ state, pins: uniq(Array.from({ length: int(5) }, () => `m${int(9)}`)), mode: "shuffle" as const, opener: null })),
+      soundscapes: [{ id: "bg", name: "bg", elements: Array.from({ length: int(4) }, (_, i) => ({ id: `e${i}`, label: `e${i}`, type: "continuous" as const, assets: [`f${i}`], default_on: true, level: 0.8 })) }],
+      pads: pads(...uniq(Array.from({ length: 8 + int(5) }, () => `p${int(30)}`))),
+    });
+    const change = (list: Scene[]) => {
+      for (let k = int(5); k > 0; k--) {
+        const s = list[int(list.length)];
+        if (!s) { list.push(make(`s${++fresh}`)); continue; }
+        const slot = s.slots[int(3)], part = s.soundscapes[0].elements;
+        const op = int(10);
+        if (op === 0) list.splice(list.indexOf(s), 1);
+        else if (op === 1) list.push(make(`s${++fresh}`));
+        else if (op === 2) slot.pins.push(`n${++fresh}`);
+        else if (op === 3) slot.pins.splice(int(slot.pins.length), 1);
+        else if (op === 4) part.push({ id: `x${++fresh}`, label: "new", type: "occasional", assets: [`o${fresh}`], default_on: true, level: 0.5 });
+        else if (op === 5) part.splice(int(part.length), 1);
+        else if (op === 6) s.pads.push({ key: s.pads.length + 1, label: "new", asset_id: `q${++fresh}` });
+        else if (op === 7) { const p = s.pads[int(s.pads.length)]; if (p) { p.asset_id = null; p.label = ""; } }
+        else if (op === 8) { const p = s.pads[int(s.pads.length)]; if (p?.asset_id) p.label = `renamed ${++fresh}`; }
+        else s.plan_seen = [...(s.plan_seen ?? []), `m${++fresh}`];
+      }
+    };
+    const content = (l: Scene[]) => Object.fromEntries(l.map((s) => [s.id, [
+      ...s.slots.flatMap((x) => x.pins.map((p) => `${x.state}:${p}`)), ...s.soundscapes[0].elements.map((e) => e.id), ...assetsOn(s).filter((x): x is string => !!x),
+    ].sort()]).sort(([a], [b]) => (a < b ? -1 : 1)));
+    for (let run = 0; run < 1500; run++) {
+      const base = [make("a"), make("b")];
+      const mine = structuredClone(base), theirs = structuredClone(base);
+      change(mine); change(theirs);
+      const here = mergeScenes(base, mine, theirs), there = mergeScenes(base, theirs, mine);
+      expect(content(here)).toEqual(content(there));
+      expect(mergeScenes(here, here, here)).toEqual(here);
+      expect(content(mergeScenes(base, here, theirs))).toEqual(content(here)); // the other side asks again
+      const all = (l: string[]) => expect(new Set(l).size).toBe(l.length);
+      all(here.map((s) => s.id));
+      for (const s of here) {
+        all(assetsOn(s).filter((x): x is string => !!x));
+        for (const x of s.slots) all(x.pins);
+        const [b, m, t] = [base, mine, theirs].map((l) => l.find((x) => x.id === s.id));
+        const has = (x: Scene | undefined, id: string) => !!x && sceneAssets(x).includes(id);
+        for (const id of new Set([m, t].flatMap((x) => (x ? sceneAssets(x) : []))))
+          if ((has(m, id) && has(t, id)) || (!has(b, id) && (has(m, id) || has(t, id)))) expect(sceneAssets(s)).toContain(id);
+        // A name only one side changed is taken from that side, on a key or after the keys.
+        const label = (x: Scene | undefined, id: string) => x?.pads.find((p) => p.asset_id === id)?.label;
+        for (const p of s.pads) {
+          if (!p.asset_id || !b || !m || !t || !has(b, p.asset_id) || label(m, p.asset_id) === undefined || label(t, p.asset_id) === undefined) continue;
+          const was = label(b, p.asset_id), a = label(m, p.asset_id), c = label(t, p.asset_id);
+          expect(p.label).toBe(a === was ? c : a);
+        }
+      }
+    }
+  });
+});
+
 describe("mergePads", () => {
   it("takes the changed side per key and never drops a sound", () => {
     const base = eight("a", "b", "c");

@@ -4,6 +4,9 @@
 **/node_modules
 **/dist
 apps/server/data
+apps/server/data-dry-run
+# Needs the tests' fake generator, which is not in the image
+apps/server/scripts/dry-run.ts
 .env
 .env.*
 !.env.example

@@ -36,7 +36,7 @@ export async function serverLibrary(kinds: AssetKind[], maxAgeMs = 30_000): Prom
 }
 
 /** This browser's files and the server's as one list; a file in both appears once. */
-export function wholeLibrary(lib: Library, server: Asset[], kinds: AssetKind[]): Found[] {
+export function wholeLibrary(lib: Pick<Library, "byKind">, server: Asset[], kinds: AssetKind[]): Found[] {
   const out = new Map<string, Found>();
   for (const a of lib.byKind(...kinds)) out.set(a.sha256 ?? `l:${a.id}`, { asset: a, local: a });
   for (const a of server) {

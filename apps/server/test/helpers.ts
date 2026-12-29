@@ -23,6 +23,8 @@ export class FakeGenerator implements AudioGenerator {
   active = { music: 0, sfx: 0 };
   peak = { music: 0, sfx: 0 };
   failures: GenerationError[] = [];
+  /** Every call waits for this first: lets a test place several orders before the first is answered. */
+  hold: Promise<void> = Promise.resolve();
   private n = 0;
   constructor(private readonly delayMs = 30) {}
 
@@ -35,6 +37,7 @@ export class FakeGenerator implements AudioGenerator {
         const t = setTimeout(r, this.delayMs);
         signal?.addEventListener("abort", () => (clearTimeout(t), rej(new GenerationError("aborted", true))));
       });
+      await this.hold;
       const f = this.failures.shift();
       if (f) throw f;
       const seconds = kind === "music" ? (params as MusicParams).length_ms / 1000 / 20 : (params as SfxParams).duration_s ?? 1;

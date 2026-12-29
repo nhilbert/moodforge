@@ -15,7 +15,7 @@
       <p class="lead">Music and sounds of the session. Keep Discord open for the voices; this tab only plays.</p>
 
       <form id="join">
-        <label>Your name <small>(so the GM sees you are listening)</small>
+        <label>Your name <small>(so the GM sees you are listening; the other listeners can see it too)</small>
           <input id="name" type="text" maxlength="32" autocomplete="nickname" placeholder="Optional" />
         </label>
         <button id="go" class="big" type="submit">Listen</button>
@@ -28,6 +28,7 @@
           <input id="volume" type="range" min="0" max="100" value="80" aria-label="Volume" />
           <b id="volume-v">80</b>
         </label>
+        <button id="unblock" class="big" type="button" hidden>Turn the sound on</button>
         <button id="stop" class="btn" type="button">Stop listening</button>
       </section>
 

@@ -38,8 +38,17 @@ export interface AudioGenerator {
  * sound came back, it may have been made and charged, so a person decides whether to ask again.
  */
 export class GenerationError extends Error {
-  constructor(message: string, readonly retry: boolean, readonly status?: number) {
+  /** It may have been made and charged although it did not arrive: booked at its estimate. */
+  readonly maybeCharged: boolean;
+  /** How long the provider asks to wait before the next call (429). */
+  readonly retryAfterMs?: number;
+  /** The account's credits do not cover this: nothing of this size can be made until they are topped up. */
+  readonly quota: boolean;
+  constructor(message: string, readonly retry: boolean, readonly status?: number, o: { maybeCharged?: boolean; retryAfterMs?: number; quota?: boolean } = {}) {
     super(message);
+    this.maybeCharged = !!o.maybeCharged;
+    this.retryAfterMs = o.retryAfterMs;
+    this.quota = !!o.quota;
   }
 }
 
@@ -98,24 +107,27 @@ export class ElevenLabs implements AudioGenerator {
       });
     } catch (e) {
       if (signal?.aborted) throw new GenerationError("aborted", true);
-      if (timeout.aborted) throw new GenerationError(`ElevenLabs did not answer within ${Math.round((this.o.timeoutMs ?? 300_000) / 60_000)} minutes. ${MAY_BE_CHARGED}`, false);
+      if (timeout.aborted) throw new GenerationError(`ElevenLabs did not answer within ${Math.round((this.o.timeoutMs ?? 300_000) / 60_000)} minutes. ${MAY_BE_CHARGED}`, false, undefined, { maybeCharged: true });
       const code = (e as { cause?: { code?: string } }).cause?.code ?? "";
       // These fail before the request is sent: nothing was made or charged.
       const notSent = ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"].includes(code);
-      throw new GenerationError(`ElevenLabs cannot be reached from the server (${code || (e as Error).message}).${notSent ? "" : ` ${MAY_BE_CHARGED}`}`, notSent);
+      throw new GenerationError(`ElevenLabs cannot be reached from the server (${code || (e as Error).message}).${notSent ? "" : ` ${MAY_BE_CHARGED}`}`, notSent, undefined, { maybeCharged: !notSent });
     }
     if (!res.ok) {
       const text = (await res.text().catch(() => "")).slice(0, 500);
       // 429: rate or concurrency limit, nothing made: retried later. 5xx: unknown whether it was made.
-      throw new GenerationError(xiMessage(res.status, detail(text)), res.status === 429, res.status);
+      const said = detail(text);
+      throw new GenerationError(xiMessage(res.status, said), res.status === 429, res.status, {
+        maybeCharged: res.status >= 500, retryAfterMs: retryAfter(res.headers.get("retry-after")), quota: isQuota(res.status, said),
+      });
     }
     let audio: Buffer;
     try {
       audio = Buffer.from(await res.arrayBuffer());
     } catch (e) {
-      throw new GenerationError(`The connection broke while the sound came back (${(e as Error).message}). ${MAY_BE_CHARGED}`, false);
+      throw new GenerationError(`The connection broke while the sound came back (${(e as Error).message}). ${MAY_BE_CHARGED}`, false, undefined, { maybeCharged: true });
     }
-    if (!audio.length) throw new GenerationError(`ElevenLabs sent an empty answer. ${MAY_BE_CHARGED}`, false);
+    if (!audio.length) throw new GenerationError(`ElevenLabs sent an empty answer. ${MAY_BE_CHARGED}`, false, undefined, { maybeCharged: true });
     const cost = Number(res.headers.get("character-cost"));
     return {
       audio,
@@ -128,11 +140,21 @@ export class ElevenLabs implements AudioGenerator {
 
 const MAY_BE_CHARGED = "It may have been made and charged anyway, so it is not retried on its own: check the usage at elevenlabs.io, then ask again if needed.";
 
+/** Used-up credits come as 401 as well as 400 or 402, so the words are looked at before the status. A 429 or 5xx is about something else. */
+const isQuota = (status: number, d: string) => status === 402 || (status < 500 && status !== 429 && /quota|credit|insufficient/i.test(d));
+
+/** Retry-After: seconds, or a date. */
+export function retryAfter(v: string | null, now = Date.now()): number | undefined {
+  if (!v) return undefined;
+  const ms = /^\s*\d+(\.\d+)?\s*$/.test(v) ? Number(v) * 1000 : Date.parse(v) - now;
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
+
 /** What an ElevenLabs refusal means for the GM, with the provider's own words at the end. */
 export function xiMessage(status: number, d: string): string {
   const said = d && d !== "no detail" ? ` (ElevenLabs: ${d})` : "";
+  if (isQuota(status, d)) return `Your ElevenLabs credits are used up for this billing period${said}.`;
   if (status === 401) return `ElevenLabs rejected the API key. Check ELEVENLABS_API_KEY on the server${said}.`;
-  if (/quota|credit|insufficient/i.test(d) || status === 402) return `Your ElevenLabs credits are used up for this billing period${said}.`;
   if (status === 403) return `The ElevenLabs key may not use this feature (plan or key permissions)${said}.`;
   if (status === 429) return `ElevenLabs is busy or the plan's limit of parallel generations is reached; retrying${said}.`;
   if (status === 400 || status === 422) return `ElevenLabs refused this description. Reword it and try again${said}.`;

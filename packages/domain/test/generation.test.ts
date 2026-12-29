@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  expandRequest, generationPrompt, planRequest, matchAssets, textSimilarity, estimateTakeCredits,
+  expandRequest, generationPrompt, planRequest, matchAssets, textSimilarity,
   guessCategory, lengthInText, splitNegation, MUSIC_MOODS, type Asset,
 } from "../src";
 
@@ -17,6 +17,13 @@ describe("lengthInText", () => {
     expect(lengthInText("10 seconds of rain")).toBe(10);
     expect(lengthInText("deep rusty chain")).toBeUndefined();
     expect(lengthInText("2 swords clash")).toBeUndefined();
+    expect(lengthInText("60 s of rain")).toBe(60); // cut to what the generator can do where it is used
+  });
+  it("does not take a decade for a length", () => {
+    expect(lengthInText("1920s car horn")).toBeUndefined();
+    expect(lengthInText("80s synth stab")).toBeUndefined();
+    expect(lengthInText("1920s car horn, 2 s")).toBe(2);
+    expect(expandRequest({ kind: "fx", description: "1920s car horn" })[0].duration_s).toBeUndefined();
   });
   it("is used for sounds without a length, not for music, and clamped", () => {
     expect(expandRequest({ kind: "fx", description: "chain down a well, 6 s" })[0].duration_s).toBe(6);
@@ -240,5 +247,18 @@ describe("music mood, intensity and wear-out", () => {
     expect(fresh).toMatchObject({ generate: 0, worn: [] });
     const worn = planRequest(spec, lib, { choice: { use: ["myst", "both"] }, exposure: new Map([["myst", 6], ["both", 5]]) });
     expect(worn).toMatchObject({ generate: 1, worn: ["myst", "both"] });
+  });
+});
+
+describe("a line with many takes", () => {
+  it("is filled from the library when that has enough", () => {
+    const spec = expandRequest({ kind: "music", description: "Slow northern folk, bowed cello", takes: 5 })[0];
+    const lib = Array.from({ length: 5 }, (_, i): Asset => ({
+      id: `t${i}`, kind: "music", title: `t${i}`, source: "generated", description: spec.description, vocals: "none", file: "", format: "mp3", bytes: 1, status: "active", created_at: "",
+    }));
+    const p = planRequest(spec, lib);
+    expect(p.reuse).toHaveLength(5);
+    expect(p).toMatchObject({ generate: 0, estimated_credits: 0 });
+    expect(p.matches).toHaveLength(3); // the picker still shows the best three
   });
 });

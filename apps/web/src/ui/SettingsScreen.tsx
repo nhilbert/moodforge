@@ -7,33 +7,37 @@ import type { AdventureSetting } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import { Problem } from "./Problem";
 import type { Setup } from "../store/db";
-import type { Leave } from "../main";
+import { mb } from "../store/errors";
+import { EMPTY, setupStore } from "../store/setupStore";
+import { dropOldTones, freeUnused, unusedHere } from "../store/space";
+import type { Leave } from "./types";
 import { buildDemo } from "../store/demo";
-import { ApiError, health, serverUrl, tagMusicMoods, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
+import { ApiError, checkServer, health, serverUrl, tagMusicMoods, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
+import type { SceneSync } from "../store/sceneSync";
 import { ask } from "./Confirm";
+import { KeptOnServer } from "./KeptOnServer";
 import { DraftInput, DraftTextarea } from "./Draft";
 import { Fragment } from "preact";
 import { FADE_DEFAULTS, FADE_RANGE, type LiveController } from "../live/controller";
+import { count, mmss } from "./format";
 
 interface Props {
   lib: Library;
   setup: Setup;
-  save: (s: Setup) => Promise<void>;
   persisted: boolean | null;
-  /** Re-check the server after the address or token changed. */
-  onServer: (h: Health | null) => void;
+  /** Ends a running sync before everything here is deleted. */
+  stopSync: () => void;
+  sync: SceneSync;
   /** The live screen's controller: playback settings of this browser (crossfades). */
   ctrl: LiveController;
   /** Sends the scenes on the live screen to the server before others replace them; false when the GM keeps them. */
   leave: Leave;
 }
 
-const fmt = (n: number) => n.toLocaleString("en-US");
-const mb = (b: number) => `${(b / 1024 / 1024).toFixed(b > 100 * 1024 * 1024 ? 0 : 1)} MB`;
 
 type Conn = { state: "idle" | "checking" | "ok" | "offline" | "auth" | "error"; h?: Health; msg?: string };
 
-export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, leave }: Props) {
+export function SettingsScreen({ lib, setup, persisted, stopSync, sync, ctrl, leave }: Props) {
   const [url, setUrl] = useState(serverUrl());
   const [tok, setTok] = useState(token());
   const [showTok, setShowTok] = useState(false);
@@ -44,6 +48,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, le
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [estimate, setEstimate] = useState<{ usage?: number; quota?: number } | null>(null);
+  const [freed, setFreed] = useState<string | null>(null);
   const [, force] = useState(0);
   useEffect(() => lib.onChange(() => force((n) => n + 1)), [lib]);
 
@@ -51,7 +56,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, le
     setConn({ state: "checking" });
     setErr(null);
     const h = await health();
-    onServer(h);
+    void checkServer(); // the state in the top bar
     if (!h) {
       setCfg(null);
       setConn({ state: "offline", msg: url ? `Nothing answers at ${url}.` : "Nothing answers at this page's address." });
@@ -70,8 +75,9 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, le
   };
   useEffect(() => {
     void check();
-    void navigator.storage?.estimate?.().then(setEstimate).catch(() => undefined);
   }, []);
+  // Asked again when files came or went.
+  useEffect(() => { void navigator.storage?.estimate?.().then(setEstimate).catch(() => undefined); }, [lib.size, setup, freed]);
 
   const applyServer = () => { setServerUrl(url); setToken(tok); void check(); };
   const run = async (f: () => Promise<void>) => { setErr(null); try { await f(); } catch (e) { setErr(e); } };
@@ -84,20 +90,37 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, le
   });
   const saveDefaults = (p: Partial<AdventureSetting>) => run(async () => setCfg(await api.update({ defaults: p })));
 
-  const demo = async () => {
+  const demo = () => run(async () => {
     if (!(await leave("the test-tone demo", setBusy))) return;
     setBusy("Rendering test tones… 0%");
     try {
       const d = await buildDemo(lib, (done, total) => setBusy(`Rendering test tones… ${Math.round((100 * done) / total)}%`));
-      await save(d);
+      await setupStore.replace(d);
+      if (ctrl.t.started) ctrl.stopNow(); // what plays may be the tones of an earlier demo
+      await dropOldTones(lib, d.scenes);
     } finally { setBusy(null); }
-  };
-  const clear = async () => {
+  });
+  const unused = unusedHere(lib, setup.scenes);
+  const free = () => run(async () => {
+    if (!(await ask({
+      title: `Free ${mb(unused.bytes)}?`,
+      body: [`${unused.files.length} sound file${unused.files.length === 1 ? "" : "s"} that the scenes open now do not use ${unused.files.length === 1 ? "is" : "are"} removed from this device. The server library keeps them, and they are fetched again when they are needed.`, "Before a session without network, open its adventure first and wait until its sounds are here."],
+      ok: "Free the space",
+    }))) return;
+    setFreed(null);
+    setBusy("Freeing space…");
+    try {
+      const r = await freeUnused(lib, setup.scenes);
+      setFreed(`${mb(r.bytes)} freed.${r.kept ? ` ${r.kept} file${r.kept === 1 ? "" : "s"} stayed: the server library has no copy.` : ""}`);
+    } finally { setBusy(null); }
+  });
+  const clear = () => run(async () => {
     if (!(await ask({ title: "Delete everything stored in this browser?", body: ["All scenes and all sound files in this browser are removed. The library on the server is not touched.", "This cannot be undone."], ok: "Delete all", danger: true }))) return;
     ctrl.stopNow(); // nothing keeps sounding from files that are about to be deleted
+    stopSync();
     await lib.clear();
-    await save({ id: "current", name: "My adventure", scenes: [] });
-  };
+    await setupStore.replace(EMPTY);
+  });
 
   const s = cfg?.server;
   const d = cfg?.defaults;
@@ -105,8 +128,8 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, le
   const ceiling = cfg?.budget.env_credits_month ?? 0;
   const capNum = Number(cap);
   const capProblem = cap.trim() === "" || !Number.isInteger(capNum) || capNum < 0 ? "Enter a whole number of credits, 0 or more."
-    : ceiling && capNum === 0 ? `The server allows at most ${fmt(ceiling)} credits per month; "no cap" is not possible.`
-    : ceiling && capNum > ceiling ? `The server allows at most ${fmt(ceiling)} credits per month.`
+    : ceiling && capNum === 0 ? `The server allows at most ${count(ceiling)} credits per month; "no cap" is not possible.`
+    : ceiling && capNum > ceiling ? `The server allows at most ${count(ceiling)} credits per month.`
     : "";
   const left = usage && usage.cap ? Math.max(0, usage.cap - usage.spent - usage.reserved) : null;
 
@@ -123,7 +146,7 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, le
           <dd>
             <input id="srv-url" type="url" placeholder={`same as this page (${location.origin})`} value={url}
               onInput={(e) => setUrl((e.target as HTMLInputElement).value)} />
-            <span class="hint">Leave empty when the server also serves this app (moodforge.nhilbert.de, or npm run dev with npm run server).</span>
+            <span class="hint">Leave empty when the server also serves this app.</span>
           </dd>
           <dt><label for="srv-tok">Token</label></dt>
           <dd>
@@ -155,8 +178,22 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, le
               : <>Off: no <code>ANTHROPIC_API_KEY</code>. Scenes can still be built by hand.</>}</dd>
             <dt>Library storage</dt>
             <dd><Dot ok />{s.storage.kind === "s3" ? `Amazon S3 · ${s.storage.where}` : "Files on the server's disk"}</dd>
+            {s.backup && (
+              <>
+                <dt>Library backup</dt>
+                <dd><Dot ok={!s.backup.late && !s.backup.last_error} />{s.backup.off ? "Off: this index was restored only to try it out"
+                  : s.backup.last_at ? `Last copy of the index ${new Date(s.backup.last_at).toLocaleString()}` : "No copy of the index yet"}
+                  {s.backup.last_error && <span class="err-text"> · {s.backup.last_error}</span>}</dd>
+              </>
+            )}
+            {s.queue && (s.queue.problems.length > 0 || s.queue.unstored > 0) && (
+              <>
+                <dt>Generation waits</dt>
+                <dd><Dot ok={false} />{s.queue.problems.join(" ")}{s.queue.unstored ? ` ${s.queue.unstored} finished take${s.queue.unstored === 1 ? " is" : "s are"} kept on the server until ${s.queue.unstored === 1 ? "it" : "they"} can be stored.` : ""}</dd>
+              </>
+            )}
             <dt>Cost estimate</dt>
-            <dd>{fmt(s.rates.music_per_min)} credits per minute of music (estimate), {s.rates.sfx_per_s} per second of sound</dd>
+            <dd>{count(s.rates.music_per_min)} credits per minute of music (estimate), {s.rates.sfx_per_s} per second of sound</dd>
           </dl>
         </section>
       )}
@@ -169,26 +206,27 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, le
           <p class="hint">A request that would go over the monthly cap is refused, and queued jobs are held back once it is reached. Reused library sounds cost nothing.</p>
           <div class="meter">
             <div class="mbar"><i style={{ width: `${usage.cap ? Math.min(100, (100 * (usage.spent + usage.reserved)) / usage.cap) : 0}%` }} /></div>
-            <span><b>{fmt(usage.spent)}</b> credits used in {usage.month}{usage.reserved ? `, ${fmt(usage.reserved)} reserved for running jobs` : ""}
-              {left !== null ? <> · <b>{fmt(left)}</b> left</> : " · no cap"}</span>
+            <span><b>{count(usage.spent)}</b> credits used in {usage.month}{usage.reserved ? `, ${count(usage.reserved)} reserved for running jobs` : ""}
+              {left !== null ? <> · <b>{count(left)}</b> left</> : " · no cap"}</span>
+            {!!usage.unclear && <span class="hint">{count(usage.unclear)} of them for {usage.unclear_jobs} take{usage.unclear_jobs === 1 ? "" : "s"} that never arrived: ElevenLabs may have charged them, so they count.</span>}
           </div>
           <dl class="form">
             <dt><label for="cap">Monthly cap</label></dt>
             <dd class="inl">
               <input id="cap" type="number" min={ceiling ? 1 : 0} max={ceiling || undefined} step="1000" value={cap} aria-describedby="cap-note"
                 aria-invalid={!!capProblem} onInput={(e) => setCap((e.target as HTMLInputElement).value)} />
-              <span id="cap-note">{ceiling ? `credits (at most ${fmt(ceiling)}, the server's limit)` : "credits (0 = no cap)"}</span>
+              <span id="cap-note">{ceiling ? `credits (at most ${count(ceiling)}, the server's limit)` : "credits (0 = no cap)"}</span>
               <button class="btn" disabled={!!capProblem || Number(cap) === cfg.budget.credits_month} onClick={() => void saveCap(Number(cap))}>Save</button>
               {cfg.budget.source === "app"
-                ? <button class="lnk" onClick={() => void saveCap(null)}>Use the server's value ({cfg.budget.env_credits_month ? fmt(cfg.budget.env_credits_month) : "no cap"})</button>
+                ? <button class="lnk" onClick={() => void saveCap(null)}>Use the server's value ({cfg.budget.env_credits_month ? count(cfg.budget.env_credits_month) : "no cap"})</button>
                 : <span class="hint">from the server's .env</span>}
               {capProblem && cap !== "" && <span class="err-text" role="alert">{capProblem}</span>}
             </dd>
             {usage.planner && (
               <>
                 <dt>Planner (Claude)</dt>
-                <dd>about <b>${usage.planner.spent_usd.toFixed(2)}</b> in {usage.month}
-                  {usage.planner.cap_usd ? ` of $${usage.planner.cap_usd} (the server's limit)` : <span class="hint"> · no limit; set PLANNER_BUDGET_USD_MONTH on the server</span>}</dd>
+                <dd><span>about <b>${usage.planner.spent_usd.toFixed(2)}</b> in {usage.month}
+                  {usage.planner.cap_usd ? ` of $${usage.planner.cap_usd} (the server's limit)` : <span class="hint"> · no limit; set PLANNER_BUDGET_USD_MONTH on the server</span>}</span></dd>
               </>
             )}
           </dl>
@@ -234,9 +272,11 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, le
         </section>
       )}
 
+      {cfg && <KeptOnServer sync={sync} ctrl={ctrl} openId={setup.adventure_id} />}
+
       <section class="card">
         <h2>Crossfades</h2>
-        <p class="hint">How long music overlaps when the live screen changes it. Longer is smoother; the next track starts that long before the current one's sound ends. Stored in this browser; applies at once.</p>
+        <p class="hint">How long music overlaps when Play changes it. Longer is smoother; the next track starts that long before the current one's sound ends. Stored in this browser; applies at once.</p>
         <dl class="form">
           {([["track", "Track to track", "When one track ends and the next begins, after Skip and for a new take."],
              ["state", "State change", "Normal, Fight and Success; the fight opener still starts at once."]] as const).map(([k, label, note]) => {
@@ -263,10 +303,15 @@ export function SettingsScreen({ lib, setup, save, persisted, onServer, ctrl, le
         <dl class="form status">
           <dt>Stored here</dt>
           <dd>{lib.size} sound files{estimate?.usage !== undefined ? ` · ${mb(estimate.usage)} used` : ""}{estimate?.quota ? ` of ${mb(estimate.quota)} available` : ""}</dd>
+          {unused.bytes > 0 && (<>
+            <dt>Not needed now</dt>
+            <dd class="inl"><button class="btn" onClick={() => void free()} disabled={!!busy}>Free {mb(unused.bytes)}</button><span class="hint">Files the scenes open now do not use. The server library keeps them.</span></dd>
+          </>)}
+          {freed && <><dt /><dd><span class="hint" role="status">{freed}</span></dd></>}
           <dt>Kept safe</dt>
           <dd><Dot ok={!!persisted} warn={!persisted} />{persisted === null ? "unknown" : persisted ? "yes, the browser will not delete these files on its own" : "no: the browser may delete files when the disk runs low. Bookmarking or installing the app usually helps."}</dd>
           <dt>Test material</dt>
-          <dd class="inl"><button class="btn" data-tour="demo" onClick={() => void demo()} disabled={!!busy}>Build test-tone demo</button><span class="hint">{busy ?? "Three scenes of synthetic tones, to try the live screen without any files."}</span></dd>
+          <dd class="inl"><button class="btn" data-tour="demo" onClick={() => void demo()} disabled={!!busy}>Build test-tone demo</button><span class="hint">{busy ?? "Three scenes of synthetic tones, to try Play without any files."}</span></dd>
         </dl>
         <div class="danger">
           <button class="btn del" onClick={() => void clear()} disabled={!!busy}>Delete everything in this browser</button>
@@ -285,14 +330,13 @@ function ConnState({ c }: { c: Conn }) {
   if (c.state === "idle" || c.state === "checking") return c.state === "idle" ? null : <span class="hint">Checking…</span>;
   if (c.state === "ok")
     return <span class="ok-text"><Dot ok />Connected{c.h?.auth ? " with token" : ""}</span>;
-  return <span class="err-text" role="alert"><Dot ok={false} />{c.msg}{c.state === "offline" ? " Is the server running (npm run server), and is the address right?" : ""}</span>;
+  return <span class="err-text" role="alert"><Dot ok={false} />{c.msg}{c.state === "offline" ? " Is the server running, and is the address right?" : ""}</span>;
 }
 
 /** One music length, typed as m:ss or seconds; saved when it changes and is in range. */
 function LengthRow({ id, label, secs, min, max, perMin, onSave }: { id: string; label: string; secs: number; min: number; max: number; perMin: number; onSave: (s: number) => void }) {
-  const show = (v: number) => `${Math.floor(v / 60)}:${String(v % 60).padStart(2, "0")}`;
-  const [text, setText] = useState(show(secs));
-  useEffect(() => setText(show(secs)), [secs]);
+  const [text, setText] = useState(mmss(secs));
+  useEffect(() => setText(mmss(secs)), [secs]);
   const parse = (t: string): number | null => {
     const m = t.trim().match(/^(\d+):([0-5]?\d)$/);
     const v = m ? +m[1] * 60 + +m[2] : /^\d+$/.test(t.trim()) ? +t.trim() : NaN;
@@ -308,7 +352,7 @@ function LengthRow({ id, label, secs, min, max, perMin, onSave }: { id: string; 
           onInput={(e) => setText((e.target as HTMLInputElement).value)}
           onChange={() => { if (ok && v !== secs) onSave(v!); }} />
         <span>min:s</span>
-        <span class="hint">{ok ? `≈ ${Math.round((v! / 60) * perMin).toLocaleString("en")} credits per take` : `between ${show(min)} and ${show(max)}`}</span>
+        <span class="hint">{ok ? `≈ ${Math.round((v! / 60) * perMin).toLocaleString("en")} credits per take` : `between ${mmss(min)} and ${mmss(max)}`}</span>
       </dd>
     </>
   );
@@ -324,7 +368,7 @@ function MoodTags({ lib }: { lib: Library }) {
     setBusy(true); setErr(null); setDone("");
     try {
       const r = await tagMusicMoods(lib);
-      setDone(`Tagged ${r.server} in the server library and ${r.local} in this browser.${r.left ? ` ${r.left} could not be judged; set them by hand under Labels in the Library.` : ""}`);
+      setDone(`Tagged ${r.server} in the server library and ${r.local} in this browser.${r.problem ? ` ${r.problem}` : r.left ? ` ${r.left} could not be judged; set them by hand under Labels in the Library.` : ""}`);
     } catch (e) { setErr(e); } finally { setBusy(false); }
   };
   return (

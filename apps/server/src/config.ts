@@ -35,7 +35,7 @@ export interface Config {
     maxTokens: number;
   };
   rates: CreditRates;
-  /** Monthly credit cap for generation; 0 = no cap. */
+  /** Monthly credit cap for generation; 0 = no cap (a deliberate choice; warned about at the start). */
   budgetCreditsMonth: number;
   /** Monthly limit in US dollars for the planner's model (plans, music prompts, moods); 0 = none. Environment only. */
   plannerBudgetUsdMonth: number;
@@ -107,6 +107,26 @@ export function readConfig(env: NodeJS.ProcessEnv = process.env): Config {
   };
 }
 
+/**
+ * What to say at the start about limits that are missing: without one, a mistake or a leaked token
+ * can spend whatever the account holds. `creditCap` is the cap in force, which the app may have set.
+ */
+export function budgetWarnings(cfg: Pick<Config, "elevenlabs" | "planner" | "plannerBudgetUsdMonth">, creditCap: number): string[] {
+  const out: string[] = [];
+  if (cfg.elevenlabs.apiKey && !(creditCap > 0)) out.push("no monthly limit on ElevenLabs credits. Set BUDGET_CREDITS_MONTH in .env (60000 is a start).");
+  if (cfg.planner.kind === "anthropic" && !(cfg.plannerBudgetUsdMonth > 0)) out.push("no monthly limit on what the planner's model costs. Set PLANNER_BUDGET_USD_MONTH in .env (20 is a start).");
+  return out;
+}
+
+/** A token this short can be guessed or is a word; the server still starts, or an update would lock its GM out. */
+const TOKEN_MIN = 24;
+
+export function tokenWarnings(cfg: Pick<Config, "token">): string[] {
+  return cfg.token && cfg.token.length < TOKEN_MIN
+    ? [`MOODFORGE_TOKEN is short (${cfg.token.length} characters). Whoever guesses it can spend your credits: set a random one, for example from "openssl rand -base64 32", and enter it in Settings on each device.`]
+    : [];
+}
+
 /** Online play needs both LIVEKIT_URL and LIVEKIT_KEYS; with neither it is off, with one of them it is a mistake. */
 function livekitConfig(env: NodeJS.ProcessEnv): LiveKitConfig | undefined {
   const url = (env.LIVEKIT_URL || "").replace(/\/+$/, "");
@@ -136,6 +156,6 @@ function plannerConfig(env: NodeJS.ProcessEnv, num: (k: string, d: number) => nu
     effort,
     baseUrl: env.PLANNER_BASE_URL || undefined,
     recording: env.PLANNER_RECORDING ? resolve(env.PLANNER_RECORDING) : undefined,
-    maxTokens: num("PLANNER_MAX_TOKENS", 64000),
+    maxTokens: num("PLANNER_MAX_TOKENS", 128_000),
   };
 }

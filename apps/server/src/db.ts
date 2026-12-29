@@ -2,63 +2,32 @@
 // node:sqlite (built into Node 22) keeps the server free of native modules.
 
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AdventurePlan, AdventureSetting, Asset, AssetRequestInput, MatchCandidate, RequestSpec } from "@moodforge/domain";
+import type { AdventurePlan, AdventureView, Asset, JobStatus, JobView, RequestView, SceneVersion } from "@moodforge/domain";
 
-export type RequestStatus = "matched" | "queued" | "generating" | "ready" | "failed" | "proposed";
-export type JobStatus = "queued" | "running" | "done" | "failed";
 export type Lane = "music" | "sfx";
 
-export interface RequestRecord {
-  id: string;
-  /** Requests expanded from one input share a group (fight: opener + bed). */
-  group_id: string;
-  family_id: string;
-  status: RequestStatus;
-  input: AssetRequestInput;
-  spec: RequestSpec;
-  matches: { id: string; score: number }[];
-  reused: string[];
-  asset_ids: string[];
-  estimated_credits: number;
-  error?: string;
-  created_at: string;
-  updated_at: string;
+/** A request as it is stored; the API adds its jobs and files. */
+export type RequestRecord = Omit<RequestView, "jobs" | "assets">;
+
+/** An adventure as it is stored. Its text (source.pages) is never in the repository: published adventures are copyrighted. */
+export interface AdventureRecord extends Pick<AdventureView, "id" | "name" | "setting" | "source" | "planning" | "plan" | "created_at" | "updated_at"> {
+  /** The plan before the last planning, to go back to; after going back, the newer one. */
+  previous_plan?: AdventurePlan;
 }
 
-export interface AdventureRecord {
-  id: string;
-  name: string;
-  setting: AdventureSetting;
-  /** Uploaded text, never in the repository: published adventures are copyrighted. */
-  /** "hand": scenes built by hand in the Scenes tab, kept here so they are in step across devices; no text, no plan. */
-  source: { filename: string; kind: "pdf" | "text" | "hand"; pages: string[]; chars: number };
-  planning: { status: "idle" | "running" | "failed"; started_at?: string; error?: string; chars?: number; places?: number };
-  plan: AdventurePlan | null;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface JobRecord {
-  id: string;
+export interface JobRecord extends JobView {
   request_id: string;
   lane: Lane;
-  take: number;
-  status: JobStatus;
-  attempts: number;
   not_before: number;
   provider: string;
   model: string;
   params: Record<string, unknown>;
   estimated_credits: number;
-  credits?: number;
-  credits_source?: "provider" | "estimate";
-  asset_id?: string;
-  error?: string;
+  /** Failed without an answer: the provider may have made and charged it. Booked at its estimate. */
+  maybe_charged?: boolean;
   created_at: string;
-  started_at?: string;
-  finished_at?: string;
 }
 
 export interface DecisionRecord {
@@ -73,14 +42,29 @@ export interface DecisionRecord {
   decision: "accept" | "reject" | "generate" | "auto";
 }
 
-export class Db {
-  readonly sql: DatabaseSync;
+/** The database refused (full disk, read-only, locked), as opposed to a mistake in the program. */
+export const isDbError = (e: unknown) => (e as { code?: string } | undefined)?.code === "ERR_SQLITE_ERROR";
 
-  constructor(path: string) {
-    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
-    this.sql = new DatabaseSync(path);
-    this.sql.exec(`
-      PRAGMA journal_mode = WAL;
+/** A game master's scenes for one adventure, as the devices sync them. */
+export interface ScenesDoc { version: number; updated_at: string; scenes: unknown[] }
+
+/** Versions of a scenes document that are kept. */
+export const SCENE_VERSIONS = 20;
+
+/** Setting with the ids of deleted adventures. */
+const DELETED = "deleted_adventures";
+
+/** Request keys are only needed while a lost answer may still be asked for again. */
+const REQUEST_KEY_DAYS = 30;
+
+/**
+ * Changes of the database's structure, in order. `PRAGMA user_version` counts how many a file has
+ * had; the missing ones run on start, each in a transaction. Never edit one that was released: add
+ * the next. The first is the structure from before versions were counted, so it must do no harm to
+ * a file that has it already.
+ */
+const MIGRATIONS: string[] = [
+  `
       CREATE TABLE IF NOT EXISTS assets (
         id TEXT PRIMARY KEY, sha256 TEXT UNIQUE, kind TEXT NOT NULL, status TEXT NOT NULL,
         created_at TEXT NOT NULL, data TEXT NOT NULL);
@@ -111,7 +95,108 @@ export class Db {
       CREATE TABLE IF NOT EXISTS llm_usage (
         id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL, purpose TEXT NOT NULL, model TEXT NOT NULL,
         input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, usd REAL NOT NULL);
-    `);
+  `,
+  `
+      -- Orders by the key the browser gave them: asking again after a lost answer buys nothing twice.
+      CREATE TABLE request_keys (key TEXT PRIMARY KEY, scope TEXT NOT NULL, ref TEXT NOT NULL, at TEXT NOT NULL);
+      -- The last versions of each scenes document (the current one is in settings, "scenes:<id>").
+      CREATE TABLE scene_versions (
+        id TEXT NOT NULL, version INTEGER NOT NULL, updated_at TEXT NOT NULL, scenes TEXT NOT NULL,
+        PRIMARY KEY (id, version));
+  `,
+];
+export const SCHEMA_VERSION = MIGRATIONS.length;
+
+/** The request key was used for another order before. */
+export class KeyReused extends Error {}
+
+export class Db {
+  readonly sql: DatabaseSync;
+  /** Called after every change worth a backup (backup.ts). */
+  onChange: () => void = () => undefined;
+  private depth = 0;
+  private waiting: (() => void)[] = [];
+
+  constructor(private readonly path: string) {
+    if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
+    this.sql = this.open();
+    try { this.migrate(); } catch (e) { this.sql.close(); throw e; }
+  }
+
+  private open(): DatabaseSync {
+    const sql = new DatabaseSync(this.path);
+    try {
+      sql.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
+      sql.prepare("PRAGMA user_version").get();
+      return sql;
+    } catch (e) {
+      sql.close();
+      // On a full disk SQLite cannot make the small file it shares a WAL database with (-shm). Alone
+      // it needs none: the library can be read then, and written again once there is room.
+      if (!existsSync(this.path) || ![10, 13, 14].includes(((e as { errcode?: number }).errcode ?? 0) & 0xff)) throw e;
+      const alone = new DatabaseSync(this.path);
+      try {
+        alone.exec("PRAGMA locking_mode = EXCLUSIVE; PRAGMA busy_timeout = 5000;");
+        alone.prepare("PRAGMA user_version").get();
+        return alone;
+      } catch { alone.close(); throw e; }
+    }
+  }
+
+  private migrate() {
+    const have = Number((this.sql.prepare("PRAGMA user_version").get() as { user_version: number }).user_version);
+    if (have > SCHEMA_VERSION)
+      throw new Error(`The library index ${this.path} was written by a newer moodforge (structure ${have}, this one knows ${SCHEMA_VERSION}). Update the server, or restore a backup from before the update.`);
+    if (have === SCHEMA_VERSION) return;
+    const old = this.sql.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'assets'").get();
+    if (old && this.path !== ":memory:") {
+      // The way back, should the change or the version that brought it turn out wrong.
+      const copy = `${this.path}.structure-${have}`;
+      rmSync(copy, { force: true });
+      this.sql.prepare("VACUUM INTO ?").run(copy);
+    }
+    for (let v = have; v < SCHEMA_VERSION; v++) this.tx(() => this.sql.exec(`${MIGRATIONS[v]}; PRAGMA user_version = ${v + 1};`));
+  }
+
+  /**
+   * All of `fn`'s writes, or none if it throws. `fn` must not wait for anything (no await): the
+   * database is one connection, another request's writes would end up inside. Inside another
+   * transaction it is part of that one.
+   */
+  tx<T>(fn: () => T): T {
+    if (this.depth) return fn();
+    this.sql.exec("BEGIN IMMEDIATE");
+    this.depth++;
+    let v: T;
+    try {
+      v = fn();
+      this.sql.exec("COMMIT");
+    } catch (e) {
+      this.waiting = [];
+      try { this.sql.exec("ROLLBACK"); } catch { /* a full disk can end the transaction by itself */ }
+      throw e;
+    } finally {
+      this.depth--;
+    }
+    for (const f of this.waiting.splice(0)) f();
+    return v;
+  }
+
+  /** Runs `fn` once what is being written is safely in the database: at once, or when the transaction ends well. */
+  afterCommit(fn: () => void) {
+    if (this.depth) this.waiting.push(fn);
+    else fn();
+  }
+
+  private write(q: string, ...args: (string | number | null)[]) {
+    const r = this.sql.prepare(q).run(...args);
+    this.onChange();
+    return r;
+  }
+
+  /** Can it be written? Throws when not (disk full, file read-only). */
+  probe() {
+    this.putSetting("probe", new Date().toISOString(), { quiet: true });
   }
 
   close() {
@@ -125,18 +210,76 @@ export class Db {
     return r ? (JSON.parse(r.value) as T) : undefined;
   }
 
-  putSetting(key: string, value: unknown) {
+  /** `quiet`: the server's own bookkeeping, not worth a backup. */
+  putSetting(key: string, value: unknown, o: { quiet?: boolean } = {}) {
     if (value === undefined) this.sql.prepare(`DELETE FROM settings WHERE key = ?`).run(key);
     else this.sql.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run(key, JSON.stringify(value));
+    if (!o.quiet) this.onChange();
+  }
+
+  // ---- scenes documents ----
+
+  scenes(id: string): ScenesDoc | undefined {
+    return this.setting<ScenesDoc>(`scenes:${id}`);
+  }
+
+  /** Saves the next version of a scenes document and keeps the ones before it (SCENE_VERSIONS). */
+  putScenes(id: string, scenes: unknown[]): ScenesDoc {
+    return this.tx(() => {
+      const cur = this.scenes(id);
+      const next: ScenesDoc = { version: (cur?.version ?? 0) + 1, updated_at: new Date().toISOString(), scenes };
+      const keep = (d: ScenesDoc) => this.sql.prepare(`INSERT OR REPLACE INTO scene_versions (id, version, updated_at, scenes) VALUES (?, ?, ?, ?)`)
+        .run(id, d.version, d.updated_at, JSON.stringify(d.scenes));
+      if (cur) keep(cur); // saved before versions were kept
+      keep(next);
+      this.sql.prepare(`DELETE FROM scene_versions WHERE id = ? AND version <= ?`).run(id, next.version - SCENE_VERSIONS);
+      this.putSetting(`scenes:${id}`, next);
+      return next;
+    });
+  }
+
+  /** Kept versions, newest first, without their content. */
+  sceneVersions(id: string): SceneVersion[] {
+    const rows = this.sql.prepare(`SELECT version, updated_at, scenes FROM scene_versions WHERE id = ? ORDER BY version DESC`).all(id) as { version: number; updated_at: string; scenes: string }[];
+    return rows.map((r) => {
+      const list = JSON.parse(r.scenes) as { name?: unknown }[];
+      return { version: Number(r.version), updated_at: r.updated_at, scenes: list.length, names: list.map((x) => x?.name).filter((n): n is string => typeof n === "string") };
+    });
+  }
+
+  sceneVersion(id: string, version: number): ScenesDoc | undefined {
+    const r = this.sql.prepare(`SELECT version, updated_at, scenes FROM scene_versions WHERE id = ? AND version = ?`).get(id, version) as { version: number; updated_at: string; scenes: string } | undefined;
+    return r && { version: Number(r.version), updated_at: r.updated_at, scenes: JSON.parse(r.scenes) as unknown[] };
+  }
+
+  // ---- orders by request key ----
+
+  /**
+   * Runs `order` once per key: asked again with the same key (an answer that got lost, a second
+   * click), it returns what the first call did. `scope` says what the key was used for; the order
+   * and its key are written together. Without a key it just runs.
+   */
+  once(key: string | undefined, scope: string, order: () => string): { ref: string; repeated: boolean } {
+    return this.tx(() => {
+      if (key === undefined) return { ref: order(), repeated: false };
+      const had = this.sql.prepare(`SELECT scope, ref FROM request_keys WHERE key = ?`).get(key) as { scope: string; ref: string } | undefined;
+      if (had && had.scope !== scope) throw new KeyReused("This request key was already used for another order.");
+      if (had) return { ref: had.ref, repeated: true };
+      const ref = order();
+      const now = Date.now();
+      this.sql.prepare(`INSERT INTO request_keys (key, scope, ref, at) VALUES (?, ?, ?, ?)`).run(key, scope, ref, new Date(now).toISOString());
+      this.sql.prepare(`DELETE FROM request_keys WHERE at < ?`).run(new Date(now - REQUEST_KEY_DAYS * 86_400_000).toISOString());
+      return { ref, repeated: false };
+    });
   }
 
   // ---- assets ----
 
   putAsset(a: Asset) {
-    this.sql
-      .prepare(`INSERT INTO assets (id, sha256, kind, status, created_at, data) VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET status = excluded.status, kind = excluded.kind, data = excluded.data`)
-      .run(a.id, a.sha256 ?? null, a.kind, a.status, a.created_at, JSON.stringify(a));
+    this.write(
+      `INSERT INTO assets (id, sha256, kind, status, created_at, data) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET status = excluded.status, kind = excluded.kind, data = excluded.data`,
+      a.id, a.sha256 ?? null, a.kind, a.status, a.created_at, JSON.stringify(a));
   }
 
   asset(id: string): Asset | undefined {
@@ -161,10 +304,10 @@ export class Db {
   // ---- requests ----
 
   putRequest(r: RequestRecord) {
-    this.sql
-      .prepare(`INSERT INTO requests (id, group_id, status, created_at, data) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data`)
-      .run(r.id, r.group_id, r.status, r.created_at, JSON.stringify(r));
+    this.write(
+      `INSERT INTO requests (id, group_id, status, created_at, data) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET status = excluded.status, data = excluded.data`,
+      r.id, r.group_id, r.status, r.created_at, JSON.stringify(r));
   }
 
   request(id: string): RequestRecord | undefined {
@@ -187,12 +330,12 @@ export class Db {
   // ---- jobs ----
 
   putJob(j: JobRecord) {
-    this.sql
-      .prepare(`INSERT INTO jobs (id, request_id, lane, status, not_before, created_at, finished_at, estimated_credits, credits, data)
+    this.write(
+      `INSERT INTO jobs (id, request_id, lane, status, not_before, created_at, finished_at, estimated_credits, credits, data)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET status = excluded.status, not_before = excluded.not_before,
-                  finished_at = excluded.finished_at, credits = excluded.credits, data = excluded.data`)
-      .run(j.id, j.request_id, j.lane, j.status, j.not_before, j.created_at, j.finished_at ?? null, j.estimated_credits, j.credits ?? null, JSON.stringify(j));
+                  finished_at = excluded.finished_at, estimated_credits = excluded.estimated_credits, credits = excluded.credits, data = excluded.data`,
+      j.id, j.request_id, j.lane, j.status, j.not_before, j.created_at, j.finished_at ?? null, j.estimated_credits, j.credits ?? null, JSON.stringify(j));
   }
 
   job(id: string): JobRecord | undefined {
@@ -230,17 +373,19 @@ export class Db {
   failInterrupted(error: string): JobRecord[] {
     const running = this.jobs("running");
     const now = new Date().toISOString();
-    for (const j of running) this.putJob({ ...j, status: "failed", error, credits: j.estimated_credits, credits_source: "estimate", finished_at: now });
+    this.tx(() => {
+      for (const j of running) this.putJob({ ...j, status: "failed", error, credits: j.estimated_credits, credits_source: "estimate", maybe_charged: true, finished_at: now });
+    });
     return running;
   }
 
   // ---- adventures ----
 
   putAdventure(a: AdventureRecord) {
-    this.sql
-      .prepare(`INSERT INTO adventures (id, created_at, updated_at, data) VALUES (?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, data = excluded.data`)
-      .run(a.id, a.created_at, a.updated_at, JSON.stringify(a));
+    this.write(
+      `INSERT INTO adventures (id, created_at, updated_at, data) VALUES (?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, data = excluded.data`,
+      a.id, a.created_at, a.updated_at, JSON.stringify(a));
   }
 
   adventure(id: string): AdventureRecord | undefined {
@@ -254,12 +399,28 @@ export class Db {
     );
   }
 
+  /** Deletes an adventure with its text, plan, scenes and their earlier versions. Only its id stays, for `deleted`. */
+  deleteAdventure(id: string) {
+    this.tx(() => {
+      this.sql.prepare(`DELETE FROM adventures WHERE id = ?`).run(id);
+      this.sql.prepare(`DELETE FROM scene_versions WHERE id = ?`).run(id);
+      this.putSetting(`scenes:${id}`, undefined);
+      this.putSetting(DELETED, [...(this.setting<string[]>(DELETED) ?? []), id]);
+    });
+  }
+
+  /** The GM deleted this adventure: a device that still has it open does not know yet. */
+  deleted(id: string): boolean { return (this.setting<string[]>(DELETED) ?? []).includes(id); }
+
+  /** Writes the file anew: SQLite only marks what was deleted as free, the text would still be in it. */
+  compact() { this.sql.exec("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);"); }
+
   // ---- decisions and plays ----
 
   logDecision(d: Omit<DecisionRecord, "id" | "at"> & { at?: string }) {
-    this.sql
-      .prepare(`INSERT INTO decisions (at, request_id, kind, category, request_text, asset_id, score, decision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(d.at ?? new Date().toISOString(), d.request_id ?? null, d.kind, d.category ?? null, d.request_text, d.asset_id ?? null, d.score ?? null, d.decision);
+    this.write(
+      `INSERT INTO decisions (at, request_id, kind, category, request_text, asset_id, score, decision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      d.at ?? new Date().toISOString(), d.request_id ?? null, d.kind, d.category ?? null, d.request_text, d.asset_id ?? null, d.score ?? null, d.decision);
   }
 
   decisions(limit = 500): DecisionRecord[] {
@@ -268,7 +429,7 @@ export class Db {
 
   /** Records that an asset played in a session; repeated reports of the same pair count once. */
   logPlay(assetId: string, sessionId: string, at: string): boolean {
-    const r = this.sql.prepare(`INSERT OR IGNORE INTO plays (asset_id, session_id, at) VALUES (?, ?, ?)`).run(assetId, sessionId, at);
+    const r = this.write(`INSERT OR IGNORE INTO plays (asset_id, session_id, at) VALUES (?, ?, ?)`, assetId, sessionId, at);
     return Number(r.changes) > 0;
   }
 
@@ -281,8 +442,8 @@ export class Db {
   // ---- usage ----
 
   logLlm(u: { purpose: string; model: string; input_tokens: number; output_tokens: number; usd: number }) {
-    this.sql.prepare(`INSERT INTO llm_usage (at, purpose, model, input_tokens, output_tokens, usd) VALUES (?, ?, ?, ?, ?, ?)`)
-      .run(new Date().toISOString(), u.purpose, u.model, u.input_tokens, u.output_tokens, u.usd);
+    this.write(`INSERT INTO llm_usage (at, purpose, model, input_tokens, output_tokens, usd) VALUES (?, ?, ?, ?, ?, ?)`,
+      new Date().toISOString(), u.purpose, u.model, u.input_tokens, u.output_tokens, u.usd);
   }
 
   /** US dollars the planner's model cost in a month (YYYY-MM), every answer counted. */
@@ -292,16 +453,20 @@ export class Db {
   }
 
   /** Credits charged in a month (YYYY-MM): every job with booked credits, also one that failed after delivery; and still reserved by queued or running jobs. */
-  usage(month: string): { spent: number; reserved: number; jobs: number; estimated_jobs: number } {
+  usage(month: string): { spent: number; reserved: number; jobs: number; estimated_jobs: number; unclear: number; unclear_jobs: number } {
     const spent = this.sql
       .prepare(`SELECT COALESCE(SUM(credits), 0) AS c, COUNT(*) AS n FROM jobs WHERE credits IS NOT NULL AND substr(finished_at, 1, 7) = ?`)
       .get(month) as { c: number; n: number };
     const est = this.sql
       .prepare(`SELECT COUNT(*) AS n FROM jobs WHERE credits IS NOT NULL AND substr(finished_at, 1, 7) = ? AND json_extract(data, '$.credits_source') = 'estimate'`)
       .get(month) as { n: number };
+    // Part of `spent`: takes that never arrived, where the provider did not say whether it charged them.
+    const unclear = this.sql
+      .prepare(`SELECT COALESCE(SUM(credits), 0) AS c, COUNT(*) AS n FROM jobs WHERE credits IS NOT NULL AND substr(finished_at, 1, 7) = ? AND json_extract(data, '$.maybe_charged')`)
+      .get(month) as { c: number; n: number };
     const reserved = this.sql
       .prepare(`SELECT COALESCE(SUM(estimated_credits), 0) AS c FROM jobs WHERE status IN ('queued', 'running')`)
       .get() as { c: number };
-    return { spent: spent.c, reserved: reserved.c, jobs: spent.n, estimated_jobs: est.n };
+    return { spent: spent.c, reserved: reserved.c, jobs: spent.n, estimated_jobs: est.n, unclear: unclear.c, unclear_jobs: unclear.n };
   }
 }
