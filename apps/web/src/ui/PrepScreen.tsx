@@ -4,8 +4,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
-  activeItems, buildScenes, mergeBuiltScenes, playlistIds, DEFAULT_MOODS, DEFAULT_SETTING, locateQuote, MUSIC_MOODS, neededItems, paragraphs, soundCategory, SOUND_CATEGORIES, titleFromText,
-  type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanChanges, type PlanItem, type PlanPlace, type PlanSection,
+  activeItems, DEFAULT_MOODS, DEFAULT_SETTING, locateQuote, MUSIC_MOODS, paragraphs, soundCategory, SOUND_CATEGORIES, titleFromText,
+  type AdventurePlan, type AdventureSetting, type GameState, type PlanChanges, type PlanItem, type PlanPlace, type PlanSection,
 } from "@moodforge/domain";
 import type { Library } from "../store/library";
 import type { Setup } from "../store/db";
@@ -15,14 +15,14 @@ import { LAYER_COLOR, STATE_LABEL } from "./labels";
 import { usePreview } from "./usePreview";
 import type { Leave, NavSlot } from "./types";
 import { Problem } from "./Problem";
-import { adventures as api, assetUrl, download, health, poll, settings as serverSettings, type AdventureSummary, type AdventureView, type Health, type Usage } from "../store/server";
+import { adventures as api, assetUrl, health, settings as serverSettings, type AdventureSummary, type AdventureView, type Health, type Usage } from "../store/server";
 import { ask } from "./Confirm";
 import { costLines, plannerLeft } from "./budget";
 import { removed } from "./undo";
 import { DraftInput, DraftTextarea } from "./Draft";
 import { EditableTitle } from "./EditableTitle";
-import { planMusic } from "../store/planMusic";
-import { nameTracksAfterPlan } from "../store/planNames";
+import { openAdventure, startPlace } from "../store/openAdventure";
+import { followAndStore, orderMissing, readiness, storedHere, type LineState, type Tally } from "../store/prepare";
 
 interface Props {
   lib: Library;
@@ -47,8 +47,7 @@ const recall = () => { try { return localStorage.getItem(LAST_KEY) ?? ""; } catc
 const STATES = Object.entries(STATE_LABEL) as [GameState, string][];
 const DEFAULTS = "defaults";
 
-type Pill = "lib" | "gen" | "dem" | "run" | "rdy" | "fail";
-const PILL: Record<Pill, string> = { lib: "From library", gen: "To generate", dem: "On demand", run: "Generating…", rdy: "Ready", fail: "Failed" };
+const PILL: Record<LineState, string> = { lib: "From library", gen: "To generate", dem: "On demand", run: "Generating…", rdy: "Ready", fail: "Failed" };
 
 export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }: Props) {
   const [srv, setSrv] = useState<Health | null | undefined>(undefined);
@@ -201,46 +200,12 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
   }, [setup.name, setup.name_unsent]);
 
   // ---- local files ----
-  const localBySha = useMemo(() => {
-    const m = new Map<string, Asset>();
-    // A file this browser only lists (from synced scenes) is not stored here yet.
-    for (const a of lib.all()) if (a.sha256 && !a.remote) m.set(a.sha256, a);
-    return m;
-  }, [lib.size, adv]);
-  const extra = (i: PlanItem) => adv?.extras[i.id];
-  const isLocal = (i: PlanItem) => { const a = extra(i)?.assets ?? []; return a.length > 0 && a.every((x) => x.sha256 && localBySha.has(x.sha256)); };
-  const pill = (i: PlanItem): Pill => {
-    const x = extra(i);
-    if (x?.progress && (x.progress.state === "queued" || x.progress.state === "generating")) return "run";
-    if (x?.assets.length) return i.status === "library" ? "lib" : "rdy";
-    if (x?.progress?.state === "failed" && !x.progress.cancelled) return "fail"; // takes the GM stopped are not failures
-    return i.status === "on_demand" ? "dem" : i.status === "library" ? "lib" : "gen";
-  };
+  const localBySha = useMemo(() => storedHere(lib), [lib.size, adv]);
+  const { extra, isLocal, lineState: pill, scopeItems, tally, isReady } = readiness(adv, localBySha);
 
   const plan = adv?.plan ?? null;
   const places = plan?.places.filter((p) => !p.removed) ?? [];
   const place = places.find((p) => p.id === placeId) ?? null;
-
-  /** Items needed for a scope: one place (with the defaults it falls back to) or the whole adventure. */
-  const scopeItems = (p: PlanPlace | null): PlanItem[] => {
-    if (!plan) return [];
-    const all = neededItems(plan);
-    if (!p) return all;
-    const own = activeItems(p).filter((i) => i.status !== "on_demand");
-    const fallback = plan.defaults.filter((d) => !d.removed && d.status !== "on_demand" && !own.some((i) => i.layer === "music" && i.state === d.state));
-    return [...own, ...fallback];
-  };
-  const tally = (items: PlanItem[]) => {
-    const missing = items.filter((i) => !extra(i)?.assets.length);
-    return {
-      total: items.length,
-      local: items.filter(isLocal).length,
-      missing: missing.filter((i) => pill(i) !== "run").length,
-      running: items.filter((i) => pill(i) === "run").length,
-      credits: missing.reduce((s, i) => s + (extra(i)?.credits ?? 0), 0),
-      toStore: items.filter((i) => extra(i)?.assets.length && !isLocal(i)).length,
-    };
-  };
 
   /** Generate what is missing in a scope, wait for it, then copy every file of the scope into this browser. */
   const prepare = async (p: PlanPlace | null) => {
@@ -250,40 +215,19 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
     if (t.missing > 0) {
       const what = p ? `“${p.name}”` : "the whole adventure";
       if (!(await ask({ title: `Generate ${t.missing} missing items for ${what}?`, body: await costLines(t.credits), ok: `Generate ${t.missing} items` }))) return;
-      const ok = await act("Starting generation…", () => api.generate(adv.id, items.filter((i) => !extra(i)?.assets.length).map((i) => i.id)));
+      const ok = await act("Starting generation…", () => orderMissing(adv, items));
       if (!ok) return;
     }
     setBusy("Waiting for generation…");
     setWaiting(true);
     stopped.current = 0;
     try {
-      let a = await poll(() => api.get(adv.id), setBusy);
-      const get = async () => (await poll(() => api.news(a), setBusy)) ?? a;
-      for (;;) {
-        // Another adventure was opened meanwhile: its generation goes on on the server; stop following it here.
-        if (a.id !== shown.current) return;
-        const busyItems = items.filter((i) => { const pr = a.extras[i.id]?.progress; return pr && (pr.state === "queued" || pr.state === "generating"); });
-        setAdv(a);
-        if (!busyItems.length) break;
-        const jobs = items.map((i) => a.extras[i.id]?.progress).filter(Boolean);
-        // Counted in items, as the button and the question before were ("Generate 11 missing"); one item can be several takes.
-        setBusy(`Generating · ${jobs.filter((j) => j!.done >= j!.total).length} of ${jobs.length} items done (${jobs.reduce((s, j) => s + j!.done, 0)} of ${jobs.reduce((s, j) => s + j!.total, 0)} takes)`);
-        await new Promise((r) => setTimeout(r, 1500));
-        a = await get();
-      }
-      const assets = items.flatMap((i) => a.extras[i.id]?.assets ?? []);
-      const todo = assets.filter((x) => !x.sha256 || !localBySha.has(x.sha256));
-      let n = 0;
-      for (const x of todo) {
-        setBusy(`Storing in this browser ${++n}/${todo.length} · ${x.title}`);
-        await download(lib, x);
-      }
-      // Takes the GM stopped are not failures. (The server says which lines those are; their
-      // error text starts with "3 of 3 take(s) failed", so it cannot be told from its beginning.)
-      const failed = items.filter((i) => a.extras[i.id]?.progress?.state === "failed" && !a.extras[i.id]?.progress?.cancelled);
+      const r = await followAndStore(lib, adv, items, localBySha, { busy: setBusy, onScreen: (id) => id === shown.current, update });
+      if (!r) return;
+      const { failed, why } = r;
       if (stopped.current && !failed.length) toast(`Stopped: ${stopped.current} waiting take${stopped.current === 1 ? "" : "s"} cancelled, nothing charged for them. What was finished is stored.`);
       else if (failed.length)
-        setErr(new Error(`${failed.length === 1 ? "1 item" : `${failed.length} items`} could not be generated (${failed.map((i) => i.label).join(", ")}): ${a.extras[failed[0].id]?.progress?.error ?? "no reason given"}. Everything else is stored.`), () => void prepare(p));
+        setErr(new Error(`${failed.length === 1 ? "1 item" : `${failed.length} items`} could not be generated (${failed.map((i) => i.label).join(", ")}): ${why ?? "no reason given"}. Everything else is stored.`), () => void prepare(p));
       else toast(p ? `${p.name} is ready in this browser` : "All needed sounds are in this browser");
     } catch (e) { setErr(e, () => void prepare(p)); } finally { setBusy(null); setWaiting(false); }
   };
@@ -296,78 +240,14 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
 
   const openLive = async () => {
     if (!plan || !adv) return;
-    const other = setup.adventure_id !== adv.id;
-    /** The scenes on the live screen afterwards: a place without one is no place to start at. */
-    let opened: Set<string> | null = null;
-    // The scenes there now are sent to the server first, so they come back when they are opened
-    // again; the GM is asked only when that cannot be done.
-    if (other && !(await leave(`“${adv.name}”`, setBusy))) return;
+    let opened: Set<string> | null;
     try {
-      // 1. This browser's scenes of this adventure, in step with the other devices. A browser that
-      //    has none yet gets them here, with everything that was changed by hand elsewhere.
-      setBusy("Getting the scenes in step with your other devices…");
-      if (other) await setupStore.replace({ id: "current", name: adv.name, scenes: [], adventure_id: adv.id });
-      await syncNow();
-      const here = (await setupStore.get()) ?? { id: "current" as const, name: adv.name, scenes: [], adventure_id: adv.id };
-
-      // The sync may have told the server of scenes that were removed: their places are out of the
-      // plan, so it is asked for again. Without an answer nothing new is added, else a scene removed
-      // a moment ago would come back.
-      let cur = adv, current = true;
-      try { cur = await api.get(adv.id); update(cur); } catch { current = false; }
-
-      // 2. Music this browser added by hand that the plan does not know yet is handed to the plan.
-      try {
-        const plan = cur.plan ?? adv.plan!;
-        const shaOf = new Map(Object.values(cur.extras).flatMap((x) => x.assets).map((a) => [a.id, a.sha256]));
-        let changed = false;
-        for (const sc of here.scenes) {
-          const pl = plan.places.find((p) => p.id === sc.id && !p.removed);
-          if (!pl) continue;
-          for (const slot of sc.slots) {
-            const inPlan = new Set(playlistIds(plan, pl, slot.state).map((id) => shaOf.get(id)));
-            const held = [...slot.pins, ...(slot.opener ? [slot.opener] : [])].map((id) => lib.get(id)).filter((a): a is Asset => !!a && a.source !== "test_tone");
-            const unknown = held.filter((a) => !a.sha256 || !inPlan.has(a.sha256));
-            // An order set here before the plan kept orders is handed over once.
-            const order = !pl.music?.[slot.state] && slot.mode === "sequence" ? held : undefined;
-            if (!unknown.length && !order) continue;
-            setBusy(`Saving music added by hand to the plan · ${sc.name}`);
-            if (await planMusic(lib, adv.id, sc.id, slot.state, { adopt: unknown, ...(order ? { order, mode: "sequence" as const } : {}) })) changed = true;
-          }
-        }
-        if (changed) { cur = await api.get(adv.id); update(cur); }
-      } catch { /* the scenes keep the music either way; the plan hears of it next time */ }
-
-      // 3. What is new in the plan goes into the scenes. What the game master made of them stays:
-      //    only files not put in before are added (new places, new takes, new parts and sounds).
-      const fresh = cur.plan ?? plan;
-      const bySha = new Map(lib.all().filter((a) => a.sha256).map((a) => [a.sha256!, a]));
-      const local = (serverId: string) => {
-        const a = Object.values(cur.extras).flatMap((x) => x.assets).find((x) => x.id === serverId);
-        return a?.sha256 ? bySha.get(a.sha256) : undefined;
-      };
-      // Files still named after their prompt take the name of their plan line (store/planNames.ts).
-      try { await nameTracksAfterPlan(lib, fresh, cur.extras, local); } catch { /* the old names stay */ }
-      const built = buildScenes(fresh, local);
-      await setupStore.update((s) => {
-        const ours = s.adventure_id === adv.id;
-        const mine = ours ? s.scenes : [];
-        const scenes = mergeBuiltScenes(mine, current || !mine.length ? built : built.filter((b) => mine.some((x) => x.id === b.id)));
-        opened = new Set(scenes.map((x) => x.id));
-        // The name stays what the sync above left here (the server's, or one typed here that is still to be sent).
-        if (ours) { s.scenes = scenes; return; }
-        for (const k of ["by_hand", "name_unsent", "emptied_by_gm"] as const) delete s[k];
-        Object.assign(s, { name: cur.name, scenes, adventure_id: adv.id });
-      });
+      opened = await openAdventure(lib, { adv, current: setup.adventure_id, leave: () => leave(`“${adv.name}”`, setBusy), syncNow, busy: setBusy, update });
     } catch (e) {
       setErr(e, () => void openLive());
       return; // stay here: the live screen would show other scenes
     } finally { setBusy(null); }
-    // Start at the place on screen if it is ready, else at the first ready place.
-    const ready = (p: PlanPlace) => { const s = scopeItems(p); return s.length > 0 && s.every(isLocal); };
-    const there = places.filter((p) => !opened || opened.has(p.id));
-    const start = place && there.includes(place) && ready(place) ? place : there.find(ready);
-    onLive(start?.id);
+    if (opened) onLive(startPlace(places, place, opened, isReady)?.id);
   };
 
   const listen = async (i: PlanItem) => {
@@ -401,7 +281,7 @@ export function PrepScreen({ lib, setup, onLive, onManual, nav, syncNow, leave }
 
   const all = plan ? scopeItems(null) : [];
   const t = tally(all);
-  const anyLocal = places.some((p) => { const s = scopeItems(p); return s.length > 0 && s.every(isLocal); });
+  const anyLocal = places.some(isReady);
   const counts = plan ? {
     lib: all.filter((i) => i.status === "library").length,
     gen: all.filter((i) => i.status !== "library" && !extra(i)?.assets.length).length,
@@ -748,8 +628,8 @@ function Places({ plan, places, placeId, sectionId, progress, onPlace, onSection
 
 interface PlanColProps {
   plan: AdventurePlan; adv: AdventureView; place: PlanPlace | null; places: PlanPlace[]; sel: string | null; busy: boolean;
-  pill: (i: PlanItem) => Pill; isLocal: (i: PlanItem) => boolean;
-  scope: { total: number; local: number; missing: number; credits: number; toStore: number; running: number } | null;
+  pill: (i: PlanItem) => LineState; isLocal: (i: PlanItem) => boolean;
+  scope: Tally | null;
   onSel: (id: string) => void; onPlace: (id: string) => void; onPrepare: () => void; onMood: (m: string) => void;
   onCycle: (i: PlanItem) => void; onPrompt: (i: PlanItem, v: string) => void; onFilter: (i: PlanItem, v: string) => void; onRemove: (i: PlanItem) => void;
   /** The GM listened: the files fit the line's new description. */
