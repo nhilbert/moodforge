@@ -317,6 +317,8 @@ export interface ItemExtra {
   credits: number;
   /** Credits of one more take ("Other take"), at today's lengths. */
   take_credits: number;
+  /** Fight music that lacks its opener: credits to make the opener alone (generate with this item). */
+  opener_credits?: number;
   /**
    * Of the line's last order. `error`: why takes of it are missing, also when the line has files
    * (state "ready"). `cancelled`: the missing takes were all stopped by the GM, which is no failure.
@@ -342,9 +344,33 @@ export interface AdventureSummary { id: string; name: string; setting_name: stri
 
 type One = { adventure: AdventureView };
 
+/** GET /api/adventures/:id/progress: the state of planning and of the lines that were ordered. */
+export interface Progress { planning: AdventureView["planning"]; items: Record<string, NonNullable<ItemExtra["progress"]> & { files: number }> }
+
+/** Does the progress say anything `a` does not show yet? */
+export function isNews(a: Pick<AdventureView, "planning" | "extras">, p: Progress): boolean {
+  if (JSON.stringify(a.planning) !== JSON.stringify(p.planning)) return true;
+  const ordered = Object.entries(a.extras).filter(([, x]) => x.progress);
+  if (ordered.length !== Object.keys(p.items).length) return true;
+  return ordered.some(([id, x]) => JSON.stringify({ ...x.progress, files: x.assets.length }) !== JSON.stringify(p.items[id]));
+}
+
 export const adventures = {
   list: () => call<{ adventures: AdventureSummary[] }>("/api/adventures").then((r) => r.adventures),
   get: (id: string) => call<One>(`/api/adventures/${id}`).then((r) => r.adventure),
+  /**
+   * The adventure for polling: undefined while nothing changed since `last`. That is asked in a small
+   * answer; the whole adventure, with its text, comes only when there is news.
+   */
+  async news(last: AdventureView): Promise<AdventureView | undefined> {
+    try {
+      const p = await call<Progress>(`/api/adventures/${last.id}/progress`);
+      if (!isNews(last, p)) return undefined;
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 404)) throw e; // 404: an older server
+    }
+    return adventures.get(last.id);
+  },
   async create(body: Blob | string, filename: string, name?: string): Promise<AdventureView> {
     // Sent as a file (Blob), not JSON, so a pasted text is not mistaken for a JSON body.
     const res = await send(`/api/adventures?filename=${encodeURIComponent(filename)}${name ? `&name=${encodeURIComponent(name)}` : ""}`, { method: "POST", body: typeof body === "string" ? new Blob([body], { type: "text/plain" }) : body }, 120_000);
@@ -402,12 +428,18 @@ export interface ServerSettings {
     elevenlabs: { key: boolean; music_model: string; sfx_model: string };
     anthropic: { key: boolean; planner: "anthropic" | "recorded" | "none"; model: string | null; effort: string };
     rates: { music_per_min: number; sfx_per_s: number };
+    /** Copies of the library index in storage. Missing from older servers, like `queue`. */
+    backup?: { last_at?: string; last_error?: string; pending: boolean; late: boolean; off?: boolean };
+    /** Why generation waits, if it does, and how many finished takes wait to be stored. */
+    queue?: { problems: string[]; queued: number; running: number; unstored: number };
   };
 }
 export interface Usage {
   month: string; spent: number; reserved: number; cap: number; left: number | null;
   /** The planner's model (Claude), paid in US dollars: this month's cost and the server's limit (0 = none). */
   planner?: { spent_usd: number; cap_usd: number };
+  /** Part of `spent`: takes that never arrived and may or may not have been charged. */
+  unclear?: number; unclear_jobs?: number;
 }
 
 export const settings = {
