@@ -4,7 +4,7 @@ Generated audio is worth keeping: every reuse saves credits. With `STORAGE=s3` t
 file to a private S3 bucket in Frankfurt (`eu-central-1`). A minute after a change, and at least once a day, it also
 copies its index (the SQLite file with titles, tags, prompts, ratings, and **the full text of your adventures**, their
 plans and scenes) into that bucket as
-`backups/moodforge-latest.sqlite`, plus one copy per day. A machine without a local index (the VPS later, or a new
+`backups/moodforge-latest.sqlite`, plus one copy per day. A machine without a local index (a new server or
 laptop) restores it from there on first start: see [Restoring the index](#restoring-the-index).
 
 The browser never talks to S3 directly. It downloads through the server with short-lived signed links, so the bucket
