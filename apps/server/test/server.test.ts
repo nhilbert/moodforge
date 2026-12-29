@@ -559,9 +559,13 @@ describe("settings page", () => {
   });
 
   it("answers CORS preflights so the app can use a server on another address", async () => {
+    await app.close();
+    await start({ MOODFORGE_TOKEN: "t0ken" });
     const res = await fetch(base + "/api/settings", { method: "OPTIONS", headers: { origin: "http://localhost:5173", "access-control-request-headers": "authorization" } });
     expect(res.status).toBe(204);
     expect(res.headers.get("access-control-allow-headers")).toMatch(/authorization/);
+    const got = await fetch(base + "/api/settings", { headers: { origin: "https://app.example.com", authorization: "Bearer t0ken" } });
+    expect([got.status, got.headers.get("access-control-allow-origin")]).toEqual([200, "*"]);
   });
 });
 

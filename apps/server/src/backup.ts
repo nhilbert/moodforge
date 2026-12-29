@@ -18,7 +18,7 @@
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { newId } from "@moodforge/domain";
+import { newId, type BackupStatus } from "@moodforge/domain";
 import { SCHEMA_VERSION, type Db } from "./db";
 import { RESTORE_HOLD } from "./generation";
 import { StorageError, type ObjectStore } from "./store/types";
@@ -40,19 +40,6 @@ const DIRTY = "backup:dirty";
 const OFF = "backup:off";
 
 interface Owner { installation: string; at: string }
-
-export interface BackupStatus {
-  /** The last copy that reached storage. */
-  last_at?: string;
-  /** Why the last try failed, or why the shared copy is left alone. */
-  last_error?: string;
-  /** Changes are waiting for the next backup. */
-  pending: boolean;
-  /** No copy for more than a day although there should be one, or the shared copy belongs to another installation. */
-  late: boolean;
-  off?: boolean;
-  installation: string;
-}
 
 export interface BackupOptions {
   log?: (m: string) => void;

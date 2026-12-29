@@ -9,8 +9,9 @@
 import {
   expandRequest, freeAssetTitle, generationPrompt, planRequest, estimateTakeCredits, newId, specKey,
   type Asset, type AssetRequestInput, type CreditRates, type MusicLengths, type RequestChoices, type RequestSpec, type RequestPlan,
+  type Preview, type QueueStatus, type RequestStatus, type RequestView, type Submitted,
 } from "@moodforge/domain";
-import type { Db, JobRecord, Lane, RequestRecord, RequestStatus } from "./db";
+import type { Db, JobRecord, Lane, RequestRecord } from "./db";
 import { GenerationError, type AudioGenerator, type GenerateResult } from "./elevenlabs";
 import type { LibraryService } from "./library";
 import type { Spool, SpooledTake } from "./spool";
@@ -42,17 +43,6 @@ export interface GenerationOptions {
   log?: (msg: string) => void;
 }
 
-/** What the queue does, for the settings page. */
-export interface QueueStatus {
-  /** Why no new take is made at the moment; empty when all is well. */
-  problems: string[];
-  since?: string;
-  queued: number;
-  running: number;
-  /** Takes made and paid for that wait to be stored. */
-  unstored: number;
-}
-
 /** The library as a set of previews sees it: read once for a whole plan, not once per line. */
 export interface MatchContext {
   library: Asset[];
@@ -66,20 +56,7 @@ export class BudgetError extends Error {
   }
 }
 
-export interface RequestView extends RequestRecord {
-  jobs: Pick<JobRecord, "id" | "take" | "status" | "attempts" | "error" | "credits" | "credits_source" | "asset_id" | "started_at" | "finished_at">[];
-  assets: Asset[];
-}
-
 export type SpecPick = "opener" | "no-opener";
-export interface Submitted { group_id: string; requests: RequestView[]; estimated_credits: number }
-
-export interface Preview {
-  specs: { spec: RequestSpec; plan: RequestPlan }[];
-  estimated_credits: number;
-  budget: { cap: number; spent: number; reserved: number };
-}
-
 /** Plays in this window count towards exposure (wear-out of music across evenings). */
 export const EXPOSURE_WINDOW_DAYS = 120;
 

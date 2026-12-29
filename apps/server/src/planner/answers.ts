@@ -2,8 +2,9 @@
 // used (cut off, not valid) or something goes wrong after it, it can still be looked at, or replayed
 // without cost with PLANNER=recorded. Private like the adventure itself: it quotes the text.
 
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { quoteFinder } from "@moodforge/domain";
 
 const KEEP = 20;
 
@@ -23,4 +24,14 @@ export function answerFiles(dir: string, log: (m: string) => void = () => {}): (
       return undefined;
     }
   };
+}
+
+/** Deletes the answers about an adventure that is deleted: those that quote its text. */
+export function forgetAnswers(dir: string, pages: string[]) {
+  if (!existsSync(dir)) return;
+  const find = quoteFinder(pages);
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".txt"))) {
+    const quotes = [...readFileSync(join(dir, f), "utf8").matchAll(/"quote"\s*:\s*("(?:[^"\\]|\\.)*")/g)].map((m) => { try { return JSON.parse(m[1]) as string; } catch { return ""; } });
+    if (quotes.some((q) => q.length >= 12 && find(q, 1))) rmSync(join(dir, f), { force: true });
+  }
 }

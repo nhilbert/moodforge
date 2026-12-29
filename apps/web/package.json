@@ -6,7 +6,6 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && vite build -c vite.listen.config.ts",
-    "preview": "vite preview",
     "dev:listen": "vite -c vite.listen.config.ts"
   },
   "dependencies": {

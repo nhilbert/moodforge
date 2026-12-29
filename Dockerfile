@@ -1,7 +1,9 @@
 # moodforge library server + built browser app in one container (amd64 and arm64; apps-1 is arm64).
 # Data (SQLite index, signing key) lives in /data (mount a volume); audio lives in S3 (STORAGE=s3).
 # Settings come from the environment, see .env.example. Deployed with the apps-server setup (./deploy.sh moodforge).
-FROM node:24-slim AS build
+# The same image on every build: the version for the reader, the digest is what counts. Dependabot raises both
+# (.github/dependabot.yml); the major version is the one in .nvmrc.
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/domain/package.json packages/domain/
@@ -12,7 +14,7 @@ COPY packages/domain packages/domain
 COPY apps/web apps/web
 RUN npm run build
 
-FROM node:24-slim
+FROM node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 # ffmpeg measures duration and loudness of generated files on the server
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 WORKDIR /app

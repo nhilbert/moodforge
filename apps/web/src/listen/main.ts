@@ -6,6 +6,7 @@
 // trying on its own once the player pressed Listen (that press also lets the browser play sound).
 
 import { DisconnectReason, Room, RoomEvent, Track, type RemoteAudioTrack, type RemoteTrack } from "livekit-client";
+import type { ListenPass } from "@moodforge/domain";
 import "./listen.css";
 
 const NAME_KEY = "moodforge.listen.name";
@@ -95,9 +96,12 @@ async function connect() {
   const n = ++attempt;
   const current = () => wanted && n === attempt;
   status("Connecting…", "wait");
-  let pass: { url: string; token: string };
+  let pass: ListenPass;
   try {
-    const r = await fetch(`/api/listen/${encodeURIComponent(code)}?name=${encodeURIComponent(nameEl.value.trim())}`, { cache: "no-store" });
+    // The name goes in the body: addresses end up in the logs of the servers on the way.
+    const r = await fetch(`/api/listen/${encodeURIComponent(code)}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: nameEl.value.trim() }), cache: "no-store",
+    });
     if (!current()) return;
     if (r.status === 404) return later("Waiting for the GM to go online. This page keeps trying.");
     if (!r.ok) return later(`The server answered ${r.status}. Trying again shortly.`);

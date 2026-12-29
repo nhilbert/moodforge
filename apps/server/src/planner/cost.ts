@@ -1,7 +1,7 @@
 // What the planner's model costs: list prices, limits per model, the cost of an answer from its
 // usage, and an estimate before the call. Pure, so the budget's arithmetic is tested on its own.
 
-import type { PlannerUsage } from "@moodforge/domain";
+import type { PlanCost, PlannerUsage } from "@moodforge/domain";
 
 interface ModelInfo {
   /** USD per million tokens. */
@@ -81,14 +81,6 @@ export function costOf(name: string, u: Usage): { input_tokens: number; output_t
 
 /** Tokens of a text, on the high side: German text has about three characters per token. */
 export const tokensOf = (chars: number): number => Math.ceil(chars / 3);
-
-/** What a plan will probably cost, in US dollars. */
-export interface PlanCost {
-  low: number;
-  high: number;
-  /** The most one answer can cost: it writes up to the output limit. */
-  max: number;
-}
 
 /**
  * Cost of a plan before it is made. How much the model writes (thinking included) is known only

@@ -13,7 +13,9 @@ import { dropOldTones, freeUnused, unusedHere } from "../store/space";
 import type { Leave } from "./types";
 import { buildDemo } from "../store/demo";
 import { ApiError, checkServer, health, serverUrl, tagMusicMoods, setServerUrl, setToken, settings as api, token, type Health, type ServerSettings, type Usage } from "../store/server";
+import type { SceneSync } from "../store/sceneSync";
 import { ask } from "./Confirm";
+import { KeptOnServer } from "./KeptOnServer";
 import { DraftInput, DraftTextarea } from "./Draft";
 import { Fragment } from "preact";
 import { FADE_DEFAULTS, FADE_RANGE, type LiveController } from "../live/controller";
@@ -24,6 +26,7 @@ interface Props {
   persisted: boolean | null;
   /** Ends a running sync before everything here is deleted. */
   stopSync: () => void;
+  sync: SceneSync;
   /** The live screen's controller: playback settings of this browser (crossfades). */
   ctrl: LiveController;
   /** Sends the scenes on the live screen to the server before others replace them; false when the GM keeps them. */
@@ -34,7 +37,7 @@ const fmt = (n: number) => n.toLocaleString("en-US");
 
 type Conn = { state: "idle" | "checking" | "ok" | "offline" | "auth" | "error"; h?: Health; msg?: string };
 
-export function SettingsScreen({ lib, setup, persisted, stopSync, ctrl, leave }: Props) {
+export function SettingsScreen({ lib, setup, persisted, stopSync, sync, ctrl, leave }: Props) {
   const [url, setUrl] = useState(serverUrl());
   const [tok, setTok] = useState(token());
   const [showTok, setShowTok] = useState(false);
@@ -268,6 +271,8 @@ export function SettingsScreen({ lib, setup, persisted, stopSync, ctrl, leave }:
           </dl>
         </section>
       )}
+
+      {cfg && <KeptOnServer sync={sync} ctrl={ctrl} openId={setup.adventure_id} />}
 
       <section class="card">
         <h2>Crossfades</h2>

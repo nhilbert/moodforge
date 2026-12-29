@@ -1,13 +1,14 @@
 // Adventure planning and generation against a recorded planner answer and the fake generator.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { TAKE_VARIATIONS, type RawPlan } from "@moodforge/domain";
 import { createApp, type App } from "../src/app";
 import { readConfig } from "../src/config";
-import { extractPages } from "../src/adventures";
+import { extractPages } from "../src/extract";
+import { PlannerBudget } from "../src/planner/budget";
 import { RecordedPlanner } from "../src/planner/recorded";
 import { userMessage } from "../src/planner/prompt";
 import { GenerationError } from "../src/elevenlabs";
@@ -384,7 +385,7 @@ describe("a planner run", () => {
 
   it("ends at the deadline with a reason", async () => {
     const { AdventureService } = await import("../src/adventures");
-    const s = new AdventureService(app.db, app.gen, byHand() as never, () => undefined, undefined, 0, 20);
+    const s = new AdventureService(app.db, app.gen, byHand() as never, new PlannerBudget(app.db), () => undefined, undefined, 20);
     const id = await upload();
     s.startPlanning(id);
     await s.whenPlanned(id);
@@ -406,7 +407,7 @@ describe("a planner run", () => {
     await app.adventures.whenPlanned(a);
     // Less left than a plan needs at least: refused before anything is paid.
     expect((await api(`/api/adventures/${b}/plan`, { json: {} })).body.error).toMatch(/about \$0.50 or more/);
-    expect(app.adventures.plannerUsage()).toMatchObject({ spent_usd: 2.9, reserved_usd: 0 });
+    expect(app.plannerBudget.usage()).toMatchObject({ spent_usd: 2.9, reserved_usd: 0 });
   });
 });
 
@@ -539,9 +540,74 @@ describe("mood tags", () => {
   });
 });
 
+describe("going back to an earlier version of the scenes", () => {
+  it("counts like a save: a place whose scene is back is in the plan again", async () => {
+    const a = await planned();
+    const [one, two] = a.plan.places.filter((p: any) => !p.removed).map((p: any) => p.id) as string[];
+    const removed = async (id: string) => (await api(`/api/adventures/${a.id}`)).body.adventure.plan.places.find((p: any) => p.id === id).removed ?? false;
+    const v1 = (await api(`/api/scenes/${a.id}`, { method: "PUT", json: { base: 0, scenes: [{ id: one, name: "One" }, { id: two, name: "Two" }] } })).body.version;
+    const v2 = (await api(`/api/scenes/${a.id}`, { method: "PUT", json: { base: v1, scenes: [{ id: one, name: "One" }] } })).body.version;
+    expect(await removed(two)).toBe(true);
+    expect((await api(`/api/scenes/${a.id}/versions/${v1}/restore`, { method: "POST" })).body).toMatchObject({ version: v2 + 1, restored: v1 });
+    expect(await removed(two)).toBe(false);
+    await api(`/api/scenes/${a.id}/versions/${v2}/restore`, { method: "POST" });
+    expect(await removed(two)).toBe(true);
+  });
+});
+
+describe("deleting an adventure", () => {
+  const PASSAGE = "lantern swings above the seventh stair";
+  it("removes text, plan, scenes and versions, also from the files; the library stays", async () => {
+    const a = await planned();
+    await api("/api/assets?kind=fx&filename=knock.wav", { body: wav(0.2, 300) });
+    const gone = (await api("/api/adventures?filename=secret.txt", { body: `${PASSAGE}. `.repeat(400) })).body.adventure;
+    await api(`/api/scenes/${gone.id}`, { method: "PUT", json: { base: 0, scenes: [{ id: "s1", name: PASSAGE }] } });
+    await api(`/api/scenes/${gone.id}`, { method: "PUT", json: { base: 1, scenes: [] } });
+    const answers = join(dir, "planner-answers");
+    mkdirSync(answers, { recursive: true });
+    writeFileSync(join(answers, "1.txt"), JSON.stringify({ quote: PASSAGE }));
+    writeFileSync(join(answers, "2.txt"), JSON.stringify({ quote: "a passage from another book" }));
+
+    expect(await api(`/api/adventures/${gone.id}`, { method: "DELETE" })).toEqual({ status: 200, body: { deleted: gone.id } });
+    expect((await api(`/api/adventures/${gone.id}`)).status).toBe(404);
+    expect((await api("/api/adventures")).body.adventures.map((x: any) => x.id)).toEqual([a.id]);
+    expect((await api(`/api/scenes/${gone.id}/versions`)).body.versions ?? []).toEqual([]);
+    expect(app.db.assets()).toHaveLength(1);
+    expect(readdirSync(answers)).toEqual(["2.txt"]);
+    // Not only marked as free: no file of the data folder holds the text any more.
+    for (const f of readdirSync(dir).filter((x) => x.startsWith("moodforge.sqlite"))) expect(readFileSync(join(dir, f)).includes(PASSAGE), f).toBe(false);
+    expect((await api(`/api/adventures/${gone.id}`, { method: "DELETE" })).status).toBe(404);
+  });
+
+  it("is not undone by a device that still has its scenes open", async () => {
+    const id = "hand-set-0001";
+    await api("/api/adventures/by-hand", { json: { id, name: "Harbour" } });
+    await api(`/api/scenes/${id}`, { method: "PUT", json: { base: 0, scenes: [{ id: "s1" }] } });
+    await api(`/api/adventures/${id}`, { method: "DELETE" });
+    const deleted = { status: 410, body: { code: "deleted", error: expect.stringMatching(/deleted on the server/) } };
+    expect(await api(`/api/scenes/${id}`)).toMatchObject(deleted);
+    expect(await api(`/api/scenes/${id}`, { method: "PUT", json: { base: 0, scenes: [{ id: "s1" }] } })).toMatchObject(deleted);
+    expect(await api("/api/adventures/by-hand", { json: { id, name: "Harbour" } })).toMatchObject(deleted);
+    expect(app.db.adventures()).toHaveLength(0);
+  });
+
+  it("waits until planning is over, and takes back what is still queued", async () => {
+    const a = await planned();
+    planner = Object.assign(new RecordedPlanner(raw, 50_000));
+    await app.close();
+    await start();
+    await api(`/api/adventures/${a.id}/plan`, { json: {} });
+    expect((await api(`/api/adventures/${a.id}`, { method: "DELETE" })).status).toBe(409);
+    await api(`/api/adventures/${a.id}/plan/cancel`, { json: {} });
+    await api(`/api/adventures/${a.id}/generate`, { json: {} });
+    await api(`/api/adventures/${a.id}`, { method: "DELETE" });
+    expect(app.db.jobs("queued")).toHaveLength(0);
+  });
+});
+
 describe("pdf text", () => {
   it("drops running headers and footers", async () => {
-    const { stripRunningLines } = await import("../src/adventures");
+    const { stripRunningLines } = await import("../src/extract");
     const body = ["The mill.", "The cellar.", "The river.", "The road."];
     const pages = body.map((b, n) => `${n + 1}Guide · Draft 3\n${b}\nSection 1 of 4 continues\nFooter line`);
     // Repeating edge lines go, digits ignored; the body stays.

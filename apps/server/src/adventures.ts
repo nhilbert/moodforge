@@ -3,54 +3,14 @@
 
 import {
   bringBackPlace, buildPlan, changePlaylist, itemRequest, isMusicMood, isSoundCategory, neededItems, newId, noteRemovedPlaces, planChanges, restorePlan, DEFAULT_SETTING,
-  type AdventurePlan, type AdventureSetting, type Asset, type GameState, type PlanChanges, type PlanItem, type PlanPlace, type PlanStatus, type Vocals,
+  type AdventurePlan, type AdventureProgress, type AdventureSetting, type AdventureSummary, type AdventureView, type Asset, type ItemExtra, type ItemProgress, type PlanItem, type PlanPlace, type PlanStatus, type PlaylistPatch, type Vocals,
 } from "@moodforge/domain";
 import type { AdventureRecord, Db } from "./db";
 import { BudgetError, CANCELLED, type GenerationService, type MatchContext } from "./generation";
-import type { PlanCost } from "./planner/cost";
-import { PlannerError, type LlmPlanner, type MoodItem, type MoodResult, type MusicPromptInput } from "./planner/types";
-
-export interface ItemProgress {
-  /** Of the line's last order. "ready" also when takes of it failed but the line has files: see `error`. */
-  state: "queued" | "generating" | "ready" | "failed";
-  done: number;
-  total: number;
-  /** Why takes of the last order are missing, also when the line has files from before or from the other takes. */
-  error?: string;
-  /** The takes that are missing were all stopped by the GM before they started: not a failure, nothing was charged. */
-  cancelled?: boolean;
-}
-
-export interface ItemExtra {
-  /** Credits still to spend if this item is generated now (0 when filled or fully matched). */
-  credits: number;
-  /** Credits of one more take ("Other take"), at today's lengths. */
-  take_credits: number;
-  /** Fight music that has its long takes but no opener (its take failed): credits to make the opener alone, with generate. */
-  opener_credits?: number;
-  progress?: ItemProgress;
-  assets: Asset[];
-}
-
-/** A change to a place's playlist for one state; tracks as sha256 of their content. */
-export interface PlaylistPatch {
-  state: GameState;
-  add?: string[];
-  /** Tracks a browser still holds: added unless the GM took them out. */
-  adopt?: string[];
-  remove?: string[];
-  order?: string[];
-  mode?: "shuffle" | "sequence";
-}
-
-export interface AdventureView extends Omit<AdventureRecord, "previous_plan"> {
-  extras: Record<string, ItemExtra>;
-  planner_ready: boolean;
-  /** What planning would cost now, in US dollars; absent when the model's price is not known. */
-  plan_cost?: PlanCost;
-  /** The other plan the GM can go to: the one before the last planning, or (`newer`) the one undone. */
-  other_plan?: { at: string; model: string; newer: boolean; changes: PlanChanges };
-}
+import { Conflict, Deleted, NotFound } from "./errors";
+import { extractPages, InvalidUpload } from "./extract";
+import type { PlannerBudget } from "./planner/budget";
+import { PlannerError, type LlmPlanner } from "./planner/types";
 
 /** One planner run in this process. */
 interface Run {
@@ -66,88 +26,22 @@ const PLAN_DEADLINE_MS = 60 * 60_000;
 class Stopped extends Error {}
 class ShuttingDown extends Error {}
 
-export class NotFound extends Error {}
-/** The planner's monthly dollar limit is reached: no new call to the model this month. */
-export class PlannerBudgetError extends Error {}
-export class Conflict extends Error {}
-/** The uploaded adventure cannot be used (not PDF or text, damaged, no text layer). */
-export class InvalidUpload extends Error {}
-
 const INTERRUPTED_PLAN = "Planning was interrupted by a server restart. Plan again.";
+/** What a device is told that still has the scenes of a deleted adventure open. */
+export const DELETED = "This adventure was deleted on the server. Its scenes are on this device only, until others are opened.";
 const DONE = new Set(["matched", "ready", "failed", "proposed"]);
-const PAGE_CHARS = 3000;
-const usd = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
-
-/** PDF text per page; plain text split at form feeds, else into pages of about 3000 characters. */
-export async function extractPages(body: Buffer, filename: string): Promise<{ kind: "pdf" | "text"; pages: string[]; title?: string }> {
-  const isPdf = body.subarray(0, 5).toString("latin1") === "%PDF-" || /\.pdf$/i.test(filename);
-  if (isPdf) {
-    const { extractText, getDocumentProxy, getMeta } = await import("unpdf");
-    const pdf = await getDocumentProxy(new Uint8Array(body)).catch((e: Error) => {
-      throw new InvalidUpload(/password/i.test(e.message) ? "This PDF is password-protected. Remove the protection and upload it again." : "This PDF could not be read; it may be damaged. Try exporting it again, or paste the text.");
-    });
-    const { text } = await extractText(pdf, { mergePages: false });
-    const meta = await getMeta(pdf).catch(() => null);
-    const title = (meta?.info as { Title?: string } | undefined)?.Title?.trim();
-    return { kind: "pdf", pages: stripRunningLines(text.map((t) => t.replace(/\u0000/g, "").normalize("NFC").trim())), title: title || undefined };
-  }
-  if (looksBinary(body))
-    throw new InvalidUpload(/\.(docx?|odt|rtf|epub)$/i.test(filename)
-      ? "Word, OpenDocument and e-book files cannot be read. Save the adventure as PDF or plain text first."
-      : "This is not a PDF or text file. Use PDF, Markdown or plain text.");
-  const text = body.toString("utf8").replace(/\r\n/g, "\n").normalize("NFC");
-  if (text.includes("\f")) return { kind: "text", pages: text.split("\f").map((p) => p.trim()).filter(Boolean) };
-  const pages: string[] = [];
-  let cur = "";
-  for (const para of text.split(/\n{2,}/)) {
-    if (cur && cur.length + para.length > PAGE_CHARS) { pages.push(cur.trim()); cur = ""; }
-    cur += para + "\n\n";
-  }
-  if (cur.trim()) pages.push(cur.trim());
-  return { kind: "text", pages };
-}
-
-/** Zip containers (docx, odt, epub) and other binaries: NUL bytes or many control characters. */
-function looksBinary(b: Buffer): boolean {
-  const head = b.subarray(0, 4096);
-  if (head.subarray(0, 2).toString("latin1") === "PK") return true;
-  let ctrl = 0;
-  for (const c of head) { if (c === 0) return true; if (c < 9 || (c > 13 && c < 32)) ctrl++; }
-  return ctrl > head.length * 0.05;
-}
-
-/** Removes running headers and footers: lines (digits ignored) that repeat on at least half the pages. */
-export function stripRunningLines(pages: string[]): string[] {
-  if (pages.length < 4) return pages;
-  const key = (l: string) => l.replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
-  const count = new Map<string, number>();
-  // Only the first and last two lines of a page can be running lines.
-  const edge = (lines: string[]) => new Set([...lines.slice(0, 2), ...lines.slice(-2)]);
-  for (const p of pages) for (const k of new Set([...edge(p.split("\n"))].map(key).filter((k) => k.length > 3))) count.set(k, (count.get(k) ?? 0) + 1);
-  const limit = Math.ceil(pages.length / 2);
-  return pages.map((p) => {
-    const lines = p.split("\n");
-    const e = edge(lines);
-    return lines.filter((l) => !e.has(l) || (count.get(key(l)) ?? 0) < limit).join("\n").trim();
-  });
-}
 
 export class AdventureService {
   private readonly running = new Map<string, Run>();
-  /** The most the planner's calls now running can still cost, in US dollars. */
-  private reservedUsd = 0;
-  /** Ends the small calls to the planner's model (music prompts, moods) when the server stops. */
-  private readonly closing = new AbortController();
 
   constructor(
     private readonly db: Db,
     private readonly gen: GenerationService,
     private readonly planner: LlmPlanner | null,
+    private readonly budget: PlannerBudget,
     private readonly log: (m: string) => void = () => {},
     /** Setting a new adventure starts with (settings page). */
     private readonly defaults: () => AdventureSetting = () => DEFAULT_SETTING,
-    /** Monthly limit in US dollars for the planner's model; 0 = none (PLANNER_BUDGET_USD_MONTH). */
-    private readonly plannerBudgetUsd = 0,
     private readonly planDeadlineMs = PLAN_DEADLINE_MS,
   ) {
     try { this.recoverInterrupted(); } catch (e) {
@@ -170,73 +64,11 @@ export class AdventureService {
     }
   }
 
-  /**
-   * Why no new call to the planner's model may be made, or undefined. A call must fit into what is
-   * left of the month's limit with the least it will probably cost, after what is spent and what
-   * the calls now running can still cost at most. So a single call can pass the limit only by what
-   * it writes beyond that, and calls side by side cannot pass it together.
-   */
-  private noBudget(least: number, own = 0): string | undefined {
-    const cap = this.plannerBudgetUsd;
-    if (!(cap > 0)) return undefined;
-    const spent = this.db.llmSpent(new Date().toISOString().slice(0, 7));
-    const held = Math.max(0, this.reservedUsd - own);
-    const where = "(PLANNER_BUDGET_USD_MONTH on the server)";
-    if (spent >= cap) return `The planner's budget for this month is used up: about ${usd(spent)} of ${usd(cap)} ${where}.`;
-    if (spent + held >= cap || (held && spent + held + least > cap)) return `Another planner call is still running and may need the rest of this month's budget of ${usd(cap)} ${where}. Try again when it is done.`;
-    if (spent + least > cap) return `This would cost about ${usd(least)} or more, and only ${usd(cap - spent)} of this month's planner budget of ${usd(cap)} is left ${where}.`;
-    return undefined;
-  }
-
-  /** Holds back what a call can cost at most until the returned function is called; its true cost is booked when the answer is there (logLlm). */
-  private reserve(least: number, most: number): () => void {
-    const no = this.noBudget(least);
-    if (no) throw new PlannerBudgetError(no);
-    this.reservedUsd += most;
-    let held = true;
-    return () => { if (held) { held = false; this.reservedUsd = Math.max(0, this.reservedUsd - most); } };
-  }
-
-  /** What the planner's model cost this month, and its limit (0 = none). */
-  plannerUsage() {
-    return { spent_usd: this.db.llmSpent(new Date().toISOString().slice(0, 7)), cap_usd: this.plannerBudgetUsd, reserved_usd: Math.round(this.reservedUsd * 1000) / 1000 };
-  }
-
-  /** A music prompt for a hand-built scene (Scenes tab), written by the planner's model. */
-  async musicPrompt(input: MusicPromptInput): Promise<string> {
-    if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
-    const release = this.reserve(0, this.planner.smallCallUsd ?? 0);
-    try {
-      return await this.planner.musicPrompt(input, AbortSignal.any([this.closing.signal, AbortSignal.timeout(60_000)]));
-    } catch (e) {
-      if (e instanceof PlannerError) throw new Conflict(e.message);
-      throw e;
-    } finally {
-      release();
-    }
-  }
-
-  /** Moods for tracks, judged by the planner's model (see LlmPlanner.musicMoods). */
-  async musicMoods(items: MoodItem[]): Promise<MoodResult> {
-    if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
-    if (!items.length) return { moods: {} };
-    const most = this.planner.smallCallUsd ?? 0;
-    const release = this.reserve(0, most);
-    try {
-      return await this.planner.musicMoods(items, AbortSignal.any([this.closing.signal, AbortSignal.timeout(5 * 60_000)]), () => this.noBudget(0, most));
-    } catch (e) {
-      if (e instanceof PlannerError) throw new Conflict(e.message);
-      throw e;
-    } finally {
-      release();
-    }
-  }
-
   get plannerInfo() {
     return this.planner ? { provider: this.planner.provider, model: this.planner.model } : null;
   }
 
-  list() {
+  list(): AdventureSummary[] {
     return this.db.adventures().map(({ id, name, setting, plan, planning, updated_at, source }) => ({
       id, name, setting_name: setting.name, places: plan?.places.filter((p) => !p.removed).length ?? 0,
       planning: planning.status, updated_at, pages: source.pages.length, kind: source.kind,
@@ -273,6 +105,7 @@ export class AdventureService {
       if (had.source.kind !== "hand") throw new Conflict("An adventure with this id exists already.");
       return { rec: had, created: false };
     }
+    if (this.db.deleted(id)) throw new Deleted(DELETED);
     const now = new Date().toISOString();
     const rec: AdventureRecord = {
       id,
@@ -316,6 +149,25 @@ export class AdventureService {
     return this.view(id);
   }
 
+  /** Called with an adventure that is about to be deleted: what else of its text is kept goes too (app.ts). */
+  onDelete: (r: AdventureRecord) => void = () => undefined;
+
+  /**
+   * Deletes an adventure: text, plan, scenes and their versions. The sounds made for it stay in the
+   * library, with their prompts, and what they cost stays booked. Takes still waiting are not made.
+   */
+  remove(id: string) {
+    const r = this.get(id);
+    if (this.running.has(id)) throw new Conflict("The adventure is being planned at the moment. Stop it first, then delete the adventure.");
+    this.gen.cancel(this.groups(r));
+    this.db.deleteAdventure(id);
+    this.log(`deleted an adventure and its scenes (${id})`);
+    try { this.onDelete(r); this.db.compact(); } catch (e) {
+      // It is deleted for everyone; only traces of it stay in the data folder.
+      this.log(`traces of the deleted adventure may still be in the data folder: ${(e as Error).message}`);
+    }
+  }
+
   /** Starts the planner in the background; poll the adventure for progress. */
   startPlanning(id: string): AdventureView {
     if (!this.planner) throw new Conflict("No planner configured: set ANTHROPIC_API_KEY for the server.");
@@ -325,14 +177,14 @@ export class AdventureService {
     if (r.planning.status === "running" && this.running.has(id)) return this.view(id);
     if (this.stopping) throw new Conflict("The server is shutting down. Try again in a moment.");
     const cost = this.planner.estimate?.(r.source.chars, r.plan ?? undefined);
-    const release = this.reserve(cost?.low ?? 0, cost?.max ?? 0);
+    const release = this.budget.reserve(cost?.low ?? 0, cost?.max ?? 0);
     r.planning = { status: "running", started_at: new Date().toISOString(), chars: 0, places: 0 };
     this.save(r);
     const ac = new AbortController();
     const deadline = setTimeout(() => ac.abort(new PlannerError(`Planning took longer than ${Math.round(this.planDeadlineMs / 60_000)} minutes and was given up. Split the adventure into parts, or choose less thinking (PLANNER_EFFORT on the server).`)), this.planDeadlineMs);
     const call = this.planner.plan(
       { title: r.name, pages: r.source.pages, setting: r.setting, previous: r.plan ?? undefined },
-      this.noteProgress(id, ac.signal), ac.signal, () => this.noBudget(cost?.low ?? 0, cost?.max ?? 0),
+      this.noteProgress(id, ac.signal), ac.signal, () => this.budget.refusal(cost?.low ?? 0, cost?.max ?? 0),
     );
     const settled = call.then(release, release);
     const done = this.finishPlan(id, call, ac.signal).finally(() => { clearTimeout(deadline); this.running.delete(id); });
@@ -359,7 +211,6 @@ export class AdventureService {
   /** For the server's shutdown: ends all planner runs, waiting a moment so that their cost is booked before the database closes. */
   async stop(waitMs = 2000): Promise<void> {
     this.stopping = true;
-    this.closing.abort();
     const runs = [...this.running.values()];
     for (const { ac } of runs) ac.abort(new ShuttingDown());
     let t: NodeJS.Timeout | undefined;
@@ -587,11 +438,12 @@ export class AdventureService {
     this.save(r);
   }
 
+  private groups(r: AdventureRecord) { return this.items(r).map(({ item }) => item.request_group).filter((g): g is string => !!g); }
+
   /** Cancels everything of this adventure still waiting in the queue; returns how many takes. */
   cancel(id: string): { adventure: AdventureView; cancelled: number } {
     const r = this.get(id);
-    const groups = this.items(r).map(({ item }) => item.request_group).filter((g): g is string => !!g);
-    const cancelled = this.gen.cancel(groups);
+    const cancelled = this.gen.cancel(this.groups(r));
     return { adventure: this.view(id), cancelled };
   }
 
@@ -675,10 +527,10 @@ export class AdventureService {
    * enough to be asked for every second. `files` counts a line's files; when it or a state changes,
    * the whole view has news.
    */
-  progress(id: string): { planning: AdventureRecord["planning"]; items: Record<string, ItemProgress & { files: number }> } {
+  progress(id: string): AdventureProgress {
     const r = this.get(id);
     if (this.sync(r)) this.save(r);
-    const items: Record<string, ItemProgress & { files: number }> = {};
+    const items: AdventureProgress["items"] = {};
     for (const { item } of this.items(r)) {
       if (item.removed) continue;
       const p = this.progressOf(item, !!item.asset_ids.length);
@@ -713,5 +565,3 @@ function otherPlan(other: AdventurePlan, plan: AdventurePlan): NonNullable<Adven
 /** Fight music with its long takes but without the opener that starts it: the opener's take failed. */
 const openerMissing = (item: PlanItem, files: Asset[]) =>
   item.layer === "music" && item.state === "fight" && !item.manual && files.some((a) => a.role === "bed") && !files.some((a) => a.role === "opener");
-
-export type { AdventurePlan };
