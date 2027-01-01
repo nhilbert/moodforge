@@ -12,8 +12,8 @@
     "@fontsource/cormorant-garamond": "^5.3.0",
     "@fontsource/nunito-sans": "^5.3.0",
     "@moodforge/domain": "0.1.0",
-    "livekit-client": "^2.26.2",
-    "lucide-preact": "1.73.0",
-    "preact": "^11.2.0"
+    "livekit-client": "^2.26.3",
+    "lucide-preact": "1.96.0",
+    "preact": "^11.3.0"
   }
 }
